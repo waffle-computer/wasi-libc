@@ -667,6 +667,7 @@ cat > "$work/stat-fifo.c" <<'EOF'
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <wasi/api.h>
 // The layout of __waffle_filestat_ext_t in <wasi/waffle_posix.h>, a private header.
 typedef struct {
@@ -678,11 +679,9 @@ _Static_assert(sizeof(ext_t) == 96, "the extended filestat is 96 bytes");
 #define EXT_MODE 1u
 #define EXT_FIFO 8u
 #define EXT_RDEV 16u
-// musl's dev_t layout (makedev, major, minor); wasi-libc installs no <sys/sysmacros.h>.
-#define MAKEDEV(x, y) ((((x) & 0xfffff000ULL) << 32) | (((x) & 0xfffULL) << 8) | \
-                       (((y) & 0xffffff00ULL) << 12) | ((y) & 0xffULL))
-#define MAJOR(d) ((unsigned)((((d) >> 31 >> 1) & 0xfffff000) | (((d) >> 8) & 0x00000fff)))
-#define MINOR(d) ((unsigned)((((d) >> 12) & 0xffffff00) | ((d) & 0x000000ff)))
+// Raw Linux device numbers keep a matching encoder and decoder from hiding a layout error.
+_Static_assert(makedev(136, 300) == 0x10882cULL, "high minor bits");
+_Static_assert(makedev(4097, 1) == 0x100000000101ULL, "high major bits");
 static void answer(const char *name, ext_t *out) {
   memset(out, 0, sizeof *out);
   out->stat.ino = 7;
@@ -700,16 +699,16 @@ static void answer(const char *name, ext_t *out) {
   } else if (strcmp(name, "pts") == 0) {
     out->stat.filetype = __WASI_FILETYPE_CHARACTER_DEVICE;
     out->flags |= EXT_RDEV;
-    out->rdev = MAKEDEV(136, 300);
+    out->rdev = makedev(136, 300);
   } else if (strcmp(name, "wide") == 0) {
     // A major above 4095 sets bits 32 and up, which a 32-bit copy would lose.
     out->stat.filetype = __WASI_FILETYPE_CHARACTER_DEVICE;
     out->flags |= EXT_RDEV;
-    out->rdev = MAKEDEV(4097, 1);
+    out->rdev = makedev(4097, 1);
   } else if (strcmp(name, "char") == 0) {
     // A device number without the flag is not reported.
     out->stat.filetype = __WASI_FILETYPE_CHARACTER_DEVICE;
-    out->rdev = MAKEDEV(1, 3);
+    out->rdev = makedev(1, 3);
   } else {
     out->stat.filetype = __WASI_FILETYPE_REGULAR_FILE;
   }
@@ -744,13 +743,13 @@ int main(void) {
   expect_type("regular", stat("/file", &st), &st, S_IFREG);
   expect_type("fstat", fstat(3, &st), &st, S_IFIFO);
   expect_type("rdev", stat("/pts", &st), &st, S_IFCHR);
-  if (MAJOR(st.st_rdev) != 136 || MINOR(st.st_rdev) != 300) {
-    printf("FAIL rdev: %u:%u, want 136:300\n", MAJOR(st.st_rdev), MINOR(st.st_rdev));
+  if (major(st.st_rdev) != 136 || minor(st.st_rdev) != 300) {
+    printf("FAIL rdev: %u:%u, want 136:300\n", major(st.st_rdev), minor(st.st_rdev));
     failures++;
   }
   expect_type("wide rdev", stat("/wide", &st), &st, S_IFCHR);
-  if (MAJOR(st.st_rdev) != 4097 || MINOR(st.st_rdev) != 1) {
-    printf("FAIL wide rdev: %u:%u, want 4097:1\n", MAJOR(st.st_rdev), MINOR(st.st_rdev));
+  if (major(st.st_rdev) != 4097 || minor(st.st_rdev) != 1) {
+    printf("FAIL wide rdev: %u:%u, want 4097:1\n", major(st.st_rdev), minor(st.st_rdev));
     failures++;
   }
   expect_type("no rdev", stat("/char", &st), &st, S_IFCHR);

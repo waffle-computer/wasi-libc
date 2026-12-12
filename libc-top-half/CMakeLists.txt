@@ -169,6 +169,11 @@ add_sysroot_header(musl/include/paths.h paths.h)
 add_sysroot_header(musl/include/syslog.h syslog.h)
 add_sysroot_header(musl/include/sys/syslog.h sys/syslog.h)
 
+# Waffle's extended stat returns device numbers in musl's dev_t layout.
+if (TARGET_TRIPLE STREQUAL "wasm32-wasip1" OR TARGET_TRIPLE STREQUAL "wasm32-wasip1-threads")
+  add_sysroot_header(musl/include/sys/sysmacros.h sys/sysmacros.h)
+endif()
+
 # Waffle: <resolv.h> declares the res_* and dn_* calls in waffle-sockets.o.
 if (WASI STREQUAL "p1")
   add_sysroot_header(musl/include/resolv.h resolv.h)
