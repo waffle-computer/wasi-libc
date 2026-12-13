@@ -2142,8 +2142,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
 fi
 
 # 4. Sockets guest: --gc-sections drops unused runtime_net imports; used socket()/sendmsg()/recvmsg()
-#    keep runtime_net imports with zero runtime_proc leakage. recvmsg() reports msg_name and
-#    msg_flags, so it receives through runtime_net.recvfrom.
+#    keep their own runtime_net imports with zero runtime_proc leakage.
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
   -Wl,--gc-sections -Wl,--max-memory=268435456 -Wl,-Map="$work/sockets-unused.map" \
   "$work/stock.c" "$libdir/waffle-sockets.o" -o "$work/sockets-unused.wasm"
@@ -2178,15 +2177,34 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/sockets-used.c" "$libdir/waffle-sockets.o" -o "$work/sockets-used.wasm"
 sock_info=$(inspect_wasm "$work/sockets-used.wasm")
+message_imports=(
+  "sendmsg:(i32,i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"
+  "recvmsg:(i32,i32,i32,i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"
+)
 for spec in \
   "socketpair:(i32,i32,i32,i32)->(i32)" \
-  "send:(i32,i32,i32,i32,i32)->(i32)" \
-  "recvfrom:(i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"; do
+  "${message_imports[@]}"; do
   if ! printf '%s\n' "$sock_info" | grep -qx "IMPORT=runtime_net.$spec"; then
     echo "FAIL: sockets guest missing runtime_net.$spec import" >&2
     exit 1
   fi
 done
+
+# Verify <sys/socket.h> stays C89/ANSI-clean.
+cat > "$work/socket-c89.c" <<'EOF'
+#include <sys/socket.h>
+int waffle_socket_c89_check(void) { return SO_PEERCRED + SCM_RIGHTS; }
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -std=c89 -pedantic -Werror -c \
+  "$work/socket-c89.c" -o "$work/socket-c89.o"
+"$clang" --target="$target" --sysroot="$sysroot" -ansi -pedantic -Werror -c \
+  "$work/socket-c89.c" -o "$work/socket-ansi.o"
+
+# Exercise the installed adapter without a live network.
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--gc-sections,--fatal-warnings,--max-memory=268435456 \
+  -Wl,--wrap=__waffle_rn_sendmsg,--wrap=__waffle_rn_recvmsg,--wrap=__waffle_rn_getsockopt,--wrap=__waffle_rn_setsockopt \
+  "$repo_root/scripts/socket-rights.c" "$libdir/waffle-sockets.o" -o "$work/socket-rights.wasm"
 
 # 4b. UDP guest: SOCK_DGRAM with sendto()/recvfrom() imports the datagram calls, and C's
 #     MSG_TRUNC is 0x20, distinct from MSG_PEEK.
@@ -2215,6 +2233,10 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/sockets-udp.c" "$libdir/waffle-sockets.o" -o "$work/sockets-udp.wasm"
 udp_info=$(inspect_wasm "$work/sockets-udp.wasm")
+if grep -Eq '^IMPORT=runtime_net\.(sendmsg|recvmsg):' <<< "$udp_info"; then
+  echo "FAIL: sendto/recvfrom retained unused message imports" >&2
+  exit 1
+fi
 for spec in \
   "socket:(i32,i32,i32,i32)->(i32)" \
   "sendto:(i32,i32,i32,i32,i32,i32,i32)->(i32)" \
@@ -2382,7 +2404,7 @@ resolver_info=$(inspect_wasm "$work/resolver.wasm")
 for spec in \
   "socket:(i32,i32,i32,i32)->(i32)" \
   "sendto:(i32,i32,i32,i32,i32,i32,i32)->(i32)" \
-  "recvfrom:(i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"; do
+  "${message_imports[@]}"; do
   if ! printf '%s\n' "$resolver_info" | grep -qx "IMPORT=runtime_net.$spec"; then
     echo "FAIL: resolver guest missing runtime_net.$spec import" >&2
     exit 1
@@ -2458,6 +2480,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
   if [[ "$target" == *-threads ]]; then
     wasmtime_flags+=(-W threads=y -W shared-memory=y)
   fi
+  "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y "$work/socket-rights.wasm"
   mkdir "$work/etc"
   printf '127.0.0.1 localhost\n198.51.100.9 waffle-smoke.test\n' > "$work/etc/hosts"
   printf 'waffle-smoke 4242/tcp\n' > "$work/etc/services"
