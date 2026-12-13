@@ -734,9 +734,12 @@ getdelim
 getdomainname
 getentropy
 getenv
+getgroups
 gethostid
 gethostname
 getline
+getlogin
+getlogin_r
 getopt
 getopt_long
 getopt_long_only

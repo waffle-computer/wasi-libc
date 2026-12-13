@@ -38,8 +38,6 @@ execvp waffle-process.o
 fgetpwent -
 freeifaddrs -
 getifaddrs -
-getlogin -
-getlogin_r -
 getpgid waffle-process.o
 getpgrp waffle-process.o
 getpid libwasi-emulated-getpid.a waffle-process.o

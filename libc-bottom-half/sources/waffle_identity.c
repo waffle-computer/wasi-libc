@@ -15,6 +15,7 @@ uid_t getuid(void) { return __WAFFLE_PRINCIPAL_UID; }
 uid_t geteuid(void) { return __WAFFLE_PRINCIPAL_UID; }
 gid_t getgid(void) { return __WAFFLE_PRINCIPAL_GID; }
 gid_t getegid(void) { return __WAFFLE_PRINCIPAL_GID; }
+char *getlogin(void) { return __WAFFLE_PRINCIPAL_NAME; }
 
 static const char *home(void) {
   const char *value = getenv("HOME");

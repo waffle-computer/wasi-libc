@@ -228,6 +228,41 @@ if [[ $(grep -Fc 'IMPORT=runtime_fs.path_open_mode:' <<< "$profile_info") != 1 ]
   exit 1
 fi
 
+# The stock link reports the same principal through unistd.h and grp.h.
+cat > "$work/principal.c" <<'EOF'
+#include <assert.h>
+#include <errno.h>
+#include <grp.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(void) {
+  gid_t groups[4] = {0};
+  assert(getgroups(0, NULL) == 1);
+  errno = 0;
+  assert(getgroups(-1, groups) == -1 && errno == EINVAL);
+  assert(groups[0] == 0);
+  assert(getgroups(1, groups) == 1 && groups[0] == 1000);
+  groups[0] = 0;
+  assert(getgroups(4, groups) == 1 && groups[0] == 1000);
+  assert(groups[1] == 0 && groups[2] == 0 && groups[3] == 0);
+  assert(groups[0] == getgid() && groups[0] == getegid());
+
+  const char *login = getlogin();
+  assert(login && strcmp(login, "user") == 0);
+  struct group *group = getgrgid(groups[0]);
+  assert(group && strcmp(group->gr_name, login) == 0);
+  char name[sizeof "user"];
+  assert(getlogin_r(name, sizeof name - 1) == ERANGE);
+  memset(name, '!', sizeof name);
+  assert(getlogin_r(name, sizeof name) == 0);
+  assert(memcmp(name, "user", sizeof name) == 0);
+  return 0;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--max-memory=268435456 "$work/principal.c" -o "$work/principal.wasm"
+
 # System information. Compile the same calls with stock libc, the real command
 # profile and recording hooks. The unused profile above must retain neither import.
 cat > "$work/system-info.c" <<'EOF'
@@ -315,7 +350,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
   if [[ "$target" == *-threads ]]; then
     system_flags+=(-W threads=y -W shared-memory=y)
   fi
-  for guest in system-stock system-hooks; do
+  for guest in principal system-stock system-hooks; do
     "$WASMTIME" run "${system_flags[@]}" "$work/$guest.wasm"
   done
 fi
