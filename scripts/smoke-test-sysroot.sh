@@ -1695,6 +1695,9 @@ if [[ -n "${WASMTIME:-}" ]]; then
   done
 fi
 
+# 2k. Check ownership of the userspace working directory under sequential and concurrent changes.
+source "$repo_root/scripts/chdir-ownership.sh"
+
 # 3. Fork-profile guest: imports runtime_proc.fork_{begin,exit,restore} and uses exnref EH tag.
 cat > "$work/fork.c" <<'EOF'
 #include <unistd.h>

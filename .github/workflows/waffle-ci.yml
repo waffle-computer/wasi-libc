@@ -21,6 +21,10 @@ env:
   WASI_SDK_SHA256: "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4"
   WASMTIME_VERSION: "48.0.11"
   WASMTIME_SHA256: "662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192"
+  # Current Wasmtime no longer runs wasi-threads guests. Smoke guests that spawn threads use the
+  # release upstream's test suite pins for the threads target.
+  WASMTIME_THREADS_VERSION: "44.0.0"
+  WASMTIME_THREADS_SHA256: "52eba06fe9f4364aa6164a4a3eafb2ca692ba9a756cbe8137b5574871f8cbfc8"
 
 jobs:
   sysroot:
@@ -100,6 +104,27 @@ jobs:
           tar -xJf wasmtime.tar.xz
           rm -f wasmtime.tar.xz
 
+      - name: Restore pinned wasi-threads Wasmtime
+        if: matrix.target == 'wasm32-wasip1-threads'
+        id: wasmtime-threads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wasmtime-v${{ env.WASMTIME_THREADS_VERSION }}-x86_64-linux
+          key: ${{ runner.os }}-wasmtime-${{ env.WASMTIME_THREADS_VERSION }}-${{ env.WASMTIME_THREADS_SHA256 }}
+
+      - name: Download pinned wasi-threads Wasmtime
+        if: matrix.target == 'wasm32-wasip1-threads' && steps.wasmtime-threads.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="wasmtime-v${WASMTIME_THREADS_VERSION}-x86_64-linux.tar.xz"
+          gh release download "v${WASMTIME_THREADS_VERSION}" --repo bytecodealliance/wasmtime --pattern "$archive" --output wasmtime-threads.tar.xz
+          printf '%s  %s\n' "$WASMTIME_THREADS_SHA256" wasmtime-threads.tar.xz | sha256sum --check --status
+          tar -xJf wasmtime-threads.tar.xz
+          rm -f wasmtime-threads.tar.xz
+
       - name: Verify two-directory deterministic sysroot build
         env:
           WASI_SDK_PATH: ${{ runner.temp }}/wasi-sdk-34.0-x86_64-linux
@@ -130,9 +155,12 @@ jobs:
           WASI_SDK_PATH: ${{ runner.temp }}/wasi-sdk-34.0-x86_64-linux
           WASI_LIBC_SCRATCH_ROOT: ${{ runner.temp }}
           WASMTIME: ${{ runner.temp }}/wasmtime-v${{ env.WASMTIME_VERSION }}-x86_64-linux/wasmtime
+          # Only the threads target reads it.
+          WASMTIME_THREADS: ${{ runner.temp }}/wasmtime-v${{ env.WASMTIME_THREADS_VERSION }}-x86_64-linux/wasmtime
         run: |
           set -euo pipefail
           "$WASMTIME" --version
+          if [[ "${{ matrix.target }}" == *-threads ]]; then "$WASMTIME_THREADS" --version; fi
           rm -rf "$RUNNER_TEMP/extracted"
           mkdir -p "$RUNNER_TEMP/extracted"
           tar -xzf "$RUNNER_TEMP/sysroot-a.tar.gz" -C "$RUNNER_TEMP/extracted"

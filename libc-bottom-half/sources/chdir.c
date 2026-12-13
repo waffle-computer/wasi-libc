@@ -85,17 +85,20 @@ int chdir(const char *path) {
     strcpy(new_cwd + 1 + abs_len + mid, relative_buf);
 
   // And set our new malloc'd buffer into the global cwd, freeing the
-  // previous one if necessary.
+  // previous one if necessary. The pointer and whether it was malloc'd change
+  // together under the lock, so concurrent first calls never free the initial
+  // "/" literal or leak a buffer another thread published.
   WEAK_LOCK(__wasilibc_cwd_lock);
   char *prev_cwd = __wasilibc_cwd;
+  int prev_mallocd = __wasilibc_cwd_mallocd;
   __wasilibc_cwd = new_cwd;
+  __wasilibc_cwd_mallocd = 1;
 #ifdef __wasip1__
   __waffle_userspace_cwd = 1;
 #endif
   WEAK_UNLOCK(__wasilibc_cwd_lock);
-  if (__wasilibc_cwd_mallocd)
+  if (prev_mallocd)
     free(prev_cwd);
-  __wasilibc_cwd_mallocd = 1;
   return 0;
 }
 
