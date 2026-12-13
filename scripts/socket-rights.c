@@ -87,9 +87,20 @@ uint32_t __wrap___waffle_rn_recvmsg(uint32_t fd, void *buf, uint32_t len,
 uint32_t __wrap___waffle_rn_getsockopt(uint32_t fd, int32_t level, int32_t opt,
                                        void *val, uint32_t *len) {
   const struct ucred peer = {.pid = 101, .uid = 102, .gid = 103};
-  assert(fd == SOCKET_FD && level == 1 && opt == 17 && *len == sizeof(peer));
-  memcpy(val, &peer, sizeof(peer));
+  assert(fd == SOCKET_FD && level == 1 && opt == 17);
+  uint32_t copy_len = *len < sizeof(peer) ? *len : sizeof(peer);
+  if (copy_len > 0)
+    memcpy(val, &peer, copy_len);
+  *len = copy_len;
   return 0;
+}
+
+uint32_t __wrap___waffle_rn_setsockopt(uint32_t fd, int32_t level, int32_t opt,
+                                       const void *val, uint32_t len) {
+  calls++;
+  assert(fd == SOCKET_FD && level == 1 && opt == 17 && val != NULL &&
+         len == sizeof(struct ucred));
+  return ENOPROTOOPT;
 }
 
 static void credentials(void) {
@@ -102,9 +113,13 @@ static void credentials(void) {
   peer.pid = peer.uid = 0;
   assert(!getsockopt(SOCKET_FD, SOL_SOCKET, SO_PEERCRED, &peer, &len));
   assert(len == sizeof(peer.pid) && peer.pid == 101 && !peer.uid);
+  calls = 0;
+  assert(setsockopt(SOCKET_FD, SOL_SOCKET, SO_PEERCRED, NULL, 1) == -1);
+  assert(errno == EFAULT && !calls);
   assert(setsockopt(SOCKET_FD, SOL_SOCKET, SO_PEERCRED, &peer, sizeof(peer)) ==
          -1);
-  assert(errno == ENOPROTOOPT);
+  assert(errno == ENOPROTOOPT && calls == 1);
+  calls = 0;
 }
 
 static void reject(struct msghdr *msg, int error) {

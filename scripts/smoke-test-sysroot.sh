@@ -2190,10 +2190,20 @@ for spec in \
   fi
 done
 
+# Verify <sys/socket.h> stays C89/ANSI-clean.
+cat > "$work/socket-c89.c" <<'EOF'
+#include <sys/socket.h>
+int waffle_socket_c89_check(void) { return SO_PEERCRED + SCM_RIGHTS; }
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -std=c89 -pedantic -Werror -c \
+  "$work/socket-c89.c" -o "$work/socket-c89.o"
+"$clang" --target="$target" --sysroot="$sysroot" -ansi -pedantic -Werror -c \
+  "$work/socket-c89.c" -o "$work/socket-ansi.o"
+
 # Exercise the installed adapter without a live network.
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
   -Wl,--gc-sections,--fatal-warnings,--max-memory=268435456 \
-  -Wl,--wrap=__waffle_rn_sendmsg,--wrap=__waffle_rn_recvmsg,--wrap=__waffle_rn_getsockopt \
+  -Wl,--wrap=__waffle_rn_sendmsg,--wrap=__waffle_rn_recvmsg,--wrap=__waffle_rn_getsockopt,--wrap=__waffle_rn_setsockopt \
   "$repo_root/scripts/socket-rights.c" "$libdir/waffle-sockets.o" -o "$work/socket-rights.wasm"
 
 # 4b. UDP guest: SOCK_DGRAM with sendto()/recvfrom() imports the datagram calls, and C's

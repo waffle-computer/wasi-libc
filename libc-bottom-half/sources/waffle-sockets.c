@@ -559,22 +559,6 @@ int getsockopt(int fd, int level, int option_name, void *restrict option_value,
   int32_t wire_level = 0;
   int32_t wire_opt = 0;
   translate_sockopt(level, option_name, &wire_level, &wire_opt);
-  if (level == SOL_SOCKET && option_name == SO_PEERCRED) {
-    // Ask for the entire wire record even if the caller wants only a prefix.
-    struct ucred cred;
-    uint32_t len = sizeof(cred);
-    uint32_t rc = __waffle_rn_getsockopt((uint32_t)fd, wire_level, wire_opt,
-                                         &cred, &len);
-    if (rc != 0)
-      return fail(rc);
-    if (len != sizeof(cred))
-      return fail(EIO);
-    if (*option_len > len)
-      *option_len = len;
-    if (*option_len > 0)
-      memcpy(option_value, &cred, *option_len);
-    return 0;
-  }
   if (level == SOL_SOCKET && option_name == SO_TYPE) {
     int32_t wire_type = 0;
     uint32_t len = sizeof(wire_type);
@@ -611,8 +595,6 @@ int setsockopt(int fd, int level, int option_name, const void *option_value,
                socklen_t option_len) {
   if (fd < 0)
     return fail(EBADF);
-  if (level == SOL_SOCKET && option_name == SO_PEERCRED)
-    return fail(ENOPROTOOPT);
   if (!valid_user_span(option_value, option_len))
     return fail(EFAULT);
   int32_t wire_level = 0;
@@ -877,7 +859,8 @@ static int collect_rights(const struct msghdr *msg, int32_t *fds,
     size_t bytes = header.cmsg_len - CMSG_LEN(0);
     if (bytes % sizeof(int) || bytes / sizeof(int) > SCM_MAX_FD - *count)
       return EINVAL;
-    memcpy(fds + *count, CMSG_DATA(cmsg), bytes);
+    if (bytes > 0)
+      memcpy(fds + *count, CMSG_DATA(cmsg), bytes);
     *count += bytes / sizeof(int);
   }
   return 0;

@@ -33,21 +33,22 @@ struct cmsghdr {
        : (struct cmsghdr *)0)
 #define CMSG_NXTHDR(msg, cmsg) __wasilibc_cmsg_nxthdr((msg), (cmsg))
 
-static inline struct cmsghdr *
+static __inline struct cmsghdr *
 __wasilibc_cmsg_nxthdr(const struct msghdr *__msg, const struct cmsghdr *__cmsg) {
   uintptr_t __base = (uintptr_t)__msg->msg_control;
   uintptr_t __pos = (uintptr_t)__cmsg;
   size_t __size = __msg->msg_controllen;
+  size_t __left;
+  socklen_t __len;
   if (!__base || __size < sizeof(*__cmsg) || __size - 1 > UINTPTR_MAX - __base ||
       __pos < __base || __pos - __base > __size)
     return NULL;
-  size_t __left = __size - (__pos - __base);
+  __left = __size - (__pos - __base);
   if (__left < sizeof(*__cmsg))
     return NULL;
 
-  // Reserve a complete next header before rounding, so alignment cannot
-  // wrap and a final header with an empty payload still fits.
-  socklen_t __len;
+  /* Reserve a complete next header before rounding, so alignment cannot
+   * wrap and a final header with an empty payload still fits. */
   __builtin_memcpy(&__len, __cmsg, sizeof(__len));
   __left -= sizeof(*__cmsg);
   if (__len < sizeof(*__cmsg) || __len > __left || CMSG_ALIGN(__len) > __left)
