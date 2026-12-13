@@ -180,6 +180,9 @@ check_cwd_imports() {
   fi
 }
 
+source "$repo_root/scripts/check-directory-flags.sh"
+check_opendirat
+
 # 1. Stock WASI guest: zero runtime_proc/runtime_fs/runtime_net imports, patched preopen scanner.
 cat > "$work/stock.c" <<'EOF'
 #include <stdio.h>
@@ -1016,6 +1019,7 @@ fi
 #     WASMTIME set it checks the oflags, mode and errno libc hands the host and returns, and that a
 #     hook's ENOSYS comes back as ENOSYS without a Preview 1 open.
 cat > "$work/open-write.c" <<'EOF'
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -1088,6 +1092,8 @@ int main(void) {
   expect_hook("O_WRONLY O_NOCTTY", open("/w/f", O_WRONLY | O_NOCTTY), "f", write | noctty, 0,
               EACCES);
   expect_hook("read cloexec", open("/w/f", O_RDONLY | O_CLOEXEC), "f", cloexec, 0, EACCES);
+  expect_hook("opendir cloexec", opendir("/w/dir") == NULL ? -1 : 0, "dir",
+              __WASI_OFLAGS_DIRECTORY | cloexec, 0, EACCES);
   expect_hook("create cloexec", open("/w/f", O_WRONLY | O_CREAT | O_NOCTTY | O_CLOEXEC, 0640),
               "f", write | __WASI_OFLAGS_CREAT | noctty | cloexec, 0640, EACCES);
   next_error = 0;
@@ -1206,6 +1212,11 @@ EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -Wl,--gc-sections \
   -I "$repo_root/libc-bottom-half/headers/private" \
   -Wl,--max-memory=268435456 "$work/readdir-type.c" -o "$work/readdir-type.wasm"
+# Without the process profile, opendir must still work through Preview 1 alone.
+if inspect_wasm "$work/readdir-type.wasm" | grep -E '^IMPORT=runtime_'; then
+  echo "FAIL: stock opendir imported a Waffle function" >&2
+  exit 1
+fi
 if [[ -n "${WASMTIME:-}" ]]; then
   readdir_wasmtime=()
   if [[ "$target" == *-threads ]]; then

@@ -1,0 +1,71 @@
+name: Waffle sysroot tools
+description: Restore the pinned LLVM source archive and Wasmtime engines.
+inputs:
+  threads:
+    description: Include the engine with wasi-threads support
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read source and engine pins
+      shell: bash
+      run: |
+        set -euo pipefail
+        source scripts/llvm-source.sh
+        {
+          echo "LLVM_SOURCE_SHA256=$llvm_source_sha256"
+          echo "LLVM_ARCHIVE=$RUNNER_TEMP/llvm-project.tar.gz"
+          echo "WASMTIME_VERSION=49.0.3"
+          echo "WASMTIME_SHA256=4001225413f208345b980525f31c4080e1873808b38d0ddc7918497340667fbb"
+          # Current Wasmtime releases no longer implement wasi-threads.
+          echo "WASMTIME_THREADS_VERSION=44.0.0"
+          echo "WASMTIME_THREADS_SHA256=52eba06fe9f4364aa6164a4a3eafb2ca692ba9a756cbe8137b5574871f8cbfc8"
+        } >> "$GITHUB_ENV"
+
+    - name: Cache LLVM 23.1.0 source
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.LLVM_ARCHIVE }}
+        key: llvm-project-${{ env.LLVM_SOURCE_SHA256 }}
+
+    - name: Download and verify LLVM source, including cache hits
+      shell: bash
+      run: |
+        set -euo pipefail
+        source scripts/llvm-source.sh
+        if [[ ! -f "$LLVM_ARCHIVE" ]]; then
+          curl -fsSL --retry 3 "$llvm_url" -o "$LLVM_ARCHIVE"
+        fi
+        verify_llvm_archive "$LLVM_ARCHIVE"
+
+    - name: Cache Wasmtime archives
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/wasmtime-archives
+        key: ${{ runner.os }}-wasmtime-${{ inputs.threads }}-${{ env.WASMTIME_SHA256 }}-${{ env.WASMTIME_THREADS_SHA256 }}
+
+    - name: Install Wasmtime engines
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        THREADS: ${{ inputs.threads }}
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        mkdir -p wasmtime-archives
+        install_engine() {
+          local name=$1 version=$2 sha=$3
+          local dir="wasmtime-v$version-x86_64-linux"
+          local file="wasmtime-archives/$dir.tar.xz"
+          if [[ ! -f "$file" ]]; then
+            gh release download "v$version" --repo bytecodealliance/wasmtime --pattern "$dir.tar.xz" --output "$file"
+          fi
+          printf '%s  %s\n' "$sha" "$file" | sha256sum --check
+          tar -xJf "$file"
+          "$dir/wasmtime" --version
+          echo "$name=$RUNNER_TEMP/$dir/wasmtime" >> "$GITHUB_ENV"
+        }
+        install_engine WASMTIME "$WASMTIME_VERSION" "$WASMTIME_SHA256"
+        if [[ "$THREADS" == true ]]; then
+          install_engine WASMTIME_THREADS "$WASMTIME_THREADS_VERSION" "$WASMTIME_THREADS_SHA256"
+        fi

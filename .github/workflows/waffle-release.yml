@@ -58,6 +58,10 @@ jobs:
           tar -xzf wasi-sdk.tar.gz
           rm -f wasi-sdk.tar.gz
 
+      - uses: ./.github/actions/waffle-tools
+        with:
+          threads: 'true'
+
       - name: Build deterministic release assets & verify two-directory reproducibility
         env:
           WASI_SDK_PATH: ${{ runner.temp }}/wasi-sdk-34.0-x86_64-linux
@@ -67,31 +71,8 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           source_asset="waffle-wasi-libc-source-${tag}.tar.gz"
           out="$RUNNER_TEMP/release-assets"
-          rm -rf "$out" "$RUNNER_TEMP/repro-a" "$RUNNER_TEMP/repro-b"
-          mkdir -p "$out" "$RUNNER_TEMP/repro-a/src" "$RUNNER_TEMP/repro-b/src"
-
-          git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/repro-a/src"
-          git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/repro-b/src"
-
           for target in wasm32-wasip1 wasm32-wasip1-threads; do
-            sysroot_asset="waffle-sysroot-${tag}-${target}.tar.gz"
-            manifest_asset="waffle-sysroot-${tag}-${target}-manifest.json"
-            bash "$RUNNER_TEMP/repro-a/src/scripts/build-waffle-sysroot.sh" \
-              --target "$target" \
-              --tarball "$out/$sysroot_asset" \
-              --manifest "$out/$manifest_asset" \
-              --tag "$tag" \
-              --commit "$GITHUB_SHA"
-            bash "$RUNNER_TEMP/repro-b/src/scripts/build-waffle-sysroot.sh" \
-              --target "$target" \
-              --tarball "$RUNNER_TEMP/sysroot-b-${target}.tar.gz" \
-              --tag "$tag" \
-              --commit "$GITHUB_SHA"
-            cmp "$out/$sysroot_asset" "$RUNNER_TEMP/sysroot-b-${target}.tar.gz"
-            rm -rf "$RUNNER_TEMP/extracted"
-            mkdir -p "$RUNNER_TEMP/extracted"
-            tar -xzf "$out/$sysroot_asset" -C "$RUNNER_TEMP/extracted"
-            bash scripts/smoke-test-sysroot.sh "$RUNNER_TEMP/extracted/sysroot" "$target"
+            scripts/verify-waffle-sysroots.sh "$target" "$LLVM_ARCHIVE" "$out" "$tag" "$GITHUB_SHA"
           done
 
           bash scripts/build-waffle-sysroot.sh \
@@ -104,7 +85,9 @@ jobs:
 
           (
             cd "$out"
-            sha256sum waffle-sysroot-*.tar.gz waffle-sysroot-*-manifest.json "$source_asset" > SHA256SUMS
+            sha256sum waffle-sysroot-"${tag}"-*.tar.gz waffle-sysroot-"${tag}"-*-manifest.json \
+              waffle-cxx-sysroot-"${tag}"-*.tar.gz waffle-cxx-sysroot-"${tag}"-*-manifest.json \
+              "$source_asset" > SHA256SUMS
             cat SHA256SUMS
           )
 
@@ -118,8 +101,10 @@ jobs:
           gh release create "$tag" \
             --verify-tag \
             --title "$tag" \
-            --notes "Deterministic Waffle \`wasm32-wasip1\` and \`wasm32-wasip1-threads\` sysroots and corresponding fork source built from commit \`${GITHUB_SHA}\` with \`wasi-sdk 34.0\` (upstream \`wasi-libc\` base \`2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13\`)." \
+            --notes "Deterministic Waffle \`wasm32-wasip1\` and \`wasm32-wasip1-threads\` C and C++ sysroots and corresponding fork source built from commit \`${GITHUB_SHA}\` with \`wasi-sdk 34.0\` (upstream \`wasi-libc\` base \`2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13\`)." \
             "$out"/waffle-sysroot-"${tag}"-*.tar.gz \
             "$out"/waffle-sysroot-"${tag}"-*-manifest.json \
+            "$out"/waffle-cxx-sysroot-"${tag}"-*.tar.gz \
+            "$out"/waffle-cxx-sysroot-"${tag}"-*-manifest.json \
             "$out/waffle-wasi-libc-source-${tag}.tar.gz" \
             "$out/SHA256SUMS"
