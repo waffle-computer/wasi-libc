@@ -76,7 +76,9 @@ static int read_snapshot(struct map *map, int fd, off_t offset) {
       return EOVERFLOW;
   }
   // Clear both a short file's tail and the remainder of the final page.
-  memset(body, 0, map->rounded_len - map->requested_len + remaining);
+  size_t tail = map->rounded_len - map->requested_len + remaining;
+  if (tail)
+    memset(body, 0, tail);
   return 0;
 }
 
@@ -93,8 +95,8 @@ static int populate_map(struct map *map, int fd, off_t offset) {
   // old view keeps its own ID until the caller unmaps it, even after close.
   if (__waffle_mmap_shared_attach_hook && __waffle_mmap_shared_detach_hook)
     return __waffle_mmap_shared_attach_hook(fd, map->addr, map->rounded_len,
-                                             (uint64_t)offset,
-                                             &map->shared_mapping_id);
+                                            (uint64_t)offset,
+                                            &map->shared_mapping_id);
 #endif
   return ENOTSUP;
 }
@@ -110,16 +112,17 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
     return MAP_FAILED;
   }
 
-  bool file = !(flags & MAP_ANON);
-  bool shared = file && type == MAP_SHARED && (prot & PROT_WRITE);
+  struct map request = {.requested_len = length, .prot = prot, .flags = flags};
+  bool file = !(request.flags & MAP_ANON);
+  request.is_shared = file && type == MAP_SHARED && (request.prot & PROT_WRITE);
   if (file && (offset < 0 || (offset & (PAGESIZE - 1)) ||
-               (shared && offset != 0))) {
+               (request.is_shared && offset != 0))) {
     errno = EINVAL;
     return MAP_FAILED;
   }
 
-  size_t rounded_len = page_round(length);
-  if (!rounded_len) {
+  request.rounded_len = page_round(length);
+  if (!request.rounded_len) {
     errno = ENOMEM;
     return MAP_FAILED;
   }
@@ -130,18 +133,14 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
     errno = ENOMEM;
     return MAP_FAILED;
   }
-  int error = posix_memalign(&addr, PAGESIZE, rounded_len);
+  int error = posix_memalign(&addr, PAGESIZE, request.rounded_len);
   if (error) {
     free(map);
     errno = error;
     return MAP_FAILED;
   }
-  *map = (struct map){.addr = addr,
-                      .requested_len = length,
-                      .rounded_len = rounded_len,
-                      .prot = prot,
-                      .flags = flags,
-                      .is_shared = shared};
+  request.addr = addr;
+  *map = request;
   error = populate_map(map, fd, offset);
   if (error) {
     free(addr);

@@ -1811,6 +1811,7 @@ if grep -Fq 'IMPORT=runtime_proc.thread_id:' <<< "$fork_info"; then
   exit 1
 fi
 
+source "$repo_root/scripts/shared-memory.sh"
 source "$repo_root/scripts/pthread-names.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
