@@ -187,8 +187,10 @@ uid_t getuid(void);
 uid_t geteuid(void);
 gid_t getgid(void);
 gid_t getegid(void);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no setuid etc. */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int getgroups(int, gid_t []);
+#endif
+#ifdef __wasilibc_unmodified_upstream /* WASI has no setuid etc. */
 int setuid(uid_t);
 int seteuid(uid_t);
 int setgid(gid_t);

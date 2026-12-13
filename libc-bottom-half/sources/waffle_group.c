@@ -1,26 +1,21 @@
-// Waffle: a minimal group lookup stub.
-//
-// This is not a group database. It answers lookups for one fixed group, gid
-// 1000 named "user" with no supplementary members, as a Linux /etc/group line
-// "user:x:1000:" would, and reads no files. The principal's ids move to one
-// shared definition when the file-modes work reports inode owners.
+// Waffle's guest belongs to its primary group. As in a "user:x:1000:"
+// group entry, the primary membership does not appear in gr_mem.
 
 #include <errno.h>
 #include <grp.h>
 #include <stdint.h>
 #include <string.h>
-
-#define WAFFLE_GROUP_GID 1000
-#define WAFFLE_GROUP_NAME "user"
+#include <unistd.h>
+#include <wasi/waffle_posix.h>
 
 static char *no_members[] = {0};
 
 static struct group *the_group(void) {
   static struct group group;
   group = (struct group){
-      .gr_name = WAFFLE_GROUP_NAME,
+      .gr_name = __WAFFLE_PRINCIPAL_NAME,
       .gr_passwd = "x",
-      .gr_gid = WAFFLE_GROUP_GID,
+      .gr_gid = __WAFFLE_PRINCIPAL_GID,
       .gr_mem = no_members,
   };
   return &group;
@@ -30,7 +25,7 @@ static struct group *the_group(void) {
 // its alignment, then the strings.
 static int the_group_r(struct group *group, char *buf, size_t size,
                        struct group **result) {
-  static const char name[] = WAFFLE_GROUP_NAME;
+  static const char name[] = __WAFFLE_PRINCIPAL_NAME;
   static const char password[] = "x";
   size_t skip = (uintptr_t)buf % sizeof(char *);
   if (skip != 0)
@@ -46,7 +41,7 @@ static int the_group_r(struct group *group, char *buf, size_t size,
   *group = (struct group){
       .gr_name = strings,
       .gr_passwd = strings + sizeof name,
-      .gr_gid = WAFFLE_GROUP_GID,
+      .gr_gid = __WAFFLE_PRINCIPAL_GID,
       .gr_mem = members,
   };
   *result = group;
@@ -54,23 +49,25 @@ static int the_group_r(struct group *group, char *buf, size_t size,
 }
 
 struct group *getgrgid(gid_t gid) {
-  return gid == WAFFLE_GROUP_GID ? the_group() : 0;
+  return gid == __WAFFLE_PRINCIPAL_GID ? the_group() : 0;
 }
 
 struct group *getgrnam(const char *name) {
-  return strcmp(name, WAFFLE_GROUP_NAME) == 0 ? the_group() : 0;
+  return strcmp(name, __WAFFLE_PRINCIPAL_NAME) == 0 ? the_group() : 0;
 }
 
 int getgrgid_r(gid_t gid, struct group *group, char *buf, size_t size,
                struct group **result) {
   *result = 0;
-  return gid == WAFFLE_GROUP_GID ? the_group_r(group, buf, size, result) : 0;
+  if (gid != __WAFFLE_PRINCIPAL_GID)
+    return 0;
+  return the_group_r(group, buf, size, result);
 }
 
 int getgrnam_r(const char *name, struct group *group, char *buf, size_t size,
                struct group **result) {
   *result = 0;
-  if (strcmp(name, WAFFLE_GROUP_NAME) != 0)
+  if (strcmp(name, __WAFFLE_PRINCIPAL_NAME) != 0)
     return 0;
   return the_group_r(group, buf, size, result);
 }
@@ -85,6 +82,16 @@ struct group *getgrent(void) {
     return 0;
   enumerated = 1;
   return the_group();
+}
+
+int getgroups(int size, gid_t list[]) {
+  if (size < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (size > 0)
+    list[0] = __WAFFLE_PRINCIPAL_GID;
+  return 1;
 }
 
 // No group lists a supplementary member, so a user's list is its base group.

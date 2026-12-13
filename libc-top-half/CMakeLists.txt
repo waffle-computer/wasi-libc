@@ -513,6 +513,9 @@ if (WASI STREQUAL "p1")
     musl/src/network/serv.c
   )
 
+  # Copy the login name supplied by waffle_identity.c into the caller's buffer.
+  list(APPEND top_half_sources musl/src/unistd/getlogin_r.c)
+
   # pthread_atfork's registry. waffle-continuation-fork.o's fork() runs the
   # handlers; a program without it registers handlers that never run, as on
   # any system where it never forks.
