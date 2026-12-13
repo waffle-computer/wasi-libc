@@ -51,7 +51,6 @@ kill waffle-process.o
 killpg waffle-process.o
 longjmp -
 madvise -
-memfd_create -
 mincore -
 mlock -
 mlock2 -
@@ -116,8 +115,6 @@ sendmmsg -
 setjmp -
 setpgid waffle-process.o
 setsid waffle-process.o
-shm_open -
-shm_unlink -
 siglongjmp libsetjmp.a
 sigsetjmp -
 sysinfo -
