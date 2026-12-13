@@ -155,12 +155,13 @@ jobs:
           WASI_SDK_PATH: ${{ runner.temp }}/wasi-sdk-34.0-x86_64-linux
           WASI_LIBC_SCRATCH_ROOT: ${{ runner.temp }}
           WASMTIME: ${{ runner.temp }}/wasmtime-v${{ env.WASMTIME_VERSION }}-x86_64-linux/wasmtime
+          TARGET: ${{ matrix.target }}
           # Only the threads target reads it.
           WASMTIME_THREADS: ${{ runner.temp }}/wasmtime-v${{ env.WASMTIME_THREADS_VERSION }}-x86_64-linux/wasmtime
         run: |
           set -euo pipefail
           "$WASMTIME" --version
-          if [[ "${{ matrix.target }}" == *-threads ]]; then "$WASMTIME_THREADS" --version; fi
+          if [[ "$TARGET" == *-threads ]]; then "$WASMTIME_THREADS" --version; fi
           rm -rf "$RUNNER_TEMP/extracted"
           mkdir -p "$RUNNER_TEMP/extracted"
           tar -xzf "$RUNNER_TEMP/sysroot-a.tar.gz" -C "$RUNNER_TEMP/extracted"
