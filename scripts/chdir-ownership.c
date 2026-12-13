@@ -93,49 +93,71 @@ static void sequential(const char *first, const char *second) {
 #ifdef WITH_RACE
 extern volatile int __wasilibc_cwd_lock;
 void __real___unlock(volatile int *lock);
-static sem_t published, resume;
-static _Thread_local int pause_after_publish;
+static sem_t paused, resume;
+enum pause_point { NONE, AFTER_LOOKUP, AFTER_PUBLISH };
+static _Thread_local enum pause_point stop_at;
+
+static void pause_changer(void) {
+  stop_at = NONE;
+  sem_post(&paused);
+  sem_wait(&resume);
+}
+
+int __real_fstatat(int, const char *, struct stat *, int);
+int __wrap_fstatat(int fd, const char *path, struct stat *st, int flags) {
+  int result = __real_fstatat(fd, path, st, flags);
+  if (stop_at == AFTER_LOOKUP)
+    pause_changer();
+  return result;
+}
 
 // Thread A stops right after the unlock that published its cwd, before chdir decides whether
 // to free the cwd it replaced. That is the window two first calls used to race in.
 void __wrap___unlock(volatile int *lock) {
   __real___unlock(lock);
-  if (!pause_after_publish || lock != &__wasilibc_cwd_lock || __wasilibc_cwd == initial_cwd)
+  if (stop_at != AFTER_PUBLISH || lock != &__wasilibc_cwd_lock || __wasilibc_cwd == initial_cwd)
     return;
-  pause_after_publish = 0;
-  sem_post(&published);
-  sem_wait(&resume);
+  pause_changer();
 }
 
-static void *first_changer(void *target) {
-  pause_after_publish = 1;
-  int ok = tracked_chdir(target) == 0;
-  // A chdir that never published must not leave the main thread waiting.
-  if (pause_after_publish)
-    sem_post(&published);
+struct change {
+  const char *target;
+  enum pause_point point;
+};
+
+static void *first_changer(void *arg) {
+  const struct change *change = arg;
+  stop_at = change->point;
+  int ok = tracked_chdir(change->target) == 0;
+  // A failed chdir must not leave the main thread waiting.
+  if (stop_at != NONE) {
+    sem_post(&paused);
+    return NULL;
+  }
   return (void *)(long)ok;
 }
 
-// Two initial directory changes, deterministically interleaved: thread A publishes and stops,
-// the main thread makes a whole chdir, then A finishes. Exactly A's buffer is freed, once.
-static void concurrent(const char *target) {
+// The main thread finishes while the other call is paused. The last call to
+// publish determines the cwd and frees the buffer published first.
+static void concurrent(const char *target, const char *other, enum pause_point point) {
+  struct change change = {target, point};
   pthread_t thread;
   void *ok = NULL;
-  expect_freed = target;
-  if (sem_init(&published, 0, 0) || sem_init(&resume, 0, 0)) {
+  expect_freed = point == AFTER_PUBLISH ? target : other;
+  if (sem_init(&paused, 0, 0) || sem_init(&resume, 0, 0)) {
     check("semaphores", 0);
     return;
   }
-  if (pthread_create(&thread, NULL, first_changer, (void *)target) != 0) {
+  if (pthread_create(&thread, NULL, first_changer, &change) != 0) {
     check("pthread_create", 0);
     return;
   }
-  sem_wait(&published);
-  check("second chdir while the first is unfinished", tracked_chdir(target) == 0);
+  sem_wait(&paused);
+  check("second chdir while the first is unfinished", tracked_chdir(other) == 0);
   sem_post(&resume);
   check("pthread_join", pthread_join(thread, &ok) == 0 && ok != NULL);
   check("the replaced buffer was freed once", freed_count == 1 && freed_wrong == 0);
-  expect_cwd("after interleaved chdirs", target);
+  expect_cwd("after interleaved chdirs", point == AFTER_PUBLISH ? other : target);
 }
 #endif
 
@@ -167,7 +189,12 @@ static int run_phase(const char *phase, const char *first, const char *second) {
   }
 #ifdef WITH_RACE
   if (strcmp(phase, "concurrent") == 0) {
-    concurrent(first);
+    concurrent(first, first, AFTER_PUBLISH);
+    return 2;
+  }
+  if (strcmp(phase, "lookup") == 0) {
+    // The shorter second lookup fits the first path's capacity.
+    concurrent(second, first, AFTER_LOOKUP);
     return 2;
   }
 #endif
@@ -176,7 +203,7 @@ static int run_phase(const char *phase, const char *first, const char *second) {
 
 int main(int argc, char **argv) {
   if (argc != 3) {
-    puts("usage: chdir-ownership root|noroot sequential|concurrent");
+    puts("usage: chdir-ownership root|noroot sequential|concurrent|lookup");
     return 2;
   }
   int scoped = strcmp(argv[1], "noroot") == 0;
