@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,6 +222,15 @@ int main(int argc, char **argv) {
   if (changes < 0) {
     printf("FAIL unsupported phase %s\n", argv[2]);
     return 2;
+  }
+  if (strcmp(argv[2], "sequential") == 0) {
+    const char *root = scoped ? "/sandbox" : "/";
+    check("preopen root", chdir(root) == 0);
+    expect_cwd("root has no dot suffix", root);
+    check("missing directory", chdir("missing") == -1 && errno == ENOENT);
+    check("plain file", chdir("file") == -1 && errno == ENOTDIR);
+    expect_cwd("failed changes preserve cwd", root);
+    changes += 3;
   }
   check("the literal initial cwd was never freed", freed_initial == 0);
   check_hook_calls(scoped, changes);

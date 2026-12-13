@@ -36,6 +36,7 @@ run_chdir_guest() {
   fi
 }
 mkdir -p "$work/chdir-root/d/e"
+: > "$work/chdir-root/file"
 if [[ -n "${WASMTIME:-}" ]]; then
   chdir_wasmtime=()
   if [[ "$target" == *-threads ]]; then
