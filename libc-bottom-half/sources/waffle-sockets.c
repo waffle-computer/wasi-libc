@@ -736,7 +736,7 @@ ssize_t recv(int fd, void *restrict buffer, size_t length, int flags) {
   return recv_impl(fd, buffer, length, flags);
 }
 
-// What one runtime_net.recvfrom reported besides the data: the source wire
+// What recvfrom and recvmsg report besides the data: the source wire
 // address (length 0 on a stream socket, which carries no source) and the
 // output MSG_* flags.
 struct received {
@@ -999,7 +999,10 @@ static ssize_t receive_msg(int fd, void *buf, size_t len, int flags,
   got.wire_len = sizeof(got.wire);
   got.flags = 0;
   int32_t fds[SCM_MAX_FD];
-  uint32_t cap = rights_capacity(msg);
+  // A direct iovec may overlap the caller's msghdr. Keep the validated
+  // output spans intact while the host writes the payload.
+  struct msghdr output = *msg;
+  uint32_t cap = rights_capacity(&output);
   uint32_t count = 0;
   uint32_t read_len = 0;
   uint32_t rc = __waffle_rn_recvmsg(
@@ -1010,15 +1013,17 @@ static ssize_t receive_msg(int fd, void *buf, size_t len, int flags,
   if (count > cap)
     return fail_ssize(EIO);
   msg->msg_flags = (int)got.flags;
-  store_rights(msg, fds, count);
-  if (msg->msg_name == NULL || got.wire_len == 0)
+  store_rights(&output, fds, count);
+  msg->msg_controllen = output.msg_controllen;
+  if (output.msg_name == NULL || got.wire_len == 0)
     return (ssize_t)read_len;
   if (got.wire_len > sizeof(got.wire))
     got.wire_len = sizeof(got.wire);
-  int dec_err = decode_sockaddr(got.wire, got.wire_len, msg->msg_name,
-                                &msg->msg_namelen);
+  int dec_err = decode_sockaddr(got.wire, got.wire_len, output.msg_name,
+                                &output.msg_namelen);
   if (dec_err != 0)
     return fail_ssize((uint32_t)dec_err);
+  msg->msg_namelen = output.msg_namelen;
   return (ssize_t)read_len;
 }
 

@@ -2177,15 +2177,24 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/sockets-used.c" "$libdir/waffle-sockets.o" -o "$work/sockets-used.wasm"
 sock_info=$(inspect_wasm "$work/sockets-used.wasm")
+message_imports=(
+  "sendmsg:(i32,i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"
+  "recvmsg:(i32,i32,i32,i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"
+)
 for spec in \
   "socketpair:(i32,i32,i32,i32)->(i32)" \
-  "sendmsg:(i32,i32,i32,i32,i32,i32,i32,i32,i32)->(i32)" \
-  "recvmsg:(i32,i32,i32,i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"; do
+  "${message_imports[@]}"; do
   if ! printf '%s\n' "$sock_info" | grep -qx "IMPORT=runtime_net.$spec"; then
     echo "FAIL: sockets guest missing runtime_net.$spec import" >&2
     exit 1
   fi
 done
+
+# Exercise the installed adapter without a live network.
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--gc-sections,--fatal-warnings,--max-memory=268435456 \
+  -Wl,--wrap=__waffle_rn_sendmsg,--wrap=__waffle_rn_recvmsg,--wrap=__waffle_rn_getsockopt \
+  "$repo_root/scripts/socket-rights.c" "$libdir/waffle-sockets.o" -o "$work/socket-rights.wasm"
 
 # 4b. UDP guest: SOCK_DGRAM with sendto()/recvfrom() imports the datagram calls, and C's
 #     MSG_TRUNC is 0x20, distinct from MSG_PEEK.
@@ -2385,7 +2394,7 @@ resolver_info=$(inspect_wasm "$work/resolver.wasm")
 for spec in \
   "socket:(i32,i32,i32,i32)->(i32)" \
   "sendto:(i32,i32,i32,i32,i32,i32,i32)->(i32)" \
-  "recvfrom:(i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"; do
+  "${message_imports[@]}"; do
   if ! printf '%s\n' "$resolver_info" | grep -qx "IMPORT=runtime_net.$spec"; then
     echo "FAIL: resolver guest missing runtime_net.$spec import" >&2
     exit 1
@@ -2461,6 +2470,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
   if [[ "$target" == *-threads ]]; then
     wasmtime_flags+=(-W threads=y -W shared-memory=y)
   fi
+  "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y "$work/socket-rights.wasm"
   mkdir "$work/etc"
   printf '127.0.0.1 localhost\n198.51.100.9 waffle-smoke.test\n' > "$work/etc/hosts"
   printf 'waffle-smoke 4242/tcp\n' > "$work/etc/services"
