@@ -5,6 +5,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wasi/api.h>
+#include <wasi/libc.h>
+#include <wasi/libc-find-relpath.h>
 #ifdef WITH_RACE
 #include <pthread.h>
 #include <semaphore.h>
@@ -16,8 +18,8 @@ void __real_free(void *ptr);
 
 static int failures;
 static const char *initial_cwd;
-static const char *expect_freed;
-static int freed_count, freed_wrong, freed_initial;
+static char *expect_freed;
+static int freed_count, freed_initial;
 static _Thread_local int in_chdir;
 
 static void check(const char *what, int ok) {
@@ -27,24 +29,49 @@ static void check(const char *what, int ok) {
   failures++;
 }
 
-// Every buffer chdir frees is the cwd it replaced. The initial literal is counted and never
-// handed to the allocator, so a regression reports here instead of corrupting the heap.
+// Hold both prefix allocations until the test checks their lifetimes. The
+// table entry is poisoned immediately on reset, before chdir can publish.
+static const char *table_prefix;
+static char *owned_prefix;
+static int table_frees, owned_frees;
+static int reset_pending;
+
 void __wrap_free(void *ptr) {
-  if (ptr != NULL && ptr == initial_cwd) {
+  if (!ptr)
+    return;
+  if (ptr == initial_cwd) {
     __atomic_add_fetch(&freed_initial, 1, __ATOMIC_SEQ_CST);
     return;
   }
-  if (ptr != NULL && in_chdir) {
+  if (ptr == table_prefix) {
+    table_frees++;
+    memset(ptr, '!', strlen(ptr));
+    return;
+  }
+  if (ptr == owned_prefix) {
+    owned_frees++;
+    return;
+  }
+  if (in_chdir && ptr == expect_freed) {
     __atomic_add_fetch(&freed_count, 1, __ATOMIC_SEQ_CST);
-    if (expect_freed == NULL || strcmp(ptr, expect_freed) != 0)
-      __atomic_add_fetch(&freed_wrong, 1, __ATOMIC_SEQ_CST);
+    return;
   }
   __real_free(ptr);
 }
 
+int __real___wasilibc_find_abspath_owned(const char *, char **, const char **);
+int __wrap___wasilibc_find_abspath_owned(const char *path, char **prefix,
+                                         const char **relative) {
+  int fd = __real___wasilibc_find_abspath_owned(path, prefix, relative);
+  if (reset_pending && fd >= 0)
+    owned_prefix = *prefix;
+  return fd;
+}
+
 #ifdef WITH_HOOKS
-// A Waffle filesystem that keeps a kernel cwd but answers chdir with ENOSYS, so chdir falls back
-// to the userspace cwd. Without a "/" preopen chdir must not ask it at all.
+#define __WAFFLE_PROFILE_HOOKS_DEFINED
+#include <wasi/waffle_posix.h>
+int32_t __waffle_cwd_route_hook(void) { return __WAFFLE_CWD_PREOPENS; }
 static const char *kernel_cwd = "/";
 static int chdir_hook_calls;
 __wasi_errno_t __waffle_chdir_hook(const char *path) {
@@ -78,16 +105,22 @@ static int tracked_chdir(const char *path) {
   return ret;
 }
 
-// Two ordinary directory changes on one thread: the first replaces the literal and frees
-// nothing, the second frees exactly the first buffer.
+static void check_replacement(void) {
+  check("the replaced buffer was freed once", freed_count == 1);
+  if (freed_count && expect_freed != initial_cwd)
+    __real_free(expect_freed);
+  expect_freed = NULL;
+}
+
+// Only the second change replaces an allocated cwd.
 static void sequential(const char *first, const char *second) {
   expect_freed = NULL;
   check("first chdir", tracked_chdir(first) == 0);
-  check("first chdir frees nothing", freed_count == 0);
+  check("first chdir replaces only the literal", freed_count == 0);
   expect_cwd("after first chdir", first);
-  expect_freed = first;
+  expect_freed = __wasilibc_cwd;
   check("second chdir", tracked_chdir(second) == 0);
-  check("second chdir frees the first cwd once", freed_count == 1 && freed_wrong == 0);
+  check_replacement();
   expect_cwd("after second chdir", second);
 }
 
@@ -104,14 +137,42 @@ static void pause_changer(void) {
   sem_wait(&resume);
 }
 
+#endif
+
 int __real_fstatat(int, const char *, struct stat *, int);
 int __wrap_fstatat(int fd, const char *path, struct stat *st, int flags) {
+  if (reset_pending) {
+    reset_pending = 0;
+    check("private prefix before reset", owned_prefix && owned_prefix != table_prefix);
+    __wasilibc_reset_preopens();
+    check("reset frees only the table prefix", table_frees == 1 && !owned_frees);
+  }
   int result = __real_fstatat(fd, path, st, flags);
+#ifdef WITH_RACE
   if (stop_at == AFTER_LOOKUP)
     pause_changer();
+#endif
   return result;
 }
 
+static void reset_during_change(const char *path, int error, const char *want) {
+  const char *relative;
+  check("lookup before reset", __wasilibc_find_abspath(path, &table_prefix, &relative) >= 0);
+  table_frees = owned_frees = 0;
+  reset_pending = 1;
+  int result = chdir(path);
+  int saved = errno;
+  check("change across reset", error ? result == -1 && saved == error : result == 0);
+  check("both prefix allocations freed once", !reset_pending && table_frees == 1 && owned_frees == 1);
+  if (owned_frees && owned_prefix != table_prefix)
+    __real_free(owned_prefix);
+  if (table_frees)
+    __real_free((void *)table_prefix);
+  table_prefix = owned_prefix = NULL;
+  expect_cwd("cwd after reset", want);
+}
+
+#ifdef WITH_RACE
 // Thread A stops right after the unlock that published its cwd, before chdir decides whether
 // to free the cwd it replaced. That is the window two first calls used to race in.
 void __wrap___unlock(volatile int *lock) {
@@ -144,7 +205,7 @@ static void concurrent(const char *target, const char *other, enum pause_point p
   struct change change = {target, point};
   pthread_t thread;
   void *ok = NULL;
-  expect_freed = point == AFTER_PUBLISH ? target : other;
+
   if (sem_init(&paused, 0, 0) || sem_init(&resume, 0, 0)) {
     check("semaphores", 0);
     return;
@@ -154,10 +215,14 @@ static void concurrent(const char *target, const char *other, enum pause_point p
     return;
   }
   sem_wait(&paused);
+  if (point == AFTER_PUBLISH)
+    expect_freed = __wasilibc_cwd;
   check("second chdir while the first is unfinished", tracked_chdir(other) == 0);
+  if (point == AFTER_LOOKUP)
+    expect_freed = __wasilibc_cwd;
   sem_post(&resume);
   check("pthread_join", pthread_join(thread, &ok) == 0 && ok != NULL);
-  check("the replaced buffer was freed once", freed_count == 1 && freed_wrong == 0);
+  check_replacement();
   expect_cwd("after interleaved chdirs", point == AFTER_PUBLISH ? other : target);
 }
 #endif
@@ -167,36 +232,27 @@ static const char *start_cwd(int scoped) {
   kernel_cwd = scoped ? "/sandbox" : "/";
   return kernel_cwd;
 }
-// A scoped process never asks the filesystem; a rooted one asks first and falls back.
-static void check_hook_calls(int scoped, int changes) {
-  check("chdir hook calls", chdir_hook_calls == (scoped ? 0 : changes));
-}
 #else
 static const char *start_cwd(int scoped) {
   (void)scoped;
   return "/";
 }
-static void check_hook_calls(int scoped, int changes) {
-  (void)scoped;
-  (void)changes;
-}
 #endif
 
-// Returns how many directory changes the phase made, or -1 for an unknown phase.
 static int run_phase(const char *phase, const char *first, const char *second) {
   if (strcmp(phase, "sequential") == 0) {
     sequential(first, second);
-    return 2;
+    return 0;
   }
 #ifdef WITH_RACE
   if (strcmp(phase, "concurrent") == 0) {
     concurrent(first, first, AFTER_PUBLISH);
-    return 2;
+    return 0;
   }
   if (strcmp(phase, "lookup") == 0) {
     // The shorter second lookup fits the first path's capacity.
     concurrent(second, first, AFTER_LOOKUP);
-    return 2;
+    return 0;
   }
 #endif
   return -1;
@@ -218,8 +274,7 @@ int main(int argc, char **argv) {
   // before any chdir is tracked.
   struct stat st;
   check("the target directory exists", stat(second, &st) == 0 && S_ISDIR(st.st_mode));
-  int changes = run_phase(argv[2], first, second);
-  if (changes < 0) {
+  if (run_phase(argv[2], first, second) < 0) {
     printf("FAIL unsupported phase %s\n", argv[2]);
     return 2;
   }
@@ -230,10 +285,14 @@ int main(int argc, char **argv) {
     check("missing directory", chdir("missing") == -1 && errno == ENOENT);
     check("plain file", chdir("file") == -1 && errno == ENOTDIR);
     expect_cwd("failed changes preserve cwd", root);
-    changes += 3;
+    reset_during_change(first, 0, first);
+    reset_during_change(scoped ? "/sandbox/missing" : "/missing", ENOENT, first);
+    reset_during_change(scoped ? "/sandbox/file" : "/file", ENOTDIR, first);
   }
   check("the literal initial cwd was never freed", freed_initial == 0);
-  check_hook_calls(scoped, changes);
+#ifdef WITH_HOOKS
+  check("local changes never call the host", chdir_hook_calls == 0);
+#endif
   printf("%s chdir-ownership %s %s\n", failures ? "FAIL" : "ok", argv[1], argv[2]);
   return failures != 0;
 }

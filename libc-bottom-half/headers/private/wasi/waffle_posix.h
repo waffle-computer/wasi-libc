@@ -59,8 +59,9 @@ typedef struct __waffle_filestat_ext {
 
 // The Waffle profile's hooks. waffle-fs-hooks.c defines each over a
 // runtime_fs import; a plain link leaves them null and imports nothing new.
-// Each returns a WASI errno. The open and truncate hooks' answers are final, ENOSYS
-// included. For the others, ENOSYS means the host has no such support, and the
+// Except for the immutable cwd route, filesystem operations return a WASI
+// errno. The cwd, open and truncate hooks' answers are final, ENOSYS included.
+// For the others, ENOSYS means the host has no such support, and the
 // caller falls back to plain Preview 1. For system information that means
 // one CPU and release "0.0.0", just as when the profile is absent.
 #ifdef __WAFFLE_PROFILE_HOOKS_DEFINED
@@ -99,6 +100,20 @@ __waffle_path_mkfifo_hook(__wasi_fd_t fd, const char *path, uint32_t mode);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
                             __wasi_filesize_t size);
+enum { __WAFFLE_CWD_PREOPENS = 0, __WAFFLE_CWD_KERNEL = 1 };
+__WAFFLE_HOOK extern int32_t __waffle_cwd_route_hook(void);
+
+#ifndef __WAFFLE_PROFILE_HOOKS_DEFINED
+static inline int32_t __waffle_cwd_route(void) {
+  if (!__waffle_cwd_route_hook)
+    return __WAFFLE_CWD_PREOPENS;
+  int32_t route = __waffle_cwd_route_hook();
+  if (route != __WAFFLE_CWD_PREOPENS && route != __WAFFLE_CWD_KERNEL)
+    __builtin_trap();
+  return route;
+}
+#endif
+
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_chdir_hook(const char *path);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd);
 __WAFFLE_HOOK extern __wasi_errno_t
@@ -110,13 +125,6 @@ __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used);
 __WAFFLE_HOOK extern __wasi_eventtype_t __waffle_poll_fd_state_hook(void);
 __WAFFLE_HOOK extern int __waffle_select_pause_hook(void);
 
-extern int __waffle_userspace_cwd;
-int __waffle_kernel_cwd_active(void);
-char *__waffle_getcwd_dup(void);
-__attribute__((__weak__)) extern int
-__waffle_find_relpath_alloc(const char *path, const char **abs_prefix,
-                            char **relative_buf, size_t *relative_buf_len,
-                            int can_realloc);
 int __waffle_chmod(const char *path, mode_t mode, int flag);
 int __waffle_nocwd_fchmodat(int dirfd, const char *path, mode_t mode, int flag);
 int __waffle_nocwd_openat_mode(int dirfd, const char *path, int oflag,

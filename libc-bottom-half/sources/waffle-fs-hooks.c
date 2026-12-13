@@ -9,7 +9,7 @@
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_posix.h>
 
-// posix.c and preopens.c only refer to chdir.o's relative-path resolvers
+// preopens.c only refers to chdir.o's relative-path resolvers
 // weakly. Pull them in even for programs that open files but never call
 // chdir. Section collection drops this pointer and the unused functions.
 __attribute__((__visibility__("hidden"))) int (*const __waffle_chdir_link)(const char *) = chdir;
@@ -63,6 +63,9 @@ __waffle_runtime_fs_path_mkfifo(uint32_t fd, const char *path, uint32_t path_len
 __attribute__((import_module("runtime_fs"), import_name("path_truncate"))) extern uint32_t
 __waffle_runtime_fs_path_truncate(uint32_t fd, const char *path, uint32_t path_len,
                                   uint64_t size);
+
+__attribute__((import_module("runtime_fs"), import_name("cwd_route"))) extern int32_t
+__waffle_runtime_fs_cwd_route(void);
 
 __attribute__((import_module("runtime_fs"), import_name("chdir"))) extern uint32_t
 __waffle_runtime_fs_chdir(const char *path, uint32_t path_len);
@@ -140,6 +143,10 @@ __wasi_errno_t __waffle_path_mkfifo_hook(__wasi_fd_t fd, const char *path, uint3
 __wasi_errno_t __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
                                            __wasi_filesize_t size) {
   return (__wasi_errno_t)__waffle_runtime_fs_path_truncate(fd, path, (uint32_t)strlen(path), size);
+}
+
+int32_t __waffle_cwd_route_hook(void) {
+  return __waffle_runtime_fs_cwd_route();
 }
 
 __wasi_errno_t __waffle_chdir_hook(const char *path) {

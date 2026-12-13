@@ -1,103 +1,163 @@
-#include "lock.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <lock.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wasi/libc-find-relpath.h>
-#include <wasi/libc.h>
+#include <wasi/preopen_path.h>
 #ifdef __wasip1__
 #include <wasi/waffle_posix.h>
 #endif
 
 DECLARE_WEAK_LOCK(__wasilibc_cwd_lock, extern);
 extern char *__wasilibc_cwd;
-static int __wasilibc_cwd_mallocd = 0;
 
-#ifdef __wasip1__
-static int has_root_preopen(void) {
-  int saved = errno;
-  const char *abs_prefix = NULL;
-  const char *rel = NULL;
-  int fd = __wasilibc_find_abspath("/", &abs_prefix, &rel);
-  errno = saved;
-  return fd >= 0;
-}
-#endif
+// Preserve interior components (including "..") for the filesystem to walk.
+static int compose(struct __wasilibc_path *operand, const char *cwd) {
+  const char *path = operand->name;
+  if (path[0] == '.' && path[1] == '/')
+    path += 2;
+  if (!strcmp(path, ".") || !strcmp(path, "./"))
+    path = "";
 
-int chdir(const char *path) {
-#ifdef __wasip1__
-  if (__waffle_chdir_hook && has_root_preopen()) {
-    __wasi_errno_t err = __waffle_chdir_hook(path);
-    if (err != __WASI_ERRNO_NOSYS) {
-      if (err != 0) {
-        errno = err;
-        return -1;
-      }
-      return 0;
-    }
-  }
-#endif
-  // Lookup releases the cwd lock before fstatat. Keep the selected path
-  // private until we publish it, even if another thread changes cwd meanwhile.
-  char *relative_buf = NULL;
-  size_t relative_buf_len = 0;
-
-  // Find a preopen'd directory as well as a relative path we're anchored
-  // from which we're changing directories to.
-  const char *abs;
-  int parent_fd = __wasilibc_find_relpath_alloc(path, &abs, &relative_buf,
-                                                &relative_buf_len, 1);
-  if (parent_fd == -1)
-    return -1;
-
-  // Make sure that this directory we're accessing is indeed a directory.
-  struct stat dirinfo;
-  int ret = fstatat(parent_fd, relative_buf, &dirinfo, 0);
-  if (ret == -1 || !S_ISDIR(dirinfo.st_mode)) {
-    int error = ret == -1 ? errno : ENOTDIR;
-    free(relative_buf);
-    errno = error;
-    return -1;
-  }
-
-  // Turn our lookup buffer into the new cwd. A preopen root has relative
-  // path ".", and the root preopen has an empty absolute prefix.
-  size_t abs_len = strlen(abs);
-  size_t rel_len = strcmp(relative_buf, ".") == 0 ? 0 : strlen(relative_buf);
-  size_t prefix_len = 1 + abs_len + (abs_len && rel_len);
-  char *new_cwd = realloc(relative_buf, prefix_len + rel_len + 1);
-  if (new_cwd == NULL) {
-    free(relative_buf);
+  size_t base = strlen(cwd);
+  size_t len = strlen(path);
+  int slash = len && base && cwd[base - 1] != '/';
+  if (len > SIZE_MAX - base - slash - 1) {
     errno = ENOMEM;
     return -1;
   }
-  memmove(new_cwd + prefix_len, new_cwd, rel_len);
-  new_cwd[prefix_len + rel_len] = '\0';
-  new_cwd[0] = '/';
-  memcpy(new_cwd + 1, abs, abs_len);
-  if (abs_len && rel_len)
-    new_cwd[1 + abs_len] = '/';
-
-  // And set our new malloc'd buffer into the global cwd, freeing the
-  // previous one if necessary. The pointer and whether it was malloc'd change
-  // together under the lock, so concurrent first calls never free the initial
-  // "/" literal or leak a buffer another thread published.
-  WEAK_LOCK(__wasilibc_cwd_lock);
-  char *prev_cwd = __wasilibc_cwd;
-  int prev_mallocd = __wasilibc_cwd_mallocd;
-  __wasilibc_cwd = new_cwd;
-  __wasilibc_cwd_mallocd = 1;
-#ifdef __wasip1__
-  __waffle_userspace_cwd = 1;
-#endif
-  WEAK_UNLOCK(__wasilibc_cwd_lock);
-  if (prev_mallocd)
-    free(prev_cwd);
+  int copy_base = operand->storage == NULL;
+  char *name = realloc(operand->storage, base + slash + len + 1);
+  if (!name) {
+    errno = ENOMEM;
+    return -1;
+  }
+  if (copy_base)
+    memcpy(name, cwd, base);
+  if (slash)
+    name[base] = '/';
+  memcpy(name + base + slash, path, len + 1);
+  operand->storage = name;
+  operand->name = name;
   return 0;
+}
+
+// Both operands use the same owned base, even if another chdir publishes
+// while we compose the names. Callers release each operand's storage.
+int __wasilibc_absolutize(struct __wasilibc_path *first,
+                          struct __wasilibc_path *second) {
+  char *cwd = getcwd(NULL, 0);
+  if (!cwd)
+    return -1;
+  // Grow the snapshot in place for the last name. If there are two,
+  // compose the other one before realloc can move the snapshot.
+  struct __wasilibc_path *last = second ? second : first;
+  last->storage = cwd;
+  if (first && second && compose(first, cwd))
+    return -1;
+  return compose(last, cwd);
+}
+
+// Public lookups always select a real preopen, even on the kernel route.
+// Only chdir requests a prefix that must survive a preopen reset.
+static int find_preopen(const char *path, const char **borrowed, char **owned,
+                        char **relative, size_t *capacity, int can_realloc) {
+  if (!*path) {
+    errno = ENOENT;
+    return -1;
+  }
+  __WASILIBC_PATH(operand, AT_FDCWD, path);
+  if (*path != '/' && __wasilibc_absolutize(&operand, NULL))
+    return -1;
+
+  const char *rel;
+  int fd = owned ? __wasilibc_find_abspath_owned(operand.name, owned, &rel)
+                 : __wasilibc_find_abspath(operand.name, borrowed, &rel);
+  if (fd < 0)
+    return -1;
+  size_t len = strlen(rel) + 1;
+  if (*capacity < len) {
+    if (!can_realloc) {
+      errno = ERANGE;
+      return -1;
+    }
+    char *tmp = realloc(*relative, len);
+    if (!tmp) {
+      errno = ENOMEM;
+      return -1;
+    }
+    *relative = tmp;
+    *capacity = len;
+  }
+  memcpy(*relative, rel, len);
+  return fd;
+}
+
+int __wasilibc_find_relpath_alloc(const char *path, const char **abs_prefix,
+                                  char **relative_buf, size_t *relative_buf_len,
+                                  int can_realloc) {
+  return find_preopen(path, abs_prefix, NULL, relative_buf, relative_buf_len,
+                      can_realloc);
+}
+
+static int publish_directory(int fd, const char *prefix, char *relative) {
+  struct stat st;
+  if (fstatat(fd, relative, &st, 0) < 0)
+    return -1;
+  if (!S_ISDIR(st.st_mode)) {
+    errno = ENOTDIR;
+    return -1;
+  }
+
+  // A preopen root has relative name ".". The root prefix is empty.
+  size_t abs_len = strlen(prefix);
+  size_t rel_len = strcmp(relative, ".") == 0 ? 0 : strlen(relative);
+  size_t prefix_len = 1 + abs_len + (abs_len && rel_len);
+  char *next = realloc(relative, prefix_len + rel_len + 1);
+  if (!next) {
+    errno = ENOMEM;
+    return -1;
+  }
+  memmove(next + prefix_len, next, rel_len);
+  next[prefix_len + rel_len] = '\0';
+  next[0] = '/';
+  memcpy(next + 1, prefix, abs_len);
+  if (abs_len && rel_len)
+    next[1 + abs_len] = '/';
+
+  WEAK_LOCK(__wasilibc_cwd_lock);
+  char *previous = __wasilibc_cwd_mallocd ? __wasilibc_cwd : NULL;
+  __wasilibc_cwd = next;
+  __wasilibc_cwd_mallocd = 1;
+  WEAK_UNLOCK(__wasilibc_cwd_lock);
+  free(previous);
+  return 0;
+}
+
+int chdir(const char *path) {
+#ifdef __wasip1__
+  if (__waffle_cwd_route() == __WAFFLE_CWD_KERNEL) {
+    __wasi_errno_t error = __waffle_chdir_hook(path);
+    if (error)
+      errno = error;
+    return error ? -1 : 0;
+  }
+#endif
+  char *prefix = NULL;
+  char *relative = NULL;
+  size_t capacity = 0;
+  int fd = find_preopen(path, NULL, &prefix, &relative, &capacity, 1);
+  int result = fd < 0 ? -1 : publish_directory(fd, prefix, relative);
+  int saved = errno;
+  free(prefix);
+  if (result < 0)
+    free(relative);
+  errno = saved;
+  return result;
 }
 
 int fchdir(int fd) {
@@ -118,160 +178,3 @@ int fchdir(int fd) {
   errno = ENOSYS;
   return -1;
 }
-
-// Computes an absolute path for `path` based on the current working directory.
-//
-// The caller must already hold `__wasilibc_cwd_lock`: this function reads the
-// global cwd and writes the static `make_absolute_buf` (a pointer into which is
-// returned), so both must stay stable until the caller is done with the result.
-static const char *make_absolute_from(const char *cwd, const char *path) {
-  static char *make_absolute_buf = NULL;
-  static size_t make_absolute_len = 0;
-
-  // If this path is absolute, then we return it as-is.
-  if (path[0] == '/') {
-    return path;
-  }
-
-#ifndef _REENTRANT
-  // If the path is empty, or points to the current directory, then return
-  // the current directory when it is the persistent __wasilibc_cwd buffer.
-  if (cwd == __wasilibc_cwd &&
-      (path[0] == 0 || !strcmp(path, ".") || !strcmp(path, "./"))) {
-    return __wasilibc_cwd;
-  }
-#endif
-
-  // If the path starts with `./` then we won't be appending that to the cwd.
-  if (path[0] == '.' && path[1] == '/')
-    path += 2;
-
-  // Otherwise we'll take the current directory, add a `/`, and then add the
-  // input `path`. Note that this doesn't do any normalization (like removing
-  // `/./`).
-  size_t cwd_len = strlen(cwd);
-  size_t path_len = path ? strlen(path) : 0;
-  int need_slash = cwd_len > 0 && cwd[cwd_len - 1] == '/' ? 0 : 1;
-  size_t alloc_len = cwd_len + path_len + 1 + need_slash;
-  if (alloc_len > make_absolute_len) {
-    char *tmp = realloc(make_absolute_buf, alloc_len);
-    if (tmp == NULL) {
-      return NULL;
-    }
-    make_absolute_buf = tmp;
-    make_absolute_len = alloc_len;
-  }
-  strcpy(make_absolute_buf, cwd);
-
-  if (path[0] == 0 || !strcmp(path, ".") || !strcmp(path, "./")) {
-    return make_absolute_buf;
-  }
-
-  if (need_slash)
-    strcpy(make_absolute_buf + cwd_len, "/");
-  strcpy(make_absolute_buf + cwd_len + need_slash, path);
-  return make_absolute_buf;
-}
-
-// Helper function defined only in this object file and weakly referenced from
-// `preopens.c` and `posix.c` This function isn't necessary unless `chdir` is
-// pulled in because all paths are otherwise absolute or relative to the root.
-int __wasilibc_find_relpath_alloc(const char *path, const char **abs_prefix,
-                                  char **relative_buf, size_t *relative_buf_len,
-                                  int can_realloc) {
-  // An empty pathname names no file (POSIX), so it must not become the cwd.
-  if (path[0] == '\0') {
-    errno = ENOENT;
-    return -1;
-  }
-  char *live_cwd = NULL;
-#ifdef __wasip1__
-  // Public __wasilibc_find_relpath(_alloc) always returns a real preopen fd
-  // (>= 0) or -1, never AT_FDCWD. When the kernel owns cwd, query live kernel
-  // cwd so callers such as coreutils follow chdir/fchdir and directory renames.
-  if (path[0] != '/' && __waffle_kernel_cwd_active()) {
-    live_cwd = __waffle_getcwd_dup();
-    if (live_cwd == NULL)
-      return -1;
-  }
-#endif
-  WEAK_LOCK(__wasilibc_cwd_lock);
-
-  // First, make our path absolute taking the cwd into account.
-  const char *abspath =
-      make_absolute_from(live_cwd != NULL ? live_cwd : __wasilibc_cwd, path);
-  free(live_cwd);
-  if (abspath == NULL) {
-    WEAK_UNLOCK(__wasilibc_cwd_lock);
-    errno = ENOMEM;
-    return -1;
-  }
-
-  // Next use our absolute path and split it. Find the preopened `fd` parent
-  // directory and set `abs_prefix`. Next up we'll be trying to fit `rel`
-  // into `relative_buf`.
-  const char *rel;
-  int fd = __wasilibc_find_abspath(abspath, abs_prefix, &rel);
-  if (fd == -1) {
-    WEAK_UNLOCK(__wasilibc_cwd_lock);
-    return -1;
-  }
-
-  size_t rel_len = strlen(rel);
-  if (*relative_buf_len < rel_len + 1) {
-    if (!can_realloc) {
-      WEAK_UNLOCK(__wasilibc_cwd_lock);
-      errno = ERANGE;
-      return -1;
-    }
-    char *tmp = realloc(*relative_buf, rel_len + 1);
-    if (tmp == NULL) {
-      WEAK_UNLOCK(__wasilibc_cwd_lock);
-      errno = ENOMEM;
-      return -1;
-    }
-    *relative_buf = tmp;
-    *relative_buf_len = rel_len + 1;
-  }
-  strcpy(*relative_buf, rel);
-  WEAK_UNLOCK(__wasilibc_cwd_lock);
-  return fd;
-}
-
-#ifdef __wasip1__
-// Internal helper used only by libc-bottom-half/sources/posix.c. Passes
-// relative paths directly to the kernel via AT_FDCWD when the host maintains an
-// inode-pinned kernel working directory and the process holds a '/' preopen.
-// Processes with scoped preopens (no '/') delegate to __wasilibc_find_relpath_alloc
-// so relative paths resolve through their scoped preopen without widening authority.
-int __waffle_find_relpath_alloc(const char *path, const char **abs_prefix,
-                                char **relative_buf, size_t *relative_buf_len,
-                                int can_realloc) {
-  if (path[0] != '/' && __waffle_kernel_cwd_active() && has_root_preopen()) {
-    if (path[0] == '\0') {
-      errno = ENOENT;
-      return -1;
-    }
-    size_t rel_len = strlen(path);
-    if (*relative_buf_len < rel_len + 1) {
-      if (!can_realloc) {
-        errno = ERANGE;
-        return -1;
-      }
-      char *tmp = realloc(*relative_buf, rel_len + 1);
-      if (tmp == NULL) {
-        errno = ENOMEM;
-        return -1;
-      }
-      *relative_buf = tmp;
-      *relative_buf_len = rel_len + 1;
-    }
-    memcpy(*relative_buf, path, rel_len + 1);
-    if (abs_prefix != NULL)
-      *abs_prefix = "";
-    return AT_FDCWD;
-  }
-  return __wasilibc_find_relpath_alloc(path, abs_prefix, relative_buf,
-                                       relative_buf_len, can_realloc);
-}
-#endif

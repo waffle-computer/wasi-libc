@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <wasi/libc-nocwd.h>
 #include <wasi/libc.h>
+#include <wasi/preopen_path.h>
 #include <wasi/waffle_posix.h>
 
 // If the platform doesn't define O_TMPFILE, we don't need to worry about it.
@@ -162,34 +163,20 @@ int utimensat(int dirfd, const char *pathname, const struct timespec times[2],
 
 int linkat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,
            int flags) {
-  if ((olddirfd == AT_FDCWD || oldpath[0] == '/') &&
-      (newdirfd == AT_FDCWD || newpath[0] == '/')) {
-    return __wasilibc_link(oldpath, newpath, flags);
-  }
-  if (olddirfd == AT_FDCWD || oldpath[0] == '/') {
-    return __wasilibc_link_newat(oldpath, newdirfd, newpath, flags);
-  }
-  if (newdirfd == AT_FDCWD || newpath[0] == '/') {
-    return __wasilibc_link_oldat(olddirfd, oldpath, newpath, flags);
-  }
-
-  return __wasilibc_nocwd_linkat(olddirfd, oldpath, newdirfd, newpath, flags);
+  __WASILIBC_PATH(old, olddirfd, oldpath);
+  __WASILIBC_PATH(new, newdirfd, newpath);
+  if (__wasilibc_resolve_paths(&old, &new))
+    return -1;
+  return __wasilibc_nocwd_linkat(old.fd, old.name, new.fd, new.name, flags);
 }
 
 int renameat(int olddirfd, const char *oldpath, int newdirfd,
              const char *newpath) {
-  if ((olddirfd == AT_FDCWD || oldpath[0] == '/') &&
-      (newdirfd == AT_FDCWD || newpath[0] == '/')) {
-    return rename(oldpath, newpath);
-  }
-  if (olddirfd == AT_FDCWD || oldpath[0] == '/') {
-    return __wasilibc_rename_newat(oldpath, newdirfd, newpath);
-  }
-  if (newdirfd == AT_FDCWD || newpath[0] == '/') {
-    return __wasilibc_rename_oldat(olddirfd, oldpath, newpath);
-  }
-
-  return __wasilibc_nocwd_renameat(olddirfd, oldpath, newdirfd, newpath);
+  __WASILIBC_PATH(old, olddirfd, oldpath);
+  __WASILIBC_PATH(new, newdirfd, newpath);
+  if (__wasilibc_resolve_paths(&old, &new))
+    return -1;
+  return __wasilibc_nocwd_renameat(old.fd, old.name, new.fd, new.name);
 }
 
 int __wasilibc_unlinkat(int dirfd, const char *path) {
