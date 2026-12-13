@@ -51,7 +51,7 @@ static int32_t (*const __waffle_signal_dispatch_anchor)(void) =
     __waffle_signal_dispatch;
 
 // Pull waffle-abort.o whenever a program links sigaction() or signal() so
-// abort() resolves __waffle_abort even without waffle-command-cwd.o.
+// abort() resolves __waffle_abort even without waffle-process.o.
 extern void __waffle_abort(void);
 __attribute__((__visibility__("hidden"))) void (*const __waffle_signal_abort_link)(void) =
     __waffle_abort;

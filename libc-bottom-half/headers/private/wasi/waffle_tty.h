@@ -2,9 +2,8 @@
 #define __wasi_waffle_tty_h
 
 // Waffle's POSIX TTY hooks over runtime_proc.tty_{openpt,open_peer,ioctl}.
-// waffle-tty-hooks.o (pulled from libc.a by waffle-command-cwd.o or
-// waffle-process.o) defines strong hooks; plain stock WASI links leave them
-// null and import nothing from runtime_proc.
+// waffle-tty-hooks.o (pulled from libc.a by waffle-process.o) defines strong hooks.
+// Plain WASI links leave them null and import nothing from runtime_proc.
 
 #include <stdint.h>
 

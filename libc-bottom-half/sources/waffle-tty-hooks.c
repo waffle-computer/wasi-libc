@@ -1,7 +1,6 @@
 #if defined(__wasip1__)
-// Strong TTY hook definitions pulled from libc.a when waffle-command-cwd.o or
-// waffle-process.o is linked. Plain stock WASI links never pull this object and
-// emit zero runtime_proc.tty_* imports.
+// Strong TTY hook definitions pulled from libc.a when waffle-process.o is linked.
+// Plain WASI links leave out this object and its runtime_proc.tty_* imports.
 #define __WAFFLE_TTY_HOOKS_DEFINED
 #include <stdint.h>
 #include <wasi/waffle_tty.h>

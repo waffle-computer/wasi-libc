@@ -24,7 +24,7 @@ WAFFLE_IMPORT(sigsuspend)
 int __waffle_runtime_sigsuspend(const uint64_t *mask, uint32_t mask_len);
 
 // Pull waffle-abort.o whenever a program links any signal operation so abort()
-// resolves __waffle_abort even without waffle-command-cwd.o.
+// resolves __waffle_abort even without waffle-process.o.
 extern void __waffle_abort(void);
 static void (*const __waffle_signal_ops_abort_link)(void) = __waffle_abort;
 

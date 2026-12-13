@@ -200,40 +200,21 @@ if ! printf '%s\n' "$stock_info" | grep -qx 'IMPORT=wasi_snapshot_preview1.fd_fd
   exit 1
 fi
 
-# 2. Command-cwd guest: imports runtime_proc.cwd and calls __waffle_init_command_cwd from _start.
+# 2. The same open-only guest must link the live cwd resolver, even though
+# it calls neither chdir nor getcwd. No startup snapshot is involved.
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
-  -Wl,--max-memory=268435456 "$work/stock.c" "$libdir/waffle-command-cwd.o" \
-  -o "$work/command-cwd.wasm"
-cwd_info=$(inspect_wasm "$work/command-cwd.wasm")
-if ! printf '%s\n' "$cwd_info" | grep -qx 'IMPORT=runtime_proc.cwd:(i32,i32)->(i32)'; then
-  echo "FAIL: command-cwd guest missing runtime_proc.cwd import" >&2
+  -Wl,--max-memory=268435456 "$work/stock.c" "$libdir/waffle-process.o" \
+  -o "$work/profile.wasm"
+profile_info=$(inspect_wasm "$work/profile.wasm")
+# The process object selects the filesystem hooks. Open must install
+# O_CLOEXEC in the same call, even for a read-only descriptor.
+if ! grep -Fxq 'IMPORT=runtime_fs.getcwd:(i32,i32,i32)->(i32)' <<< "$profile_info" ||
+   [[ $(grep -Fc 'IMPORT=runtime_fs.path_open_mode:' <<< "$profile_info") != 1 ]] ||
+   grep -Eq '^IMPORT=runtime_proc\.(cwd|fd_cloexec):' <<< "$profile_info"; then
+  echo "FAIL: open must use the filesystem cwd and install O_CLOEXEC in path_open_mode" >&2
+  echo "$profile_info" >&2
   exit 1
 fi
-
-# Either opt-in object can supply the same open hook. Check the actual links,
-# including both orders of the strong and weak definitions. An open alone
-# must not pull in a separate descriptor flag setter.
-check_open_imports() {
-  local profile=$1 imports=$2
-  if [[ $(grep -Fc 'IMPORT=runtime_fs.path_open_mode:' <<< "$imports") != 1 ]] ||
-     grep -Fq 'IMPORT=runtime_proc.fd_cloexec:' <<< "$imports"; then
-    echo "FAIL: $profile must install O_CLOEXEC in path_open_mode" >&2
-    echo "$imports" >&2
-    exit 1
-  fi
-}
-check_open_imports cwd "$cwd_info"
-for profile in process cwd-process process-cwd; do
-  case "$profile" in
-    process) objects=("$libdir/waffle-process.o") ;;
-    cwd-process) objects=("$libdir/waffle-command-cwd.o" "$libdir/waffle-process.o") ;;
-    process-cwd) objects=("$libdir/waffle-process.o" "$libdir/waffle-command-cwd.o") ;;
-  esac
-  "$clang" --target="$target" --sysroot="$sysroot" -O2 \
-    -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/stock.c" "${objects[@]}" \
-    -o "$work/open-$profile.wasm"
-  check_open_imports "$profile" "$(inspect_wasm "$work/open-$profile.wasm")"
-done
 
 # System information. Compile the same calls with stock libc, the real command
 # profile and recording hooks. The unused profile above must retain neither import.
@@ -298,7 +279,7 @@ EOF
 system_cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/system-info.c")
 "${system_cc[@]}" -o "$work/system-stock.wasm"
-"${system_cc[@]}" "$libdir/waffle-command-cwd.o" -o "$work/system-profile.wasm"
+"${system_cc[@]}" "$libdir/waffle-process.o" -o "$work/system-profile.wasm"
 "${system_cc[@]}" -DRECORD_SYSTEM_INFO -I"$repo_root/libc-bottom-half/headers/private" \
   -o "$work/system-hooks.wasm"
 system_stock=$(inspect_wasm "$work/system-stock.wasm")
@@ -312,7 +293,7 @@ for signature in 'nprocessors:(i32)->(i32)' 'uname_release:(i32,i32)->(i32)'; do
     echo "FAIL: command profile lacks runtime_fs.$signature" >&2
     exit 1
   fi
-  if grep -Fq "IMPORT=runtime_fs.${signature%%:*}:" <<< "$cwd_info"; then
+  if grep -Fq "IMPORT=runtime_fs.${signature%%:*}:" <<< "$profile_info"; then
     echo "FAIL: command profile retained unused runtime_fs.$signature" >&2
     exit 1
   fi
@@ -331,7 +312,7 @@ fi
 #     runtime_fs.path_mkfifo. mknod of type 0 or S_IFREG creates an empty regular file through
 #     openat, as on Linux; any other type fails before the hook (EPERM for a known type, EINVAL for
 #     bits naming none). A stock link imports nothing and its FIFO calls fail with ENOSYS. The hook
-#     guest links its own recording hook instead of waffle-command-cwd.o, so with WASMTIME set it
+#     guest links its own recording hook instead of waffle-process.o, so with WASMTIME set it
 #     checks the dirfd, relative path and mode libc hands the host, and the errno it returns, for
 #     absolute paths, a dirfd, and relative paths after chdir. The kernel-cwd guest also answers
 #     the getcwd hook, so libc takes the kernel working directory route.
@@ -506,10 +487,7 @@ static void expect_sentinel(const char *what, int ret, const char *path, uint32_
   }
   calls = 0;
 }
-// What waffle-command-cwd.o's startup does with the cwd runtime_proc.cwd reports.
-extern void __wasilibc_set_initial_cwd(char *new_cwd);
 int main(void) {
-  __wasilibc_set_initial_cwd(strdup("/"));
   int dirfd = open("/", O_RDONLY | O_DIRECTORY);
   if (dirfd < 0) {
     puts("FAIL open /");
@@ -543,21 +521,21 @@ if inspect_wasm "$work/fifo-stock.wasm" | grep -E '^IMPORT=runtime_(proc|fs|net)
 fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/fifo-stock.c" -I"$work" \
-  "$libdir/waffle-command-cwd.o" -o "$work/fifo-profile.wasm"
+  "$libdir/waffle-process.o" -o "$work/fifo-profile.wasm"
 if ! inspect_wasm "$work/fifo-profile.wasm" |
   grep -qx 'IMPORT=runtime_fs.path_mkfifo:(i32,i32,i32,i32)->(i32)'; then
   echo "FAIL: a profile guest calling mkfifo and mknod lacks runtime_fs.path_mkfifo:(i32,i32,i32,i32)->(i32)" >&2
   exit 1
 fi
 # --gc-sections drops the hook, and its import, from a profile guest that never creates a FIFO.
-if printf '%s\n' "$cwd_info" | grep -q '^IMPORT=runtime_fs\.path_mkfifo:'; then
-  echo "FAIL: the command-cwd guest imported runtime_fs.path_mkfifo without calling mkfifo" >&2
+if printf '%s\n' "$profile_info" | grep -q '^IMPORT=runtime_fs\.path_mkfifo:'; then
+  echo "FAIL: the profile guest imported runtime_fs.path_mkfifo without calling mkfifo" >&2
   exit 1
 fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -I"$work" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/fifo-hook.c" -o "$work/fifo-hook.wasm"
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -I"$work" \
-  -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/fifo-kernel-cwd.c" \
+  -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/fifo-kernel-cwd.c" -Wl,-u,chdir \
   -o "$work/fifo-kernel-cwd.wasm"
 if [[ -n "${WASMTIME:-}" ]]; then
   fifo_wasmtime=()
@@ -660,7 +638,7 @@ fi
 #     Without the flag the filetype decides, as before. __WAFFLE_FILESTAT_EXT_RDEV carries a
 #     character device's number, in musl's dev_t layout, into st_rdev; without the flag st_rdev
 #     stays 0 whatever the rdev word holds. The guest links its own stat hooks instead of
-#     waffle-command-cwd.o, so with WASMTIME set it runs against answers it chooses.
+#     waffle-process.o, so with WASMTIME set it runs against answers it chooses.
 cat > "$work/stat-fifo.c" <<'EOF'
 #include <fcntl.h>
 #include <stdint.h>
@@ -920,9 +898,7 @@ __wasi_errno_t __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
   seen_size = size;
   return 0;
 }
-extern void __wasilibc_set_initial_cwd(char *new_cwd);
 int main(void) {
-  __wasilibc_set_initial_cwd(strdup("/"));
   int ret = truncate("rel", 9);
   if (ret != 0 || calls != 1 || seen_fd != 0xfffffffeu || strcmp(seen_path, "rel") != 0 ||
       seen_size != 9) {
@@ -950,22 +926,22 @@ if inspect_wasm "$work/truncate-stock.wasm" | grep -E '^IMPORT=runtime_(proc|fs|
 fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -I"$work" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/truncate-stock.c" \
-  "$libdir/waffle-command-cwd.o" -o "$work/truncate-profile.wasm"
+  "$libdir/waffle-process.o" -o "$work/truncate-profile.wasm"
 if ! inspect_wasm "$work/truncate-profile.wasm" |
   grep -qx 'IMPORT=runtime_fs.path_truncate:(i32,i32,i32,i64)->(i32)'; then
   echo "FAIL: a profile guest calling truncate lacks runtime_fs.path_truncate:(i32,i32,i32,i64)->(i32)" >&2
   exit 1
 fi
 # --gc-sections drops the hook, and its import, from a profile guest that never truncates by path.
-if printf '%s\n' "$cwd_info" | grep -q '^IMPORT=runtime_fs\.path_truncate:'; then
-  echo "FAIL: the command-cwd guest imported runtime_fs.path_truncate without calling truncate" >&2
+if printf '%s\n' "$profile_info" | grep -q '^IMPORT=runtime_fs\.path_truncate:'; then
+  echo "FAIL: the profile guest imported runtime_fs.path_truncate without calling truncate" >&2
   exit 1
 fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -I"$work" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/truncate-hook.c" \
   -o "$work/truncate-hook.wasm"
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -I"$work" \
-  -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/truncate-kernel-cwd.c" \
+  -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/truncate-kernel-cwd.c" -Wl,-u,chdir \
   -o "$work/truncate-kernel-cwd.wasm"
 if [[ -n "${WASMTIME:-}" ]]; then
   truncate_wasmtime=()
@@ -1719,6 +1695,9 @@ if [[ -n "${WASMTIME:-}" ]]; then
   done
 fi
 
+# 2k. Check ownership of the userspace working directory under sequential and concurrent changes.
+source "$repo_root/scripts/chdir-ownership.sh"
+
 # 3. Fork-profile guest: imports runtime_proc.fork_{begin,exit,restore} and uses exnref EH tag.
 cat > "$work/fork.c" <<'EOF'
 #include <unistd.h>
@@ -1736,7 +1715,7 @@ EOF
   -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
   -Wl,--max-memory=268435456 \
   -Wl,-mllvm,-wasm-enable-sjlj -Wl,-mllvm,-wasm-use-legacy-eh=false \
-  "$work/fork.c" "$libdir/waffle-command-cwd.o" "$libdir/waffle-process.o" "$libdir/waffle-fork.o" \
+  "$work/fork.c" "$libdir/waffle-process.o" "$libdir/waffle-fork.o" \
   -lsetjmp -o "$work/fork.wasm"
 fork_info=$(inspect_wasm "$work/fork.wasm")
 for spec in \
@@ -1870,7 +1849,7 @@ int main(void) {
 EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${continuation_flags[@]}" \
   -D_WAFFLE_CONTINUATION_FORK -Wl,--max-memory=268435456 \
-  "$work/continuation-fork.c" "$libdir/waffle-command-cwd.o" "$libdir/waffle-process.o" \
+  "$work/continuation-fork.c" "$libdir/waffle-process.o" \
   "$continuation_object" -o "$work/continuation-fork.wasm"
 continuation_info=$(inspect_wasm "$work/continuation-fork.wasm")
 for spec in \
@@ -2455,7 +2434,7 @@ fi
 
 # 5. Signal dispatch export & exact signature hygiene under --gc-sections:
 #    - abort-only and raise-only guests must NOT export __waffle_signal_dispatch or import claim_signal;
-#    - signal()-only + abort() (without command-cwd) MUST export __waffle_signal_dispatch:()->(i32),
+#    - signal()-only + abort() (without waffle-process.o) MUST export __waffle_signal_dispatch:()->(i32),
 #      import claim_signal:(i32)->(i32), and resolve __waffle_abort;
 #    - sigaction + sigsuspend + pause + sigsetjmp/siglongjmp MUST carry exact signatures + EH tag.
 cat > "$work/abort-only.c" <<'EOF'
@@ -2464,7 +2443,7 @@ int main(void) { abort(); }
 EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
-  "$work/abort-only.c" "$libdir/waffle-command-cwd.o" -o "$work/abort-only.wasm"
+  "$work/abort-only.c" "$libdir/waffle-process.o" -o "$work/abort-only.wasm"
 abort_info=$(inspect_wasm "$work/abort-only.wasm")
 if printf '%s\n' "$abort_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
   echo "FAIL: abort-only command unexpectedly exported __waffle_signal_dispatch" >&2
@@ -2573,7 +2552,7 @@ for spec in "signal:(i32,i32)->(i32)" "signal_mask:(i32,i32,i32)->(i32)" "claim_
 done
 waffle_abort_idx=$(printf '%s\n' "$sigfn_info" | sed -n 's/^FUNC=__waffle_abort://p')
 if [[ -z "$waffle_abort_idx" ]]; then
-  echo "FAIL: signal()-only guest without command-cwd is missing __waffle_abort function" >&2
+  echo "FAIL: signal()-only guest without waffle-process.o is missing __waffle_abort function" >&2
   exit 1
 fi
 if ! "$objdump" --disassemble-symbols=abort "$work/signal-func-only.wasm" | grep -E "call[[:space:]]+${waffle_abort_idx}([[:space:]]|$)" >/dev/null; then
@@ -2663,6 +2642,7 @@ fi
 
 # The child environment and the search path are independent spawn inputs.
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--wrap=__waffle_runtime_fs_getcwd \
   -Wl,--wrap=__waffle_rp_job_of -Wl,--wrap=__waffle_rp_spawn \
   -Wl,--max-memory=268435456 "$repo_root/scripts/spawn-path.c" \
   "$libdir/waffle-process.o" -o "$work/spawn-path.wasm"
@@ -2680,6 +2660,7 @@ assert [call["executable"] for call in calls] == ["tool"] * 4 + ["./tool", "tool
 assert all("searchPath" not in call for call in calls[4:6]), calls
 assert calls[6]["searchPath"] == "/bin:/usr/bin", calls
 for call in calls:
+    assert call["cwd"] == "/work", call
     assert call["env"] == {"PATH": ":/other"}, call
     assert call["fileActions"] == [{"kind": "chdir", "path": "child"}], call
 PY
@@ -2855,7 +2836,7 @@ int main(void) {
 }
 EOF
   "$clang" --target="$target" --sysroot="$sysroot" -O2 -pthread \
-    -Wl,--max-memory=268435456 "$work/threads.c" "$libdir/waffle-command-cwd.o" \
+    -Wl,--max-memory=268435456 "$work/threads.c" "$libdir/waffle-process.o" \
     -o "$work/threads.wasm"
   threads_info=$(inspect_wasm "$work/threads.wasm")
   if ! printf '%s\n' "$threads_info" | grep -qx 'IMPORT=wasi.thread-spawn:(i32)->(i32)'; then

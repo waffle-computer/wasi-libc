@@ -20,7 +20,7 @@ int __waffle_kernel_cwd_active(void) {
   if (!__waffle_getcwd_hook)
     return 0;
   WEAK_LOCK(__wasilibc_cwd_lock);
-  int cached = __waffle_kernel_cwd_state;
+  int cached = __waffle_userspace_cwd ? -1 : __waffle_kernel_cwd_state;
   WEAK_UNLOCK(__wasilibc_cwd_lock);
   if (cached != 0)
     return cached > 0;
@@ -94,19 +94,11 @@ char *__waffle_getcwd_dup(void) {
   return allocated;
 }
 
-static int waffle_use_kernel_getcwd(void) {
-  WEAK_LOCK(__wasilibc_cwd_lock);
-  int userspace = __waffle_userspace_cwd;
-  WEAK_UNLOCK(__wasilibc_cwd_lock);
-  if (userspace)
-    return 0;
-  return __waffle_kernel_cwd_active();
-}
 #endif
 
 char *getcwd(char *buf, size_t size) {
 #ifdef __wasip1__
-  if (waffle_use_kernel_getcwd()) {
+  if (__waffle_kernel_cwd_active()) {
     if (buf != NULL) {
       __wasi_errno_t err = waffle_getcwd_into(buf, size);
       if (err == 0)

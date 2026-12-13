@@ -149,7 +149,7 @@ if (WASI STREQUAL "p1")
     cloudlibc/src/libc/sys/socket/send.c
     cloudlibc/src/libc/sys/socket/shutdown.c
     sources/accept-wasip1.c
-    sources/__waffle_command_cwd_default.c
+    sources/waffle-fs-hooks.c
     sources/__waffle_process_default.c
     sources/waffle_chmod.c
     sources/waffle_identity.c
@@ -270,16 +270,6 @@ if (WASI STREQUAL "p1")
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:crt1-command> ${crt_sysroot}/crt1-command.o
     DEPENDS crt1-command $<TARGET_OBJECTS:crt1-command>
   )
-  add_library(waffle-command-cwd OBJECT crt/waffle-command-cwd.c)
-  target_link_libraries(waffle-command-cwd PRIVATE musl-top-half-interface)
-  set_pic(waffle-command-cwd)
-  target_compile_options(waffle-command-cwd PRIVATE -fvisibility=default -fno-lto)
-  target_include_directories(waffle-command-cwd PRIVATE headers/private)
-  add_custom_command(
-    OUTPUT ${crt_sysroot}/waffle-command-cwd.o
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:waffle-command-cwd> ${crt_sysroot}/waffle-command-cwd.o
-    DEPENDS waffle-command-cwd $<TARGET_OBJECTS:waffle-command-cwd>
-  )
   add_library(waffle-process OBJECT sources/waffle-process.c)
   target_link_libraries(waffle-process PRIVATE musl-top-half-interface)
   set_pic(waffle-process)
@@ -359,7 +349,7 @@ if (WASI STREQUAL "p1")
       $<TARGET_OBJECTS:waffle-sockets> $<TARGET_OBJECTS:waffle-resolver>
     COMMAND_EXPAND_LISTS
   )
-  set(waffle_startup_objects ${crt_sysroot}/waffle-command-cwd.o ${crt_sysroot}/waffle-process.o ${crt_sysroot}/waffle-locks.o ${crt_sysroot}/waffle-fork.o ${crt_sysroot}/waffle-continuation-fork.o ${crt_sysroot}/waffle-sockets.o)
+  set(waffle_startup_objects ${crt_sysroot}/waffle-process.o ${crt_sysroot}/waffle-locks.o ${crt_sysroot}/waffle-fork.o ${crt_sysroot}/waffle-continuation-fork.o ${crt_sysroot}/waffle-sockets.o)
 else()
   set(waffle_startup_objects)
   if (WASI STREQUAL "p2")

@@ -63,7 +63,7 @@ for archive in "$libdir"/*.a; do
 done
 
 # waffle-fork.o needs waffle-process.o, as wasiBuildConfiguration's fork profile links them.
-for objects in waffle-command-cwd.o waffle-locks.o waffle-process.o waffle-sockets.o \
+for objects in waffle-locks.o waffle-process.o waffle-sockets.o \
   waffle-continuation-fork.o "waffle-process.o waffle-fork.o"; do
   inputs=()
   for object in $objects; do

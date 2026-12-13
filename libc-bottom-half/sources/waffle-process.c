@@ -20,7 +20,6 @@
 #include <unistd.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_process.h>
-#include <wasi/waffle_open.h>
 #include "../../libc-top-half/musl/src/process/fdop.h"
 
 #define RUNTIME_PROC(name)                                                     \
@@ -67,8 +66,16 @@ RUNTIME_PROC("clock_nanosleep") extern int32_t
     __waffle_rp_clock_nanosleep(int32_t clock_id, int32_t flags,
                                 const void *req, void *rem);
 
-// Pull libc's TTY hooks object when waffle-process.o is linked; --gc-sections
-// drops this pointer and any unused runtime_proc.tty_* imports.
+// Resolve libc's weak filesystem, abort and TTY hooks for Waffle programs.
+// These references select the archive members. Section collection drops
+// the pointers and any hooks the program never calls.
+extern __wasi_errno_t __waffle_getcwd_hook(char *, uint32_t, uint32_t *);
+__attribute__((__visibility__("hidden"))) __wasi_errno_t (
+    *const __waffle_fs_hooks_link)(char *, uint32_t, uint32_t *) =
+    __waffle_getcwd_hook;
+extern void __waffle_abort(void);
+__attribute__((__visibility__("hidden"))) void (*const __waffle_abort_link)(void) =
+    __waffle_abort;
 extern int32_t __waffle_tty_ioctl_hook(int32_t fd, uint32_t request,
                                        uint32_t arg);
 __attribute__((__visibility__("hidden"))) int32_t (

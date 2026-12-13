@@ -57,9 +57,8 @@ typedef struct __waffle_filestat_ext {
 // to 2, so a stock host refuses it with EINVAL.
 #define __WAFFLE_EVENTTYPE_FD_STATE ((__wasi_eventtype_t)3)
 
-// The Waffle profile's hooks. waffle-command-cwd.o defines each over a
-// runtime_fs import. waffle-process.o also supplies the open hook. A plain
-// link leaves them null and imports nothing new.
+// The Waffle profile's hooks. waffle-fs-hooks.c defines each over a
+// runtime_fs import; a plain link leaves them null and imports nothing new.
 // Each returns a WASI errno. The open and truncate hooks' answers are final, ENOSYS
 // included. For the others, ENOSYS means the host has no such support, and the
 // caller falls back to plain Preview 1. For system information that means

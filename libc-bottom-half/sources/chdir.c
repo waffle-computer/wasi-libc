@@ -85,17 +85,20 @@ int chdir(const char *path) {
     strcpy(new_cwd + 1 + abs_len + mid, relative_buf);
 
   // And set our new malloc'd buffer into the global cwd, freeing the
-  // previous one if necessary.
+  // previous one if necessary. The pointer and whether it was malloc'd change
+  // together under the lock, so concurrent first calls never free the initial
+  // "/" literal or leak a buffer another thread published.
   WEAK_LOCK(__wasilibc_cwd_lock);
   char *prev_cwd = __wasilibc_cwd;
+  int prev_mallocd = __wasilibc_cwd_mallocd;
   __wasilibc_cwd = new_cwd;
+  __wasilibc_cwd_mallocd = 1;
 #ifdef __wasip1__
   __waffle_userspace_cwd = 1;
 #endif
   WEAK_UNLOCK(__wasilibc_cwd_lock);
-  if (__wasilibc_cwd_mallocd)
+  if (prev_mallocd)
     free(prev_cwd);
-  __wasilibc_cwd_mallocd = 1;
   return 0;
 }
 
@@ -116,20 +119,6 @@ int fchdir(int fd) {
 #endif
   errno = ENOSYS;
   return -1;
-}
-
-// Installs an already-validated heap-allocated initial cwd string without
-// probing preopens or accessing the filesystem. Keeping this in chdir.o also
-// ensures __wasilibc_find_relpath_alloc is linked for opted-in commands.
-__attribute__((noinline)) void __wasilibc_set_initial_cwd(char *new_cwd) {
-  WEAK_LOCK(__wasilibc_cwd_lock);
-  char *prev_cwd = __wasilibc_cwd;
-  int prev_mallocd = __wasilibc_cwd_mallocd;
-  __wasilibc_cwd = new_cwd;
-  __wasilibc_cwd_mallocd = 1;
-  WEAK_UNLOCK(__wasilibc_cwd_lock);
-  if (prev_mallocd)
-    free(prev_cwd);
 }
 
 // Computes an absolute path for `path` based on the current working directory.
@@ -202,17 +191,10 @@ int __wasilibc_find_relpath_alloc(const char *path, const char **abs_prefix,
   // Public __wasilibc_find_relpath(_alloc) always returns a real preopen fd
   // (>= 0) or -1, never AT_FDCWD. When the kernel owns cwd, query live kernel
   // cwd so callers such as coreutils follow chdir/fchdir and directory renames.
-  if (path[0] != '/') {
-    int rooted = has_root_preopen();
-    WEAK_LOCK(__wasilibc_cwd_lock);
-    int use_userspace =
-        __waffle_userspace_cwd || (__wasilibc_cwd_mallocd && !rooted);
-    WEAK_UNLOCK(__wasilibc_cwd_lock);
-    if (!use_userspace && __waffle_kernel_cwd_active()) {
-      live_cwd = __waffle_getcwd_dup();
-      if (live_cwd == NULL)
-        return -1;
-    }
+  if (path[0] != '/' && __waffle_kernel_cwd_active()) {
+    live_cwd = __waffle_getcwd_dup();
+    if (live_cwd == NULL)
+      return -1;
   }
 #endif
   WEAK_LOCK(__wasilibc_cwd_lock);

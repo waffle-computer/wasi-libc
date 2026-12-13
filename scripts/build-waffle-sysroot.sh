@@ -35,7 +35,6 @@ required_sysroot_outputs() {
     "lib/${target_triple}/libwasi-emulated-mman.a"
     "lib/${target_triple}/libwasi-emulated-process-clocks.a"
     "lib/${target_triple}/libwasi-emulated-signal.a"
-    "lib/${target_triple}/waffle-command-cwd.o"
     "lib/${target_triple}/waffle-continuation-fork.o"
     "lib/${target_triple}/waffle-fork.o"
     "lib/${target_triple}/waffle-locks.o"
@@ -305,7 +304,6 @@ if [[ -n "$manifest" ]]; then
   "objects": {
     "libc.a": "$(sha256sum "$built_sysroot/lib/$target_triple/libc.a" | cut -d' ' -f1)",
     "libsetjmp.a": "$(sha256sum "$built_sysroot/lib/$target_triple/libsetjmp.a" | cut -d' ' -f1)",
-    "waffle-command-cwd.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-command-cwd.o" | cut -d' ' -f1)",
     "waffle-process.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-process.o" | cut -d' ' -f1)",
     "waffle-locks.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-locks.o" | cut -d' ' -f1)",
     "waffle-fork.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-fork.o" | cut -d' ' -f1)",

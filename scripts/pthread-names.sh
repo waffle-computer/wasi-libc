@@ -47,7 +47,7 @@ check_pthread_names() {
     if [[ "$object" == self ]]; then
       profile+=(-DSELF_ONLY -Wl,--export=__wasi_thread_spawn,--export=wasi_thread_start)
     fi
-    "${cc[@]}" "${profile[@]}" "$src" "$libdir/waffle-command-cwd.o" "$process" "$names" -o "$out"
+    "${cc[@]}" "${profile[@]}" "$src" "$process" "$names" -o "$out"
     info=$(inspect_wasm "$out")
     for spec in 'IMPORT=runtime_proc.thread_id:()->(i32)' \
                 'IMPORT=runtime_proc.thread_id_of:(i32)->(i32)' \
