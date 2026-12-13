@@ -14,7 +14,7 @@ for variant in stock hooks; do
   "$clang" "${chdir_flags[@]}" "${variant_flags[@]}" -Wl,--max-memory=268435456 \
     "$repo_root/scripts/chdir-ownership.c" -o "$work/chdir-$variant.wasm"
   if [[ "$target" == *-threads ]]; then
-    "$clang" "${chdir_flags[@]}" "${variant_flags[@]}" -DWITH_RACE -pthread -Wl,--wrap=__unlock \
+    "$clang" "${chdir_flags[@]}" "${variant_flags[@]}" -DWITH_RACE -pthread -Wl,--wrap=__unlock,--wrap=fstatat \
       -Wl,--import-memory,--export-memory,--shared-memory,--max-memory=1073741824 \
       "$repo_root/scripts/chdir-ownership.c" -o "$work/chdir-race-$variant.wasm"
   fi
@@ -36,6 +36,7 @@ run_chdir_guest() {
   fi
 }
 mkdir -p "$work/chdir-root/d/e"
+: > "$work/chdir-root/file"
 if [[ -n "${WASMTIME:-}" ]]; then
   chdir_wasmtime=()
   if [[ "$target" == *-threads ]]; then
@@ -51,6 +52,8 @@ if [[ "$target" == *-threads && -n "${WASMTIME_THREADS:-}" ]]; then
   for variant in stock hooks; do
     for layout in root noroot; do
       run_chdir_guest "$WASMTIME_THREADS" "chdir-race-$variant" "$layout" concurrent \
+        -S threads -W threads=y,shared-memory=y
+      run_chdir_guest "$WASMTIME_THREADS" "chdir-race-$variant" "$layout" lookup \
         -S threads -W threads=y,shared-memory=y
     done
   done
