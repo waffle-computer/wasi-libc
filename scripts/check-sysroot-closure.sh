@@ -4,8 +4,8 @@ set -euo pipefail
 # Link-closure proofs for a built Waffle sysroot.
 # Usage: check-sysroot-closure.sh SYSROOT_DIR [wasm32-wasip1|wasm32-wasip1-threads]
 #
-# 1. Every member of every archive, and every opt-in waffle-*.o object, links against the
-#    sysroot alone. --no-gc-sections makes wasm-ld report undefined symbols in code the program
+# 1. Stock archives link on their own. Opt-in profiles link with their declared
+#    dependencies. --no-gc-sections makes wasm-ld report undefined symbols in code the program
 #    never calls, which an ordinary link drops, so an archive member that needs an opt-in object
 #    fails here instead of in the first program that calls it.
 # 2. Every function a public header declares links. Build systems probe for functions by
@@ -48,10 +48,15 @@ printf 'int main(void) { return 0; }\n' > "$work/main.c"
 failed=0
 
 for archive in "$libdir"/*.a; do
+  # Only the opt-in naming library depends on the process profile for gettid.
+  dependencies=()
+  if [[ "$archive" == "$libdir/libwaffle-pthread-names.a" ]]; then
+    dependencies+=("$libdir/waffle-process.o")
+  fi
   if ! "$clang" "${link_flags[@]}" "$work/main.c" \
-    -Wl,--whole-archive "$archive" -Wl,--no-whole-archive \
+    -Wl,--whole-archive "$archive" -Wl,--no-whole-archive "${dependencies[@]}" \
     -o "$work/archive.wasm" 2> "$work/link.err"; then
-    echo "FAIL: $(basename "$archive") does not link on its own:" >&2
+    echo "FAIL: $(basename "$archive") failed the link closure check:" >&2
     grep -v '^>>>' "$work/link.err" >&2
     failed=1
   fi

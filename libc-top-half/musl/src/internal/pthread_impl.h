@@ -23,6 +23,8 @@
 
 #define pthread __pthread
 
+#define WASI_INITIAL_THREAD_TID 0x3fffffff
+
 struct pthread {
 	/* Part 1 -- these fields may be external or
 	 * internal (accessed via asm) ABI. Do not change. */

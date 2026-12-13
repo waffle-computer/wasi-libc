@@ -1,6 +1,6 @@
 // Waffle's POSIX process surface over the runtime_proc kernel imports.
 // Linking waffle-process.o replaces libc.a's stock WASI pipe, dup and
-// close-on-exec behaviour and adds getpid, getppid, kill, wait, waitpid,
+// close-on-exec behaviour and adds getpid, getppid, gettid, kill, wait, waitpid,
 // waitid, posix_spawn and the exec family.
 #define _GNU_SOURCE
 #include <wasi/api.h>
@@ -33,6 +33,7 @@ RUNTIME_PROC("fill_stdio") extern int32_t __waffle_rp_fill_stdio(int32_t fd);
 RUNTIME_PROC("fd_cloexec") extern int32_t __waffle_rp_fd_cloexec(uint32_t fd,
                                                                  int32_t mode);
 RUNTIME_PROC("process_id") extern int32_t __waffle_rp_process_id(void);
+RUNTIME_PROC("thread_id") extern int32_t __waffle_rp_thread_id(void);
 RUNTIME_PROC("parent_process_id") extern int32_t
     __waffle_rp_parent_process_id(void);
 RUNTIME_PROC("kill") extern int32_t __waffle_rp_kill(int32_t pid,
@@ -178,6 +179,9 @@ int __waffle_fd_dupfd(int fd, int minfd, int cloexec) {
 pid_t getpid(void) { return __waffle_rp_process_id(); }
 
 pid_t getppid(void) { return __waffle_rp_parent_process_id(); }
+
+// The pthread startup ID is local to the image. Procfs uses the public task ID.
+pid_t gettid(void) { return __waffle_rp_thread_id(); }
 
 static int kill_group_dispatch(int32_t pgid, int sig) {
   int32_t result = __waffle_rp_kill_group(pgid, sig);

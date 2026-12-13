@@ -290,6 +290,9 @@ int syncfs(int);
 int euidaccess(const char *, int);
 int eaccess(const char *, int);
 ssize_t copy_file_range(int, off_t *, int, off_t *, size_t, unsigned);
+#endif
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
+/* On Preview 1, link waffle-process.o for the calling task's ID in /proc. */
 pid_t gettid(void);
 #endif
 #endif

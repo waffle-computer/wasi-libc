@@ -47,6 +47,7 @@ getpid libwasi-emulated-getpid.a waffle-process.o
 getppid waffle-process.o
 getrusage libwasi-emulated-process-clocks.a
 getsid waffle-process.o
+gettid waffle-process.o
 isastream -
 kill waffle-process.o
 killpg waffle-process.o
