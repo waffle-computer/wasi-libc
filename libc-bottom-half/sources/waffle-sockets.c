@@ -1,6 +1,7 @@
 // Waffle's opt-in POSIX sockets layer over the runtime_net host imports.
 // Compiled with -ffunction-sections so linking waffle-sockets.o with
 // -Wl,--gc-sections emits only the runtime_net imports actually used.
+#define _GNU_SOURCE
 #include <wasi/version.h>
 #if !defined(__wasip1__)
 #error "waffle-sockets.c is only built for WASI preview 1"
@@ -64,6 +65,15 @@ RUNTIME_NET("recvfrom") extern uint32_t
 __waffle_rn_recvfrom(uint32_t fd, void *buf, uint32_t len, uint32_t flags,
                      void *addr, uint32_t *addr_len, uint32_t *out_len,
                      uint32_t *out_flags);
+RUNTIME_NET("sendmsg") extern uint32_t
+__waffle_rn_sendmsg(uint32_t fd, const void *buf, uint32_t len, uint32_t flags,
+                    const void *addr, uint32_t addr_len, const int32_t *fds,
+                    uint32_t fds_count, uint32_t *out_len);
+RUNTIME_NET("recvmsg") extern uint32_t
+__waffle_rn_recvmsg(uint32_t fd, void *buf, uint32_t len, uint32_t flags,
+                    void *addr, uint32_t *addr_len, int32_t *fds,
+                    uint32_t fds_cap, uint32_t *out_len, uint32_t *out_flags,
+                    uint32_t *out_fds_count);
 RUNTIME_NET("shutdown") extern uint32_t
 __waffle_rn_shutdown(uint32_t fd, uint32_t how);
 
@@ -73,11 +83,14 @@ __waffle_rn_shutdown(uint32_t fd, uint32_t how);
 #define WIRE_DOMAIN_UNIX 3u
 #define WIRE_TYPE_STREAM 1u
 #define WIRE_TYPE_DGRAM 2u
+#define WIRE_MSG_CTRUNC 0x08u
+#define WIRE_MSG_CMSG_CLOEXEC 0x40000000u
 #define WIRE_MSG_TRUNC 0x20u
 #define WIRE_SOL_SOCKET 1
 #define WIRE_SOL_TCP 6
 #define WIRE_SOL_IPV6 41
 #define WIRE_SO_TYPE 3
+#define WIRE_SO_PEERCRED 17
 #define WIRE_SO_RCVTIMEO 20
 #define WIRE_SO_SNDTIMEO 21
 #define WIRE_INET4_LEN 7u
@@ -86,6 +99,7 @@ __waffle_rn_shutdown(uint32_t fd, uint32_t how);
 #define WIRE_ADDR_BUF_LEN 128u
 // Largest datagram payload: 65,535 less the 8-byte UDP header.
 #define WIRE_DATAGRAM_MAX 65527u
+#define SCM_MAX_FD 253u
 #define MSG_STACK_BUF_LEN 4096u
 
 // Layout, alignment, and wire-constant invariants verified at compile time.
@@ -102,6 +116,22 @@ _Static_assert(SHUT_RD == 1 && SHUT_WR == 2 && SHUT_RDWR == 3,
 _Static_assert(MSG_PEEK == 1 && MSG_WAITALL == 2 && MSG_DONTWAIT == 0x40 &&
                    MSG_NOSIGNAL == 0x4000 && MSG_TRUNC == WIRE_MSG_TRUNC,
                "MSG_* must match runtime_net wire flags");
+_Static_assert(MSG_CTRUNC == WIRE_MSG_CTRUNC &&
+                   MSG_CMSG_CLOEXEC == WIRE_MSG_CMSG_CLOEXEC &&
+                   SO_PEERCRED == WIRE_SO_PEERCRED && SCM_RIGHTS == 0x01,
+               "ancillary flags and socket options");
+_Static_assert(sizeof(struct cmsghdr) == 12 && _Alignof(struct cmsghdr) == 4 &&
+                   offsetof(struct cmsghdr, cmsg_len) == 0 &&
+                   offsetof(struct cmsghdr, cmsg_level) == 4 &&
+                   offsetof(struct cmsghdr, cmsg_type) == 8 &&
+                   CMSG_LEN(0) == sizeof(struct cmsghdr) &&
+                   CMSG_SPACE(sizeof(int)) == 16 && sizeof(int) == 4,
+               "wasm32 control message layout");
+_Static_assert(sizeof(struct ucred) == 12 && _Alignof(struct ucred) == 4 &&
+                   offsetof(struct ucred, pid) == 0 &&
+                   offsetof(struct ucred, uid) == 4 &&
+                   offsetof(struct ucred, gid) == 8,
+               "runtime_net peer credential layout");
 _Static_assert(AF_UNSPEC == 0 && SO_BROADCAST == 6 && SO_TYPE == WIRE_SO_TYPE,
                "AF_UNSPEC / SO_BROADCAST / SO_TYPE constants");
 _Static_assert(SOL_SOCKET == 0x7fffffff && SOL_TCP == 6 && SOL_IPV6 == 41,
@@ -330,7 +360,9 @@ static void translate_sockopt(int level, int optname, int32_t *out_level,
                               int32_t *out_opt) {
   if (level == SOL_SOCKET) {
     *out_level = WIRE_SOL_SOCKET;
-    if (optname == SO_RCVTIMEO)
+    if (optname == SO_PEERCRED)
+      *out_opt = WIRE_SO_PEERCRED;
+    else if (optname == SO_RCVTIMEO)
       *out_opt = WIRE_SO_RCVTIMEO;
     else if (optname == SO_SNDTIMEO)
       *out_opt = WIRE_SO_SNDTIMEO;
@@ -527,6 +559,22 @@ int getsockopt(int fd, int level, int option_name, void *restrict option_value,
   int32_t wire_level = 0;
   int32_t wire_opt = 0;
   translate_sockopt(level, option_name, &wire_level, &wire_opt);
+  if (level == SOL_SOCKET && option_name == SO_PEERCRED) {
+    // Ask for the entire wire record even if the caller wants only a prefix.
+    struct ucred cred;
+    uint32_t len = sizeof(cred);
+    uint32_t rc = __waffle_rn_getsockopt((uint32_t)fd, wire_level, wire_opt,
+                                         &cred, &len);
+    if (rc != 0)
+      return fail(rc);
+    if (len != sizeof(cred))
+      return fail(EIO);
+    if (*option_len > len)
+      *option_len = len;
+    if (*option_len > 0)
+      memcpy(option_value, &cred, *option_len);
+    return 0;
+  }
   if (level == SOL_SOCKET && option_name == SO_TYPE) {
     int32_t wire_type = 0;
     uint32_t len = sizeof(wire_type);
@@ -563,6 +611,8 @@ int setsockopt(int fd, int level, int option_name, const void *option_value,
                socklen_t option_len) {
   if (fd < 0)
     return fail(EBADF);
+  if (level == SOL_SOCKET && option_name == SO_PEERCRED)
+    return fail(ENOPROTOOPT);
   if (!valid_user_span(option_value, option_len))
     return fail(EFAULT);
   int32_t wire_level = 0;
@@ -619,6 +669,21 @@ static int is_datagram(int fd) {
 // there. Every socket checks that the address is readable and no longer than
 // sockaddr_storage; past that, a stream socket ignores an address it cannot
 // parse, as TCP does, and the runtime refuses any address on a Unix stream.
+static int encode_destination(int fd, const struct sockaddr *addr,
+                              socklen_t addrlen, uint8_t *wire,
+                              uint32_t *wire_len) {
+  if (!valid_user_span(addr, addrlen))
+    return EFAULT;
+  int err = encode_sockaddr(addr, addrlen, wire, wire_len);
+  if (err != 0 && is_datagram(fd))
+    return err;
+  if (err != 0) {
+    wire[0] = (uint8_t)WIRE_DOMAIN_UNSPEC;
+    *wire_len = 1;
+  }
+  return 0;
+}
+
 static ssize_t sendto_wire(int fd, const void *buffer, size_t length, int flags,
                            const struct sockaddr *dest_addr, socklen_t addrlen) {
   int err = check_send_buffer(fd, buffer, &length);
@@ -626,17 +691,11 @@ static ssize_t sendto_wire(int fd, const void *buffer, size_t length, int flags,
     return fail_ssize((uint32_t)err);
   if (addrlen > (socklen_t)sizeof(struct sockaddr_storage))
     return fail_ssize(EINVAL);
-  if (!valid_user_span(dest_addr, addrlen))
-    return fail_ssize(EFAULT);
   uint8_t wire[WIRE_ADDR_BUF_LEN];
   uint32_t wire_len = 0;
-  err = encode_sockaddr(dest_addr, addrlen, wire, &wire_len);
-  if (err != 0 && is_datagram(fd))
+  err = encode_destination(fd, dest_addr, addrlen, wire, &wire_len);
+  if (err != 0)
     return fail_ssize((uint32_t)err);
-  if (err != 0) {
-    wire[0] = (uint8_t)WIRE_DOMAIN_UNSPEC;
-    wire_len = 1;
-  }
   uint8_t dummy = 0;
   uint32_t written = 0;
   uint32_t rc = __waffle_rn_sendto((uint32_t)fd, buffer != NULL ? buffer : &dummy,
@@ -799,61 +858,103 @@ static void scatter_iovecs(const struct iovec *iov, int iovlen,
   }
 }
 
-// One datagram (or stream write) for sendmsg: to msg_name when it is set.
-// sendmsg() clamps msg_namelen to sockaddr_storage where sendto() refuses it.
+// Flatten all SCM_RIGHTS records in order before attempting any I/O.
+static int collect_rights(const struct msghdr *msg, int32_t *fds,
+                          uint32_t *count) {
+  if (!valid_user_span(msg->msg_control, msg->msg_controllen))
+    return EFAULT;
+  struct cmsghdr *cmsg = CMSG_FIRSTHDR(msg);
+  if (!cmsg && msg->msg_controllen != 0)
+    return EINVAL;
+  for (; cmsg; cmsg = CMSG_NXTHDR(msg, cmsg)) {
+    size_t offset = (uintptr_t)cmsg - (uintptr_t)msg->msg_control;
+    struct cmsghdr header;
+    memcpy(&header, cmsg, sizeof(header));
+    if (header.cmsg_len < CMSG_LEN(0) ||
+        header.cmsg_len > msg->msg_controllen - offset ||
+        header.cmsg_level != SOL_SOCKET || header.cmsg_type != SCM_RIGHTS)
+      return EINVAL;
+    size_t bytes = header.cmsg_len - CMSG_LEN(0);
+    if (bytes % sizeof(int) || bytes / sizeof(int) > SCM_MAX_FD - *count)
+      return EINVAL;
+    memcpy(fds + *count, CMSG_DATA(cmsg), bytes);
+    *count += bytes / sizeof(int);
+  }
+  return 0;
+}
+
 static ssize_t send_msg_buffer(int fd, const struct msghdr *msg, const void *buf,
-                               size_t len, int flags) {
-  if (msg->msg_name == NULL)
-    return send_impl(fd, buf, len, flags);
-  socklen_t namelen = msg->msg_namelen;
-  if (namelen > (socklen_t)sizeof(struct sockaddr_storage))
-    namelen = (socklen_t)sizeof(struct sockaddr_storage);
-  return sendto_wire(fd, buf, len, flags, (const struct sockaddr *)msg->msg_name,
-                     namelen);
+                               size_t len, int flags, const int32_t *fds,
+                               uint32_t count) {
+  uint8_t wire[WIRE_ADDR_BUF_LEN];
+  uint32_t wire_len = 0;
+  if (msg->msg_name != NULL) {
+    // sendmsg clamps the length where sendto rejects an oversized address.
+    socklen_t namelen = msg->msg_namelen;
+    if (namelen > sizeof(struct sockaddr_storage))
+      namelen = sizeof(struct sockaddr_storage);
+    int err = encode_destination(fd, msg->msg_name, namelen, wire, &wire_len);
+    if (err != 0)
+      return fail_ssize((uint32_t)err);
+  }
+  uint32_t written = 0;
+  uint32_t rc = __waffle_rn_sendmsg(
+      (uint32_t)fd, buf, (uint32_t)len, (uint32_t)flags,
+      wire_len ? wire : NULL, wire_len, fds, count, &written);
+  return finish_send(rc, written);
+}
+
+static ssize_t send_msg_once(int fd, const struct msghdr *msg, size_t total,
+                             int flags, const int32_t *fds, uint32_t count) {
+  if (total == 0)
+    return send_msg_buffer(fd, msg, "", 0, flags, fds, count);
+  if (msg->msg_iovlen == 1)
+    return send_msg_buffer(fd, msg, msg->msg_iov[0].iov_base, total, flags,
+                           fds, count);
+
+  uint8_t stack_buf[MSG_STACK_BUF_LEN];
+  uint8_t *buf = total <= sizeof(stack_buf) ? stack_buf : malloc(total);
+  if (buf == NULL)
+    return fail_ssize(ENOMEM);
+  gather_iovecs(buf, msg->msg_iov, msg->msg_iovlen);
+  ssize_t n = send_msg_buffer(fd, msg, buf, total, flags, fds, count);
+  int saved = errno;
+  if (buf != stack_buf)
+    free(buf);
+  errno = saved;
+  return n;
 }
 
 ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
   if (!valid_user_span(msg, sizeof(*msg)))
     return fail_ssize(EFAULT);
-  if (msg->msg_controllen > 0)
-    return fail_ssize(EOPNOTSUPP);
+  int32_t fds[SCM_MAX_FD];
+  uint32_t count = 0;
+  int err = collect_rights(msg, fds, &count);
+  if (err != 0)
+    return fail_ssize((uint32_t)err);
   if (msg->msg_iovlen < 0)
     return fail_ssize(EINVAL);
   if (msg->msg_iovlen > IOV_MAX)
     return fail_ssize(EMSGSIZE);
-  if (msg->msg_iovlen == 0)
-    return send_msg_buffer(fd, msg, "", 0, flags);
   if (!valid_user_span(msg->msg_iov,
                        (size_t)msg->msg_iovlen * sizeof(struct iovec)))
     return fail_ssize(EFAULT);
   size_t total = 0;
-  int err = compute_iov_total(msg->msg_iov, msg->msg_iovlen, &total);
+  err = compute_iov_total(msg->msg_iov, msg->msg_iovlen, &total);
   if (err != 0)
     return fail_ssize((uint32_t)err);
-  if (total == 0)
-    return send_msg_buffer(fd, msg, "", 0, flags);
+  if (fd < 0)
+    return fail_ssize(EBADF);
   // An oversized datagram fails before anything is allocated or gathered.
   if (total > WIRE_DATAGRAM_MAX && is_datagram(fd))
     return fail_ssize(EMSGSIZE);
-  if (msg->msg_iovlen == 1)
-    return send_msg_buffer(fd, msg, msg->msg_iov[0].iov_base,
-                           msg->msg_iov[0].iov_len, flags);
   int can_defer = __waffle_signal_defer_enter && __waffle_signal_defer_exit;
   for (;;) {
-    uint8_t stack_buf[MSG_STACK_BUF_LEN];
     if (can_defer)
       __waffle_signal_defer_enter();
-    uint8_t *buf = total <= sizeof(stack_buf) ? stack_buf : malloc(total);
-    if (buf == NULL) {
-      if (can_defer)
-        (void)__waffle_signal_defer_exit();
-      return fail_ssize(ENOMEM);
-    }
-    gather_iovecs(buf, msg->msg_iov, msg->msg_iovlen);
-    ssize_t n = send_msg_buffer(fd, msg, buf, total, flags);
+    ssize_t n = send_msg_once(fd, msg, total, flags, fds, count);
     int saved = errno;
-    if (buf != stack_buf)
-      free(buf);
     int restart = can_defer ? __waffle_signal_defer_exit() : 0;
     errno = saved;
     if (n < 0 && saved == EINTR && restart == 1)
@@ -864,24 +965,61 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
   }
 }
 
-// One receive for recvmsg: fills msg_name, msg_namelen and msg_flags.
-// recvmsg() leaves msg_name and msg_namelen untouched when the socket
-// reports no source (a stream socket).
+static uint32_t rights_capacity(const struct msghdr *msg) {
+  if (!msg->msg_control || msg->msg_controllen < CMSG_SPACE(sizeof(int)))
+    return 0;
+  size_t cap = (msg->msg_controllen - CMSG_LEN(0)) / sizeof(int);
+  return cap < SCM_MAX_FD ? cap : SCM_MAX_FD;
+}
+
+static void store_rights(struct msghdr *msg, const int32_t *fds, uint32_t count) {
+  if (count == 0) {
+    msg->msg_controllen = 0;
+    return;
+  }
+  size_t bytes = count * sizeof(int);
+  struct cmsghdr header = {CMSG_LEN(bytes), SOL_SOCKET, SCM_RIGHTS};
+  size_t space = CMSG_SPACE(bytes);
+  if (space > msg->msg_controllen)
+    space = msg->msg_controllen;
+  unsigned char *control = msg->msg_control;
+  memcpy(control, &header, sizeof(header));
+  memcpy(CMSG_DATA(control), fds, bytes);
+  memset(control + header.cmsg_len, 0, space - header.cmsg_len);
+  msg->msg_controllen = space;
+}
+
+// Always request message flags, even when no rights fit. A stream reports
+// no source and leaves msg_name and msg_namelen untouched.
 static ssize_t receive_msg(int fd, void *buf, size_t len, int flags,
                            struct msghdr *msg) {
+  if (fd < 0)
+    return fail_ssize(EBADF);
   struct received got;
-  ssize_t n = receive_from(fd, buf, len, flags, &got);
-  if (n < 0)
-    return n;
+  got.wire_len = sizeof(got.wire);
+  got.flags = 0;
+  int32_t fds[SCM_MAX_FD];
+  uint32_t cap = rights_capacity(msg);
+  uint32_t count = 0;
+  uint32_t read_len = 0;
+  uint32_t rc = __waffle_rn_recvmsg(
+      (uint32_t)fd, buf, (uint32_t)len, (uint32_t)flags, got.wire,
+      &got.wire_len, fds, cap, &read_len, &got.flags, &count);
+  if (rc != 0)
+    return fail_ssize(rc);
+  if (count > cap)
+    return fail_ssize(EIO);
   msg->msg_flags = (int)got.flags;
+  store_rights(msg, fds, count);
   if (msg->msg_name == NULL || got.wire_len == 0)
-    return n;
-  int dec_err = decode_sockaddr(got.wire, got.wire_len,
-                                (struct sockaddr *)msg->msg_name,
+    return (ssize_t)read_len;
+  if (got.wire_len > sizeof(got.wire))
+    got.wire_len = sizeof(got.wire);
+  int dec_err = decode_sockaddr(got.wire, got.wire_len, msg->msg_name,
                                 &msg->msg_namelen);
   if (dec_err != 0)
     return fail_ssize((uint32_t)dec_err);
-  return n;
+  return (ssize_t)read_len;
 }
 
 static ssize_t recvmsg_direct(int fd, void *buf, size_t len, int flags,
@@ -905,8 +1043,8 @@ static ssize_t recvmsg_direct(int fd, void *buf, size_t len, int flags,
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
   if (!valid_user_span(msg, sizeof(*msg)))
     return fail_ssize(EFAULT);
-  if (msg->msg_controllen > 0)
-    return fail_ssize(EOPNOTSUPP);
+  if (!valid_user_span(msg->msg_control, msg->msg_controllen))
+    return fail_ssize(EFAULT);
   if (msg->msg_iovlen < 0)
     return fail_ssize(EINVAL);
   if (msg->msg_iovlen > IOV_MAX)

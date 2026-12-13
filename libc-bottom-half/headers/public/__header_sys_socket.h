@@ -12,7 +12,51 @@
 #define SHUT_RDWR (SHUT_RD | SHUT_WR)
 
 #if defined(__wasip1__)
+#include <stddef.h>
+#include <stdint.h>
 #include <wasi/api.h>
+
+struct cmsghdr {
+  socklen_t cmsg_len;
+  int cmsg_level;
+  int cmsg_type;
+};
+
+#define SCM_RIGHTS 0x01
+#define CMSG_ALIGN(len) (((len) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))
+#define CMSG_LEN(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (len))
+#define CMSG_SPACE(len) CMSG_LEN(CMSG_ALIGN(len))
+#define CMSG_DATA(cmsg) ((unsigned char *)(cmsg) + CMSG_LEN(0))
+#define CMSG_FIRSTHDR(msg)                                                     \
+  ((msg)->msg_controllen >= sizeof(struct cmsghdr)                             \
+       ? (struct cmsghdr *)(msg)->msg_control                                  \
+       : (struct cmsghdr *)0)
+#define CMSG_NXTHDR(msg, cmsg) __wasilibc_cmsg_nxthdr((msg), (cmsg))
+
+static inline struct cmsghdr *
+__wasilibc_cmsg_nxthdr(const struct msghdr *__msg, const struct cmsghdr *__cmsg) {
+  uintptr_t __base = (uintptr_t)__msg->msg_control;
+  uintptr_t __pos = (uintptr_t)__cmsg;
+  size_t __size = __msg->msg_controllen;
+  if (!__base || __size < sizeof(*__cmsg) || __size - 1 > UINTPTR_MAX - __base ||
+      __pos < __base || __pos - __base > __size)
+    return NULL;
+  size_t __left = __size - (__pos - __base);
+  if (__left < sizeof(*__cmsg))
+    return NULL;
+
+  // Reserve a complete next header before rounding, so alignment cannot
+  // wrap and a final header with an empty payload still fits.
+  socklen_t __len;
+  __builtin_memcpy(&__len, __cmsg, sizeof(__len));
+  __left -= sizeof(*__cmsg);
+  if (__len < sizeof(*__cmsg) || __len > __left || CMSG_ALIGN(__len) > __left)
+    return NULL;
+  return (struct cmsghdr *)(__pos + CMSG_ALIGN(__len));
+}
+
+#define MSG_CTRUNC 0x0008
+#define MSG_CMSG_CLOEXEC 0x40000000
 #define MSG_PEEK __WASI_RIFLAGS_RECV_PEEK
 #define MSG_WAITALL __WASI_RIFLAGS_RECV_WAITALL
 /* C's MSG_TRUNC, distinct from MSG_PEEK. Raw sock_recv keeps reporting WASI's
@@ -35,6 +79,7 @@
 #define SO_RCVBUF 8
 #define SO_KEEPALIVE 9
 #define SO_LINGER 13
+#define SO_PEERCRED 17
 #define SO_ACCEPTCONN 30
 #define SO_PROTOCOL 38
 #define SO_DOMAIN 39
