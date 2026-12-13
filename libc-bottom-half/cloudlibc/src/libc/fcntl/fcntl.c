@@ -9,7 +9,26 @@
 
 #ifdef __wasip1__
 #include <wasi/waffle_locks.h>
+#include <wasi/waffle_posix.h>
 #include <wasi/waffle_process.h>
+
+static int file_seals(int fd, int cmd, uint32_t seals) {
+  if (fd < 0) {
+    errno = EBADF;
+    return -1;
+  }
+
+  __wasi_errno_t error = EINVAL;
+  if (cmd == F_GET_SEALS && __waffle_fd_get_seals_hook)
+    error = __waffle_fd_get_seals_hook(fd, &seals);
+  if (cmd == F_ADD_SEALS && __waffle_fd_add_seals_hook)
+    error = __waffle_fd_add_seals_hook(fd, seals);
+  if (error) {
+    errno = error;
+    return -1;
+  }
+  return cmd == F_GET_SEALS ? (int)seals : 0;
+}
 #endif
 
 #ifndef __wasip1__
@@ -28,6 +47,15 @@ int fcntl(int fildes, int cmd, ...) {
 
   switch (cmd) {
 #ifdef __wasip1__
+    case F_GET_SEALS:
+      return file_seals(fildes, cmd, 0);
+    case F_ADD_SEALS: {
+      va_list ap;
+      va_start(ap, cmd);
+      int seals = va_arg(ap, int);
+      va_end(ap);
+      return file_seals(fildes, cmd, seals);
+    }
     case F_GETFD:
       return __waffle_fd_cloexec(fildes, WAFFLE_CLOEXEC_QUERY);
     case F_SETFD: {

@@ -149,6 +149,7 @@ if (WASI STREQUAL "p1")
     cloudlibc/src/libc/sys/socket/send.c
     cloudlibc/src/libc/sys/socket/shutdown.c
     sources/accept-wasip1.c
+    sources/memfd_create.c
     sources/waffle-fs-hooks.c
     sources/__waffle_process_default.c
     sources/waffle_chmod.c
@@ -222,7 +223,7 @@ set_source_files_properties(sources/wasip3.c PROPERTIES
   COMPILE_OPTIONS -fvisibility=hidden)
 set_source_files_properties(sources/waffle-signal-ops.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
-set_source_files_properties(sources/waffle-timers.c PROPERTIES
+set_source_files_properties(sources/waffle-fs-hooks.c sources/waffle-timers.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
 
 add_object_library(bottom-half ${bottom_half_sources})

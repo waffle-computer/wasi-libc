@@ -12,8 +12,8 @@
       t_error("%s failed (errno = %d)\n", #c, errno);                          \
   } while (0)
 
-// Emulated mmap allocates a header+body block, then fills it with pread for
-// file-backed maps. On pread failure it must free that allocation, return
+// Emulated mmap allocates an extent and metadata, then uses pread for
+// file-backed maps. On pread failure it must free both allocations, return
 // MAP_FAILED, and leave errno set. Without free, repeated failures grow heap
 // until mmap(MAP_ANON) fails with ENOMEM.
 int main(void) {

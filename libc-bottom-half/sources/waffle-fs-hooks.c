@@ -76,6 +76,22 @@ __waffle_runtime_fs_fchdir(uint32_t fd);
 __attribute__((import_module("runtime_fs"), import_name("getcwd"))) extern uint32_t
 __waffle_runtime_fs_getcwd(char *buf, uint32_t capacity, uint32_t *used);
 
+__attribute__((import_module("runtime_fs"), import_name("memfd_create"))) extern uint32_t
+__waffle_runtime_fs_memfd_create(const char *name, uint32_t len, uint32_t flags, uint32_t *fd);
+
+__attribute__((import_module("runtime_fs"), import_name("fd_get_seals"))) extern uint32_t
+__waffle_runtime_fs_fd_get_seals(uint32_t fd, uint32_t *seals);
+
+__attribute__((import_module("runtime_fs"), import_name("fd_add_seals"))) extern uint32_t
+__waffle_runtime_fs_fd_add_seals(uint32_t fd, uint32_t seals);
+
+__attribute__((import_module("runtime_fs"), import_name("mmap_shared_attach"))) extern uint32_t
+__waffle_runtime_fs_mmap_shared_attach(uint32_t fd, void *addr, uint32_t length,
+                                       uint64_t offset, uint32_t *id);
+
+__attribute__((import_module("runtime_fs"), import_name("mmap_shared_detach"))) extern uint32_t
+__waffle_runtime_fs_mmap_shared_detach(uint32_t id);
+
 _Static_assert(sizeof(__waffle_filestat_ext_t) == 96, "runtime_fs extended filestat is 96 bytes");
 
 __wasi_eventtype_t __waffle_poll_fd_state_hook(void) { return __WAFFLE_EVENTTYPE_FD_STATE; }
@@ -159,6 +175,28 @@ __wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd) {
 
 __wasi_errno_t __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used) {
   return (__wasi_errno_t)__waffle_runtime_fs_getcwd(buf, capacity, used);
+}
+
+__wasi_errno_t __waffle_memfd_create_hook(const char *name, uint32_t len,
+                                          uint32_t flags, uint32_t *fd) {
+  return (__wasi_errno_t)__waffle_runtime_fs_memfd_create(name, len, flags, fd);
+}
+
+__wasi_errno_t __waffle_fd_get_seals_hook(uint32_t fd, uint32_t *seals) {
+  return (__wasi_errno_t)__waffle_runtime_fs_fd_get_seals(fd, seals);
+}
+
+__wasi_errno_t __waffle_fd_add_seals_hook(uint32_t fd, uint32_t seals) {
+  return (__wasi_errno_t)__waffle_runtime_fs_fd_add_seals(fd, seals);
+}
+
+__wasi_errno_t __waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_t length,
+                                                uint64_t offset, uint32_t *id) {
+  return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared_attach(fd, addr, length, offset, id);
+}
+
+__wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id) {
+  return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared_detach(id);
 }
 
 // Keep the signal dependency after the filesystem imports. Pulling pause's

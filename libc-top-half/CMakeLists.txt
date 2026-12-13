@@ -513,6 +513,11 @@ if (WASI STREQUAL "p1")
     musl/src/network/serv.c
   )
 
+  # Named shared memory uses ordinary open/unlink in /dev/shm.
+  list(APPEND top_half_sources musl/src/mman/shm_open.c)
+  set_source_files_properties(musl/src/mman/shm_open.c PROPERTIES
+    COMPILE_DEFINITIONS _WASI_EMULATED_MMAN)
+
   # Copy the login name supplied by waffle_identity.c into the caller's buffer.
   list(APPEND top_half_sources musl/src/unistd/getlogin_r.c)
 
