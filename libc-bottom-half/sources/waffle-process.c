@@ -172,8 +172,10 @@ int __waffle_fd_dupfd(int fd, int minfd, int cloexec) {
     errno = EBADF;
     return -1;
   }
-  return descriptor_result(
-      __waffle_rp_fd_dup(fd, minfd, cloexec ? RP_CLOEXEC : 0));
+  int32_t result = __waffle_rp_fd_dup(fd, minfd, cloexec ? RP_CLOEXEC : 0);
+  // fcntl reports an unsupported command as EINVAL. dup uses the same wire
+  // call but keeps the host's ENOTSUP.
+  return descriptor_result(result == -ENOTSUP ? -EINVAL : result);
 }
 
 pid_t getpid(void) { return __waffle_rp_process_id(); }

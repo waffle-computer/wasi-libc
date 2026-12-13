@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <wasi/preopen_path.h>
 #ifdef __wasip1__
 #include <wasi/waffle_posix.h>
 #endif
@@ -12,29 +13,9 @@
 char *__wasilibc_cwd = "/";
 DECLARE_WEAK_LOCK(__wasilibc_cwd_lock);
 
+int __wasilibc_cwd_mallocd;
+
 #ifdef __wasip1__
-int __waffle_userspace_cwd = 0;
-static int __waffle_kernel_cwd_state = 0;
-
-int __waffle_kernel_cwd_active(void) {
-  if (!__waffle_getcwd_hook)
-    return 0;
-  WEAK_LOCK(__wasilibc_cwd_lock);
-  int cached = __waffle_userspace_cwd ? -1 : __waffle_kernel_cwd_state;
-  WEAK_UNLOCK(__wasilibc_cwd_lock);
-  if (cached != 0)
-    return cached > 0;
-  uint32_t used = 0;
-  __wasi_errno_t err = __waffle_getcwd_hook(NULL, 0, &used);
-  int next = (err == __WASI_ERRNO_NOSYS) ? -1 : 1;
-  WEAK_LOCK(__wasilibc_cwd_lock);
-  if (__waffle_kernel_cwd_state == 0)
-    __waffle_kernel_cwd_state = next;
-  cached = __waffle_kernel_cwd_state;
-  WEAK_UNLOCK(__wasilibc_cwd_lock);
-  return cached > 0;
-}
-
 static __wasi_errno_t waffle_getcwd_into(char *buf, size_t size) {
   if (size == 0)
     return __WASI_ERRNO_INVAL;
@@ -84,59 +65,56 @@ static __wasi_errno_t waffle_getcwd_alloc(size_t size, char **out_buf) {
   }
 }
 
-char *__waffle_getcwd_dup(void) {
-  char *allocated = NULL;
-  __wasi_errno_t err = waffle_getcwd_alloc(0, &allocated);
-  if (err != 0) {
-    errno = err;
+#endif
+
+// Called with the cwd lock held. Never lend a reference to the global name.
+static char *local_getcwd(char *buf, size_t size) {
+  size_t len = strlen(__wasilibc_cwd) + 1;
+  if (buf && size < len) {
+    errno = ERANGE;
     return NULL;
   }
-  return allocated;
+  if (buf)
+    return memcpy(buf, __wasilibc_cwd, len);
+  char *copy = strdup(__wasilibc_cwd);
+  if (!copy)
+    errno = ENOMEM;
+  return copy;
 }
-
-#endif
 
 char *getcwd(char *buf, size_t size) {
 #ifdef __wasip1__
-  if (__waffle_kernel_cwd_active()) {
-    if (buf != NULL) {
-      __wasi_errno_t err = waffle_getcwd_into(buf, size);
-      if (err == 0)
-        return buf;
-      if (err != __WASI_ERRNO_NOSYS) {
-        errno = err;
-        return NULL;
-      }
-    } else {
-      char *allocated = NULL;
-      __wasi_errno_t err = waffle_getcwd_alloc(size, &allocated);
-      if (err == 0)
-        return allocated;
-      if (err != __WASI_ERRNO_NOSYS) {
-        errno = err;
-        return NULL;
-      }
-    }
+  int kernel = __waffle_cwd_route() == __WAFFLE_CWD_KERNEL;
+  if (!kernel) {
+    WEAK_LOCK(__wasilibc_cwd_lock);
+    if (!__waffle_cwd_route_hook || __wasilibc_cwd_mallocd)
+      goto local;
+    WEAK_UNLOCK(__wasilibc_cwd_lock);
   }
-#endif
-  // Critical section contains no yield points, so we can use weak locks.
+
+  // A first local chdir may publish while the host is reading the name.
+  // Recheck before accepting either its answer or its error.
+  char *result = buf;
+  int error =
+      buf ? waffle_getcwd_into(buf, size) : waffle_getcwd_alloc(size, &result);
+  if (!kernel) {
+    WEAK_LOCK(__wasilibc_cwd_lock);
+    if (__wasilibc_cwd_mallocd) {
+      if (!buf)
+        free(result);
+      goto local;
+    }
+    WEAK_UNLOCK(__wasilibc_cwd_lock);
+  }
+  if (error)
+    errno = error;
+  return error ? NULL : result;
+
+local:
+#else
   WEAK_LOCK(__wasilibc_cwd_lock);
-  if (!buf) {
-    buf = strdup(__wasilibc_cwd);
-    if (!buf) {
-      errno = ENOMEM;
-      WEAK_UNLOCK(__wasilibc_cwd_lock);
-      return NULL;
-    }
-  } else {
-    size_t len = strlen(__wasilibc_cwd);
-    if (size < len + 1) {
-      errno = ERANGE;
-      WEAK_UNLOCK(__wasilibc_cwd_lock);
-      return NULL;
-    }
-    strcpy(buf, __wasilibc_cwd);
-  }
+#endif
+  buf = local_getcwd(buf, size);
   WEAK_UNLOCK(__wasilibc_cwd_lock);
   return buf;
 }

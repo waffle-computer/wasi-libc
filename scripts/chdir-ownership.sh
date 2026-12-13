@@ -1,20 +1,16 @@
-# chdir owns the cwd buffers. A userspace chdir publishes its new cwd, and whether the cwd it
-#     replaced was malloc'd, under the cwd lock, then frees only a buffer it replaced: never the
-#     initial "/" literal, and never one twice. The guest wraps free and links either no Waffle hooks
-#     or hooks whose chdir answers ENOSYS. It runs under a "/" preopen and a scoped one, where chdir
-#     never asks the hook. With WASMTIME set, two directory changes run on one thread. On the threads
-#     target a race build also wraps __unlock: a thread stops right after publishing its first chdir
-#     while the main thread makes a whole one. It runs when WASMTIME_THREADS names a Wasmtime that
-#     still runs wasi-threads guests (44 or older).
+# Sourced by smoke-test-sysroot.sh. Exercise local cwd publication with and
+# without the profile, including resets during validation. Wasmtime 44 runs
+# the real two-thread races at lookup and publication.
 chdir_flags=(--target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -Wl,--gc-sections
-  -Wl,--wrap=free)
+  -I "$repo_root/libc-bottom-half/headers/private"
+  -Wl,--wrap=free,--wrap=fstatat,--wrap=__wasilibc_find_abspath_owned)
 for variant in stock hooks; do
   variant_flags=()
   [[ "$variant" == hooks ]] && variant_flags=(-DWITH_HOOKS)
   "$clang" "${chdir_flags[@]}" "${variant_flags[@]}" -Wl,--max-memory=268435456 \
     "$repo_root/scripts/chdir-ownership.c" -o "$work/chdir-$variant.wasm"
   if [[ "$target" == *-threads ]]; then
-    "$clang" "${chdir_flags[@]}" "${variant_flags[@]}" -DWITH_RACE -pthread -Wl,--wrap=__unlock,--wrap=fstatat \
+    "$clang" "${chdir_flags[@]}" "${variant_flags[@]}" -DWITH_RACE -pthread -Wl,--wrap=__unlock \
       -Wl,--import-memory,--export-memory,--shared-memory,--max-memory=1073741824 \
       "$repo_root/scripts/chdir-ownership.c" -o "$work/chdir-race-$variant.wasm"
   fi
