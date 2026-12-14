@@ -181,21 +181,64 @@ int munmap(void *addr, size_t length) {
   return 0;
 }
 
-static int validate_memory_range(const void *addr, size_t length,
-                                 bool require_aligned) {
-  size_t begin = (size_t)addr;
-  if (require_aligned && (begin & (PAGESIZE - 1)) != 0)
-    return EINVAL;
-  if (!addr && length > 0)
-    return ENOMEM;
+static struct map *find_map_at_locked(uintptr_t addr) {
+  for (struct map *m = mappings; m; m = m->next) {
+    uintptr_t start = (uintptr_t)m->addr;
+    if (addr >= start && addr - start < m->rounded_len)
+      return m;
+  }
+  return NULL;
+}
 
-  size_t end;
-  if (__builtin_add_overflow(begin, length, &end))
-    return ENOMEM;
+static int check_mapped_range_locked(uintptr_t begin, size_t length,
+                                     int (*check)(const struct map *, int),
+                                     int arg) {
+  size_t remaining = length;
+  uintptr_t cur = begin;
+  while (remaining > 0) {
+    struct map *m = find_map_at_locked(cur);
+    if (!m)
+      return ENOMEM;
+    int error = check ? check(m, arg) : 0;
+    if (error)
+      return error;
+    size_t avail = m->rounded_len - (cur - (uintptr_t)m->addr);
+    size_t step = avail < remaining ? avail : remaining;
+    cur += step;
+    remaining -= step;
+  }
+  return 0;
+}
 
-  uint64_t memory_size = (uint64_t)__builtin_wasm_memory_size(0) * PAGESIZE;
-  if ((uint64_t)end > memory_size)
-    return ENOMEM;
+static void zero_private_anon_locked(uintptr_t begin, size_t length) {
+  size_t remaining = length;
+  uintptr_t cur = begin;
+  while (remaining > 0) {
+    struct map *m = find_map_at_locked(cur);
+    if (!m)
+      return;
+    size_t avail = m->rounded_len - (cur - (uintptr_t)m->addr);
+    size_t step = avail < remaining ? avail : remaining;
+    if ((m->flags & MAP_ANON) && (m->flags & MAP_TYPE) == MAP_PRIVATE)
+      memset((void *)cur, 0, step);
+    cur += step;
+    remaining -= step;
+  }
+}
+
+static int check_msync_map(const struct map *m, int flags) {
+  if ((m->flags & MAP_ANON) || (m->flags & MAP_TYPE) != MAP_SHARED)
+    return 0;
+  if (m->is_shared || (flags & MS_INVALIDATE) != 0)
+    return ENOTSUP;
+  return 0;
+}
+
+static int check_madvise_map(const struct map *m, int advice) {
+  if (advice != MADV_DONTNEED)
+    return 0;
+  if (!(m->flags & MAP_ANON))
+    return ENOTSUP;
   return 0;
 }
 
@@ -225,16 +268,42 @@ static bool valid_posix_madvise_hint(int advice) {
   }
 }
 
+static int validate_aligned_span(const void *addr, size_t length,
+                                 size_t *rounded_out) {
+  uintptr_t begin = (uintptr_t)addr;
+  size_t rounded_len = page_round(length);
+  size_t end;
+  if (!addr || !rounded_len || __builtin_add_overflow(begin, rounded_len, &end))
+    return ENOMEM;
+  *rounded_out = rounded_len;
+  return 0;
+}
+
 int mprotect(void *addr, size_t length, int prot) {
-  int error = validate_memory_range(addr, length, true);
-  if (error) {
-    errno = error;
+  uintptr_t begin = (uintptr_t)addr;
+  if ((begin & (PAGESIZE - 1)) != 0) {
+    errno = EINVAL;
     return -1;
   }
 
   // Wasm cannot enforce page permissions. Accept read-only hints too.
   if (prot != PROT_READ && prot != (PROT_READ | PROT_WRITE)) {
     errno = ENOTSUP;
+    return -1;
+  }
+
+  if (length == 0)
+    return 0;
+
+  size_t end;
+  if (!addr || __builtin_add_overflow(begin, length, &end)) {
+    errno = ENOMEM;
+    return -1;
+  }
+
+  uint64_t memory_size = (uint64_t)__builtin_wasm_memory_size(0) * PAGESIZE;
+  if ((uint64_t)end > memory_size) {
+    errno = ENOMEM;
     return -1;
   }
 
@@ -249,37 +318,75 @@ int msync(void *addr, size_t length, int flags) {
     return -1;
   }
 
-  int error = validate_memory_range(addr, length, true);
+  uintptr_t begin = (uintptr_t)addr;
+  if ((begin & (PAGESIZE - 1)) != 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (length == 0)
+    return 0;
+
+  size_t rounded_len;
+  int error = validate_aligned_span(addr, length, &rounded_len);
   if (error) {
     errno = error;
     return -1;
   }
 
-  // Shared file mappings are already live in VFS; private/anon maps have no
-  // backing writeback.
+  STRONG_LOCK(mappings_lock);
+  error = check_mapped_range_locked(begin, rounded_len, check_msync_map, flags);
+  STRONG_UNLOCK(mappings_lock);
+  if (error) {
+    errno = error;
+    return -1;
+  }
   return 0;
 }
 
 int madvise(void *addr, size_t length, int advice) {
-  if (!valid_madvise_hint(advice)) {
+  uintptr_t begin = (uintptr_t)addr;
+  if ((begin & (PAGESIZE - 1)) != 0 || !valid_madvise_hint(advice)) {
     errno = EINVAL;
     return -1;
   }
+  if (length == 0)
+    return 0;
 
-  int error = validate_memory_range(addr, length, true);
+  size_t rounded_len;
+  int error = validate_aligned_span(addr, length, &rounded_len);
   if (error) {
     errno = error;
     return -1;
   }
 
+  STRONG_LOCK(mappings_lock);
+  error =
+      check_mapped_range_locked(begin, rounded_len, check_madvise_map, advice);
+  if (!error && advice == MADV_DONTNEED)
+    zero_private_anon_locked(begin, rounded_len);
+  STRONG_UNLOCK(mappings_lock);
+  if (error) {
+    errno = error;
+    return -1;
+  }
   return 0;
 }
 
 int posix_madvise(void *addr, size_t length, int advice) {
   if (!valid_posix_madvise_hint(advice))
     return EINVAL;
+  if (length == 0)
+    return 0;
 
-  return validate_memory_range(addr, length, false);
+  uintptr_t begin = (uintptr_t)addr;
+  size_t end;
+  if (!addr || __builtin_add_overflow(begin, length, &end))
+    return ENOMEM;
+
+  STRONG_LOCK(mappings_lock);
+  int error = check_mapped_range_locked(begin, length, NULL, 0);
+  STRONG_UNLOCK(mappings_lock);
+  return error;
 }
 
 int mlock(const void *addr, size_t length) {
