@@ -26,7 +26,12 @@
 #endif
 
 /// Protect the preopen table during discovery, matching, registration and reset.
+#ifdef __wasm_atomics__
+DECLARE_STRONG_LOCK(__waffle_preopens_lock, __attribute__((__visibility__("hidden"))));
+#define lock __waffle_preopens_lock
+#else
 DECLARE_STRONG_LOCK(lock, static);
+#endif
 
 #if defined(__wasip1__)
 typedef struct {

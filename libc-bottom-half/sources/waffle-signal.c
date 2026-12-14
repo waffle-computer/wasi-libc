@@ -90,6 +90,19 @@ static void unlock_sigaction(void) {
 #endif
 }
 
+#ifdef __wasm_atomics__
+__attribute__((__visibility__("hidden"))) void
+__waffle_signal_atfork(int who) {
+  if (who < 0) {
+    lock_sigaction();
+  } else if (who == 0) {
+    unlock_sigaction();
+  } else {
+    __atomic_store_n(&sigaction_lock, 0u, __ATOMIC_RELAXED);
+  }
+}
+#endif
+
 static int fail(int result) {
   if (result >= 0) return result;
   errno = -result;

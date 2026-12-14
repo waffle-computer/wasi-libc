@@ -21,6 +21,11 @@
 
 #ifdef __wasilibc_unmodified_upstream
 static volatile int lock[1];
+#elif defined(__wasm_atomics__)
+DECLARE_WEAK_LOCK(__waffle_syslog_lock, hidden);
+#define lock __waffle_syslog_lock
+#define LOCK(x) WEAK_LOCK(x)
+#define UNLOCK(x) WEAK_UNLOCK(x)
 #else
 DECLARE_WEAK_LOCK(lock, static);
 #define LOCK(x) WEAK_LOCK(x)

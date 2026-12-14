@@ -28,7 +28,12 @@ struct map {
 };
 
 static struct map *mappings;
+#ifdef __wasm_atomics__
+DECLARE_STRONG_LOCK(__waffle_mman_lock, __attribute__((__visibility__("hidden"))));
+#define mappings_lock __waffle_mman_lock
+#else
 DECLARE_STRONG_LOCK(mappings_lock, static);
+#endif
 
 static void register_map(struct map *map) {
   STRONG_LOCK(mappings_lock);

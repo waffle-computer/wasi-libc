@@ -23,7 +23,12 @@ static int n = 31;
 static int i = 3;
 static int j = 0;
 static uint32_t *x = init+1;
+#ifdef __wasm_atomics__
+DECLARE_WEAK_LOCK(__waffle_random_lock, hidden);
+#define lock __waffle_random_lock
+#else
 DECLARE_WEAK_LOCK(lock, static);
+#endif
 
 static uint32_t lcg31(uint32_t x) {
 	return (1103515245*x + 12345) & 0x7fffffff;
