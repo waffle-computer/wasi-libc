@@ -65,18 +65,107 @@ static void anonymous_maps(void) {
   FAILS(munmap(p + PAGE, PAGE), -1, EINVAL);
   FAILS(munmap(p, PAGE), -1, EINVAL);
   FAILS(munmap(p, 3 * PAGE), -1, EINVAL);
+  void *beyond_limit = (void *)(uintptr_t)0x40000000;
   assert(!mprotect(p, PAGE, PROT_READ));
   assert(!mprotect(p, PAGE, RW));
+  assert(!mprotect(beyond_limit, 0, RW));
   FAILS(mprotect(p + 1, PAGE, RW), -1, EINVAL);
+  FAILS(mprotect(NULL, PAGE, RW), -1, ENOMEM);
   FAILS(mprotect(p, SIZE_MAX, RW), -1, ENOMEM);
   FAILS(mprotect(p, PAGE, PROT_NONE), -1, ENOTSUP);
+
+  assert(!msync(p, 2 * PAGE, MS_SYNC));
+  assert(!msync(p, PAGE, MS_ASYNC));
+  assert(!msync(p + PAGE, PAGE, MS_SYNC | MS_INVALIDATE));
+  assert(!msync(p, PAGE, MS_INVALIDATE));
+  assert(!msync(p, PAGE, 0));
+  assert(!msync(p, 0, MS_SYNC));
+  assert(!msync(NULL, 0, MS_SYNC));
+  assert(!msync(beyond_limit, 0, MS_SYNC));
+  FAILS(msync(p + 1, PAGE, MS_SYNC), -1, EINVAL);
+  FAILS(msync(p + 1, 0, MS_SYNC), -1, EINVAL);
+  FAILS(msync(p, PAGE, MS_ASYNC | MS_SYNC), -1, EINVAL);
+  FAILS(msync(p, PAGE, 0x100), -1, EINVAL);
+  FAILS(msync(NULL, PAGE, MS_SYNC), -1, ENOMEM);
+  FAILS(msync(p, SIZE_MAX, MS_SYNC), -1, ENOMEM);
+  FAILS(msync(beyond_limit, PAGE, MS_SYNC), -1, ENOMEM);
+  FAILS(msync(p, 3 * PAGE, MS_SYNC), -1, ENOMEM);
+
+  const int madv_advisory[] = {MADV_NORMAL, MADV_RANDOM, MADV_SEQUENTIAL,
+                               MADV_WILLNEED};
+  for (size_t i = 0; i < sizeof(madv_advisory) / sizeof(*madv_advisory); i++)
+    assert(!madvise(p, 2 * PAGE, madv_advisory[i]));
+  assert(!madvise(p, 0, MADV_NORMAL));
+  assert(!madvise(NULL, 0, MADV_NORMAL));
+  assert(!madvise(beyond_limit, 0, MADV_NORMAL));
+  FAILS(madvise(p + 1, PAGE, MADV_NORMAL), -1, EINVAL);
+  FAILS(madvise(p + 1, 0, MADV_NORMAL), -1, EINVAL);
+  FAILS(madvise(p, PAGE, MADV_REMOVE), -1, EINVAL);
+  FAILS(madvise(p, PAGE, MADV_DONTFORK), -1, EINVAL);
+  FAILS(madvise(p, PAGE, 999), -1, EINVAL);
+  FAILS(madvise(NULL, PAGE, MADV_NORMAL), -1, ENOMEM);
+  FAILS(madvise(p, SIZE_MAX, MADV_NORMAL), -1, ENOMEM);
+  FAILS(madvise(beyond_limit, PAGE, MADV_NORMAL), -1, ENOMEM);
+
+  // POSIX_MADV_DONTNEED is advisory and preserves bytes and errno.
+  p[0] = 42;
+  p[PAGE] = 99;
+  const int pmadv_ok[] = {POSIX_MADV_NORMAL, POSIX_MADV_RANDOM,
+                          POSIX_MADV_SEQUENTIAL, POSIX_MADV_WILLNEED,
+                          POSIX_MADV_DONTNEED};
+  for (size_t i = 0; i < sizeof(pmadv_ok) / sizeof(*pmadv_ok); i++) {
+    errno = EAGAIN;
+    assert(posix_madvise(p + 13, PAGE, pmadv_ok[i]) == 0 && errno == EAGAIN);
+  }
+  assert(p[0] == 42 && p[PAGE] == 99);
+  errno = EAGAIN;
+  assert(posix_madvise(p + 13, 0, POSIX_MADV_NORMAL) == 0 && errno == EAGAIN);
+  errno = EAGAIN;
+  assert(posix_madvise(NULL, 0, POSIX_MADV_NORMAL) == 0 && errno == EAGAIN);
+  errno = EAGAIN;
+  assert(posix_madvise((void *)(uintptr_t)0x40000001, 0, POSIX_MADV_NORMAL) ==
+             0 &&
+         errno == EAGAIN);
+  errno = EAGAIN;
+  assert(posix_madvise(p, PAGE, 999) == EINVAL && errno == EAGAIN);
+  errno = EAGAIN;
+  assert(posix_madvise(NULL, PAGE, POSIX_MADV_NORMAL) == ENOMEM &&
+         errno == EAGAIN);
+  errno = EAGAIN;
+  assert(posix_madvise(p, SIZE_MAX, POSIX_MADV_NORMAL) == ENOMEM &&
+         errno == EAGAIN);
+  errno = EAGAIN;
+  assert(posix_madvise(p + PAGE + 1, PAGE, POSIX_MADV_NORMAL) == ENOMEM &&
+         errno == EAGAIN);
+
+  // Linux MADV_DONTNEED on private anonymous pages zeros the rounded page range
+  // without disturbing untouched pages.
+  assert(!madvise(p, 1, MADV_DONTNEED));
+  for (size_t i = 0; i < PAGE; i++)
+    assert(p[i] == 0);
+  assert(p[PAGE] == 99);
+
+  FAILS(mlock(p, PAGE), -1, ENOSYS);
+  FAILS(munlock(p, PAGE), -1, ENOSYS);
+
   assert(!munmap(p, PAGE + 1));
+  // Unmapped ranges fail with ENOMEM after munmap.
+  FAILS(msync(p, PAGE, MS_SYNC), -1, ENOMEM);
+  FAILS(madvise(p, PAGE, MADV_NORMAL), -1, ENOMEM);
+  errno = EAGAIN;
+  assert(posix_madvise(p, PAGE, POSIX_MADV_NORMAL) == ENOMEM &&
+         errno == EAGAIN);
   FAILS(munmap(p, PAGE + 1), -1, EINVAL);
 
   p = mmap(NULL, PAGE + 1, RW, MAP_SHARED | MAP_ANON, -1, 0);
   assert(p != MAP_FAILED && (uintptr_t)p % PAGE == 0);
   for (size_t i = 0; i < 2 * PAGE; i++)
     assert(!p[i]);
+  // Shared anonymous mappings preserve bytes on MADV_DONTNEED and accept msync.
+  p[0] = 77;
+  assert(!msync(p, 2 * PAGE, MS_SYNC));
+  assert(!madvise(p, PAGE, MADV_DONTNEED));
+  assert(p[0] == 77);
   assert(!munmap(p, 2 * PAGE));
 }
 
@@ -102,6 +191,10 @@ static void stock_files(void) {
 
   p = mmap(NULL, 3, PROT_READ, MAP_SHARED, fd, PAGE);
   assert(p != MAP_FAILED && !memcmp(p, "key", 3) && !p[3]);
+  assert(!msync(p, PAGE, MS_SYNC));
+  FAILS(msync(p, PAGE, MS_SYNC | MS_INVALIDATE), -1, ENOTSUP);
+  FAILS(madvise(p, PAGE, MADV_DONTNEED), -1, ENOTSUP);
+  assert(!memcmp(p, "key", 3));
   assert(lseek(fd, 0, SEEK_CUR) == 2);
   assert(!close(fd));
   assert(!munmap(p, 3));
@@ -219,11 +312,22 @@ void __wrap_free(void *ptr) {
 static void shared_files(void) {
   char *p = mmap(NULL, 4, PROT_READ, MAP_PRIVATE, FILE_FD, 0);
   assert(p != MAP_FAILED && reads == 3 && !memcmp(p, "abcd", 4));
+  assert(!msync(p, PAGE, MS_SYNC));
+  assert(!madvise(p, PAGE, MADV_SEQUENTIAL));
+  FAILS(madvise(p, PAGE, MADV_DONTNEED), -1, ENOTSUP);
+  assert(!memcmp(p, "abcd", 4));
   assert(!munmap(p, 4));
 
   char *old = mmap(NULL, PAGE - 1, RW, MAP_SHARED, FILE_FD, 0);
   assert(old != MAP_FAILED && old == views[FIRST]);
   old[0] = 'x';
+  FAILS(msync(old, PAGE, MS_SYNC), -1, ENOTSUP);
+  assert(!madvise(old, PAGE, MADV_SEQUENTIAL));
+  FAILS(madvise(old, PAGE, MADV_DONTNEED), -1, ENOTSUP);
+  assert(old[0] == 'x');
+  errno = EAGAIN;
+  assert(posix_madvise(old + 1, PAGE - 1, POSIX_MADV_WILLNEED) == 0 &&
+         errno == EAGAIN);
   attach_error = ENOSPC;
   FAILS(mmap(NULL, PAGE + 1, RW, MAP_SHARED, FILE_FD, 0), MAP_FAILED, ENOSPC);
   assert(!failed_extent && attached == 1 && !detached && !released);
@@ -233,6 +337,12 @@ static void shared_files(void) {
   assert(next != MAP_FAILED && next == views[SECOND] && next != old);
   assert(next[0] == 'x' && !next[PAGE]);
   next[0] = 'y';
+  // Superseded and active shared file views cannot prove host liveness here;
+  // both report ENOTSUP on msync and preserve active view bytes.
+  old[0] = 'w';
+  FAILS(msync(old, PAGE, MS_SYNC), -1, ENOTSUP);
+  FAILS(msync(next, 2 * PAGE, MS_SYNC), -1, ENOTSUP);
+  assert(next[0] == 'y');
   assert(!munmap(old, PAGE) && released == 1 && next[0] == 'y');
   FAILS(munmap(next, PAGE), -1, EINVAL);
   detach_error = EBUSY;
