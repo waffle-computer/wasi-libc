@@ -154,11 +154,8 @@ for exp in exports:
     print(f"EXPORT={exp}")
 for seg in segments:
     print(f"SEGMENT={seg}")
-for fname in ("__waffle_abort", "abort", "__waffle_runtime_signal", "__lock", "__unlock",
-              "__fork_prepare", "__fork_unlock", "__fork_complete", "__waffle_rp_fork_reserve",
-              "__waffle_rp_fork_resume", "__waffle_rp_signal", "__wafflify_suspend"):
-    if fname in func_names:
-        print(f"FUNC={fname}:{func_names[fname]}")
+for fname, index in func_names.items():
+    print(f"FUNC={fname}:{index}")
 PY
 }
 
@@ -1843,8 +1840,8 @@ fi
 #     - an autoconf-style probe that declares fork() itself links with the object and fails
 #       without it, so a stock build never detects fork();
 #     - the two fork profiles cannot be selected together;
-#     - fork() makes its calls in the order prepare, reserve, (refusal: unlock, parent
-#       handlers), deferral on, suspend, resume, unlock, deferral off and dispatch, handlers.
+#     - the private profile defers after reserve. Threads defer before acquiring
+#       the registry and creation locks and release both before dispatch.
 continuation_object="$libdir/waffle-continuation-fork.o"
 continuation_object_info=$(inspect_wasm "$continuation_object")
 continuation_runtime_imports=$(printf '%s\n' "$continuation_object_info" |
@@ -1967,8 +1964,12 @@ if [[ -z "$rp_signal_critical_enter" || -z "$rp_signal_critical_exit_dispatch" ]
   exit 1
 fi
 fork_call_names=()
-for name in __fork_prepare __fork_unlock __fork_complete __waffle_rp_fork_reserve \
-  __waffle_rp_fork_resume __waffle_rp_signal __wafflify_suspend; do
+fork_functions=(__fork_prepare __fork_unlock __fork_complete __waffle_rp_fork_reserve
+  __waffle_rp_fork_resume __waffle_rp_signal __wafflify_suspend)
+if [[ "$target" == *-threads ]]; then
+  fork_functions+=(__fork_lock __inhibit_ptc __release_ptc __reset_ptc __fork_reset)
+fi
+for name in "${fork_functions[@]}"; do
   idx=$(continuation_func "$name")
   if [[ -z "$idx" ]]; then
     echo "FAIL: continuation-profile guest has no function named $name" >&2
@@ -1993,6 +1994,11 @@ fork_calls=$("$objdump" --disassemble-symbols=fork "$work/continuation-fork.wasm
 expected_fork_calls="__fork_prepare __waffle_rp_fork_reserve __fork_unlock __fork_complete \
 __waffle_rp_signal:$rp_signal_critical_enter __wafflify_suspend __waffle_rp_fork_resume \
 __fork_unlock __waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
+if [[ "$target" == *-threads ]]; then
+  expected_fork_calls="__fork_prepare __waffle_rp_signal:$rp_signal_critical_enter __fork_lock __inhibit_ptc \
+__waffle_rp_fork_reserve __wafflify_suspend __waffle_rp_fork_resume __reset_ptc __fork_reset \
+__release_ptc __fork_unlock __waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
+fi
 if [[ "$fork_calls" != "$expected_fork_calls" ]]; then
   echo "FAIL: fork() calls [${fork_calls}], expected [${expected_fork_calls}]" >&2
   exit 1
@@ -2102,10 +2108,17 @@ int main(int argc, char **argv) {
     return 1;
   }
   int failed = 0;
+#ifdef __wasm_atomics__
+  failed |= check("reserve refused", -EAGAIN, CHILD_PID, -1, EAGAIN, "PERXA");
+  failed |= check("parent", 0, CHILD_PID, CHILD_PID, 0, "PERSMXA");
+  failed |= check("resume error", 0, -ENOMEM, -1, ENOMEM, "PERSMXA");
+  failed |= check("child", 0, 0, 0, 0, "PERSMXC");
+#else
   failed |= check("reserve refused", -EAGAIN, CHILD_PID, -1, EAGAIN, "PRA");
   failed |= check("parent", 0, CHILD_PID, CHILD_PID, 0, "PRESMXA");
   failed |= check("child", 0, 0, 0, 0, "PRESMXC");
   failed |= check("resume error", 0, -ENOMEM, -1, ENOMEM, "PRESMXA");
+#endif
   return failed;
 }
 EOF
@@ -2948,8 +2961,8 @@ fi
 #      child handlers oldest first, up to the newest entry prepare covered. A nonlocal jump out
 #      of fork() between or during the passes leaves the next fork() with the same handlers in
 #      the same order, and a registration made after prepare is not run by that fork(). The
-#      threads target takes the registry lock in prepare and releases it in __fork_unlock;
-#      wasm32-wasip1 has no lock. With WASMTIME set, the guest runs.
+#      threads target locks only the snapshot while preparing, so an escape cannot
+#      strand the registry. The arena is locked separately after prepare returns.
 fork_handler_flags=(-mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false)
 if [[ "$target" == *-threads ]]; then
   fork_handler_flags+=(-pthread)
@@ -2962,6 +2975,9 @@ cat > "$work/fork-handlers.c" <<'EOF'
 
 struct __atfork_funcs;
 const struct __atfork_funcs *__fork_prepare(void);
+#ifdef __wasm_atomics__
+void __fork_lock(void);
+#endif
 void __fork_unlock(void);
 void __fork_complete(const struct __atfork_funcs *newest, int child);
 
@@ -3003,6 +3019,9 @@ static int expect(const char *step, const char *want) {
 
 static void fork_passes(int who) {
   const struct __atfork_funcs *newest = __fork_prepare();
+#ifdef __wasm_atomics__
+  __fork_lock();
+#endif
   __fork_unlock();
   __fork_complete(newest, who);
 }
@@ -3040,6 +3059,9 @@ int main(void) {
 
   /* A registration after the prepare pass waits for the next fork(). */
   const struct __atfork_funcs *newest = __fork_prepare();
+#ifdef __wasm_atomics__
+  __fork_lock();
+#endif
   __fork_unlock();
   if (pthread_atfork(prepare4, parent4, child4) != 0)
     return 2;
@@ -3053,13 +3075,15 @@ EOF
   -Wl,--max-memory=268435456 \
   -Wl,-mllvm,-wasm-enable-sjlj -Wl,-mllvm,-wasm-use-legacy-eh=false \
   "$work/fork-handlers.c" -lsetjmp -o "$work/fork-handlers.wasm"
-# Each pass's direct calls, as "lock" and "unlock" for __lock and __unlock, in order.
+# The threaded snapshot must be atomic and free of registry locks before
+# signal deferral. Only the arena release takes the mutex unlock path.
 fork_handler_info=$(inspect_wasm "$work/fork-handlers.wasm")
-lock_idx=$(printf '%s\n' "$fork_handler_info" | sed -n 's/^FUNC=__lock://p')
-unlock_idx=$(printf '%s\n' "$fork_handler_info" | sed -n 's/^FUNC=__unlock://p')
+lock_idx=$(printf '%s\n' "$fork_handler_info" | sed -nE 's/^FUNC=(_+)?pthread_mutex_lock://p')
+unlock_idx=$(printf '%s\n' "$fork_handler_info" | sed -nE 's/^FUNC=(_+)?pthread_mutex_unlock://p')
 fork_pass_locks() {
   "$objdump" --disassemble-symbols="$1" "$work/fork-handlers.wasm" |
     awk -F'\t' -v lock="${lock_idx:--1}" -v unlock="${unlock_idx:--1}" '
+      $2 == "i32.atomic.load" { printf "snapshot " }
       $2 == "call" && $3 + 0 == lock { printf "lock " }
       $2 == "call" && $3 + 0 == unlock { printf "unlock " }
     '
@@ -3067,7 +3091,7 @@ fork_pass_locks() {
 fork_handler_locks="$(fork_pass_locks __fork_prepare)/$(fork_pass_locks __fork_unlock)/$(fork_pass_locks __fork_complete)"
 expected_locks="//"
 if [[ "$target" == *-threads ]]; then
-  expected_locks="lock /unlock /"
+  expected_locks="snapshot /unlock /"
 fi
 if [[ "$fork_handler_locks" != "$expected_locks" ]]; then
   echo "FAIL: prepare/unlock/complete call [${fork_handler_locks}], expected [${expected_locks}]" >&2
@@ -3084,6 +3108,11 @@ if [[ -n "${WASMTIME:-}" ]]; then
     cat "$work/fork-handlers.out" >&2
     exit 1
   fi
+fi
+
+# 10c. Real secondary return and creation exclusion with scripted host outcomes.
+if [[ "$target" == *-threads ]]; then
+  source "$repo_root/scripts/threaded-fork.sh"
 fi
 
 # 11. Link closure: archives and opt-in objects resolve on their own, and headers declare only

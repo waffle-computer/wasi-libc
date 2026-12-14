@@ -21,6 +21,7 @@ static void dummy_0()
 }
 weak_alias(dummy_0, __acquire_ptc);
 weak_alias(dummy_0, __release_ptc);
+weak_alias(dummy_0, __waffle_fork_thread_return);
 weak_alias(dummy_0, __pthread_tsd_run_dtors);
 weak_alias(dummy_0, __do_orphaned_stdio_locks);
 #ifdef __wasilibc_unmodified_upstream
@@ -320,7 +321,11 @@ hidden void __wasi_thread_start_C(int tid, void *p)
 	// without waiting.
 	atomic_store((atomic_int *) &(self->tid), tid);
 	// Execute the user's start function.
-	__pthread_exit(args->start_func(args->start_arg));
+	void *result = args->start_func(args->start_arg);
+	/* A restored caller is the child leader. It must leave before any
+	 * secondary teardown, including when this function is inlined. */
+	__waffle_fork_thread_return();
+	__pthread_exit(result);
 }
 #endif
 
@@ -377,6 +382,9 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 #ifdef __wasilibc_unmodified_upstream
 	if (!libc.can_do_threads) return ENOSYS;
 #endif
+	/* Exclude a fork from first-thread setup through handle publication
+	 * or complete rollback. The owner answers spawn before user entry. */
+	__acquire_ptc();
 	self = __pthread_self();
 	if (!libc.threaded) {
 		for (FILE *f=*__ofl_lock(); f; f=f->next)
@@ -396,7 +404,6 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 	}
 	if (attrp && !c11) attr = *attrp;
 
-	__acquire_ptc();
 	if (!attrp || c11) {
 		attr._a_stacksize = __default_stacksize;
 		attr._a_guardsize = __default_guardsize;
@@ -597,19 +604,18 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 #ifdef __wasilibc_unmodified_upstream
 	__restore_sigs(&set);
 #endif
-	__release_ptc();
-
 	if (ret < 0) {
 #ifdef __wasilibc_unmodified_upstream
 		if (map) __munmap(map, size);
 #else
 		free(map);
 #endif
-		return -ret;
+	} else {
+		*res = new;
+		ret = 0;
 	}
-
-	*res = new;
-	return 0;
+	__release_ptc();
+	return -ret;
 fail:
 	__release_ptc();
 	return EAGAIN;

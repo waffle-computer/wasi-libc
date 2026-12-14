@@ -61,6 +61,11 @@ hidden void __libc_exit_fini(void);
 struct __atfork_funcs;
 hidden const struct __atfork_funcs *__fork_prepare(void);
 hidden void __fork_unlock(void);
+#ifdef __wasm_atomics__
+hidden void __fork_lock(void);
+hidden void __fork_reset(void);
+hidden void __reset_ptc(void);
+#endif
 hidden void __fork_complete(const struct __atfork_funcs *, int);
 
 extern hidden size_t __hwcap;

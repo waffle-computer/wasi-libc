@@ -10,10 +10,9 @@
 //
 // fork() makes three runtime calls, in order:
 // 1. runtime_proc.fork_reserve() admits and stages the fork, returning 0 or
-//    -errno. Its restart class is NOINTR: when a deliverable signal is pending
-//    the runtime runs the handlers and retries inside the call, before the
-//    signal deferral below opens, so libc sees one call and one pair of
-//    prepare and parent handler passes.
+//    -errno. The private profile defers signals on success. The threaded
+//    profile defers before taking the arena and creation locks, so no
+//    handler can run while a lock is held, even on refusal.
 // 2. wafflify.suspend(arena, len) captures and later resumes.
 // 3. runtime_proc.fork_resume() returns 0 in the child, or the child's PID or
 //    -errno in the parent.
@@ -32,6 +31,9 @@
 #include <wasi/waffle_signal_modes.h>
 
 #include "libc.h"
+#ifdef __wasm_atomics__
+#include "pthread_impl.h"
+#endif
 
 #define RUNTIME_PROC(name) \
   __attribute__((__import_module__("runtime_proc"), __import_name__(name)))
@@ -74,33 +76,53 @@ static pid_t fail(int32_t rc) {
   return -1;
 }
 
+#ifdef __wasm_atomics__
+// Only the caller restored in the child takes this path. The ordinary
+// secondary must still pass its result to libc, including after refusal.
+static _Thread_local int restored_child;
+
+hidden void __waffle_fork_thread_return(void) {
+  if (restored_child) _Exit(0);
+}
+#endif
+
 pid_t fork(void) {
   const struct __atfork_funcs *handlers = __fork_prepare();
 
+#ifdef __wasm_atomics__
+  __waffle_rp_signal(0, RP_SIGNAL_CRITICAL_ENTER);
+  __fork_lock();
+  __inhibit_ptc();
+#endif
   int32_t rc = __waffle_rp_fork_reserve();
+#ifndef __wasm_atomics__
   if (rc < 0) {
-    // A refusal still pairs the prepare handlers that ran with the parent
-    // handlers. No deferral was opened.
     __fork_unlock();
     __fork_complete(handlers, 0);
     return fail(rc);
   }
-
-  // The deferral is opened here rather than through waffle-signal.c's helper
-  // so no function entry (an interrupt checkpoint that may dispatch) sits
-  // between the admission and the deferral. The child instance starts with
-  // this deferral open once, so both branches close it below.
   __waffle_rp_signal(0, RP_SIGNAL_CRITICAL_ENTER);
-  if (__wafflify_suspend((int32_t)(uintptr_t)__waffle_fork_arena,
-                         (int32_t)sizeof __waffle_fork_arena) != WAFFLIFY_RESUMED)
-    __builtin_trap();
-  rc = __waffle_rp_fork_resume();
+#endif
+  if (rc >= 0) {
+    if (__wafflify_suspend((int32_t)(uintptr_t)__waffle_fork_arena,
+                           (int32_t)sizeof __waffle_fork_arena) != WAFFLIFY_RESUMED)
+      __builtin_trap();
+    rc = __waffle_rp_fork_resume();
+  }
 
-  // Callback-free bookkeeping, then the deferral ends: pending handled signals
-  // are dispatched before any parent or child handler runs.
+#ifdef __wasm_atomics__
+  if (rc == 0) {
+    restored_child = 1;
+    __reset_ptc();
+    __fork_reset();
+  } else {
+    __release_ptc();
+    __fork_unlock();
+  }
+#else
   __fork_unlock();
+#endif
   (void)__waffle_rp_signal(0, RP_SIGNAL_CRITICAL_EXIT_DISPATCH);
-
   __fork_complete(handlers, rc == 0);
   if (rc < 0)
     return fail(rc);
