@@ -57,11 +57,12 @@ typedef struct __waffle_filestat_ext {
 // to 2, so a stock host refuses it with EINVAL.
 #define __WAFFLE_EVENTTYPE_FD_STATE ((__wasi_eventtype_t)3)
 
-// The Waffle profile's hooks. waffle-command-cwd.o defines each over a
-// runtime_fs import. waffle-process.o also supplies the open hook. A plain
-// link leaves them null and imports nothing new.
-// Each returns a WASI errno. The open and truncate hooks' answers are final, ENOSYS
-// included. For the others, ENOSYS means the host has no such support, and the
+// The Waffle profile's hooks. waffle-fs-hooks.c defines each over a
+// runtime_fs import; a plain link leaves them null and imports nothing new.
+// Except for the immutable cwd route, filesystem operations return a WASI
+// errno. The cwd, open, truncate, memfd, seal and mapping hooks' answers
+// are final, ENOSYS included.
+// For the others, ENOSYS means the host has no such support, and the
 // caller falls back to plain Preview 1. For system information that means
 // one CPU and release "0.0.0", just as when the profile is absent.
 #ifdef __WAFFLE_PROFILE_HOOKS_DEFINED
@@ -69,6 +70,20 @@ typedef struct __waffle_filestat_ext {
 #else
 #define __WAFFLE_HOOK __attribute__((__weak__))
 #endif
+// Without these hooks, memfd_create fails with ENOSYS, seal operations
+// with EINVAL, and writable shared file mappings with ENOTSUP.
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_memfd_create_hook(const char *name, uint32_t len, uint32_t flags,
+                           uint32_t *fd);
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_fd_get_seals_hook(uint32_t fd, uint32_t *seals);
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_fd_add_seals_hook(uint32_t fd, uint32_t seals);
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_t length,
+                                 uint64_t offset, uint32_t *id);
+__WAFFLE_HOOK extern __wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id);
+
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_umask_hook(uint32_t mask, uint32_t *previous);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_nprocessors_hook(uint32_t *count);
@@ -100,6 +115,20 @@ __waffle_path_mkfifo_hook(__wasi_fd_t fd, const char *path, uint32_t mode);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
                             __wasi_filesize_t size);
+enum { __WAFFLE_CWD_PREOPENS = 0, __WAFFLE_CWD_KERNEL = 1 };
+__WAFFLE_HOOK extern int32_t __waffle_cwd_route_hook(void);
+
+#ifndef __WAFFLE_PROFILE_HOOKS_DEFINED
+static inline int32_t __waffle_cwd_route(void) {
+  if (!__waffle_cwd_route_hook)
+    return __WAFFLE_CWD_PREOPENS;
+  int32_t route = __waffle_cwd_route_hook();
+  if (route != __WAFFLE_CWD_PREOPENS && route != __WAFFLE_CWD_KERNEL)
+    __builtin_trap();
+  return route;
+}
+#endif
+
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_chdir_hook(const char *path);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd);
 __WAFFLE_HOOK extern __wasi_errno_t
@@ -111,13 +140,6 @@ __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used);
 __WAFFLE_HOOK extern __wasi_eventtype_t __waffle_poll_fd_state_hook(void);
 __WAFFLE_HOOK extern int __waffle_select_pause_hook(void);
 
-extern int __waffle_userspace_cwd;
-int __waffle_kernel_cwd_active(void);
-char *__waffle_getcwd_dup(void);
-__attribute__((__weak__)) extern int
-__waffle_find_relpath_alloc(const char *path, const char **abs_prefix,
-                            char **relative_buf, size_t *relative_buf_len,
-                            int can_realloc);
 int __waffle_chmod(const char *path, mode_t mode, int flag);
 int __waffle_nocwd_fchmodat(int dirfd, const char *path, mode_t mode, int flag);
 int __waffle_nocwd_openat_mode(int dirfd, const char *path, int oflag,

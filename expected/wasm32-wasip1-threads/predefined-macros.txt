@@ -102,6 +102,12 @@
 #define CMPLX(x,y) __CMPLX(x, y, double)
 #define CMPLXF(x,y) __CMPLX(x, y, float)
 #define CMPLXL(x,y) __CMPLX(x, y, long double)
+#define CMSG_ALIGN(len) (((len) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))
+#define CMSG_DATA(cmsg) ((unsigned char *)(cmsg) + CMSG_LEN(0))
+#define CMSG_FIRSTHDR(msg) ((msg)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr *)(msg)->msg_control : (struct cmsghdr *)0)
+#define CMSG_LEN(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(msg,cmsg) __wasilibc_cmsg_nxthdr((msg), (cmsg))
+#define CMSG_SPACE(len) CMSG_LEN(CMSG_ALIGN(len))
 #define CODESET 14
 #define COLL_WEIGHTS_MAX 2
 #define COMPLETE 2
@@ -1139,6 +1145,8 @@
 #define MOREDATA 2
 #define MSG_ANY 0x02
 #define MSG_BAND 0x04
+#define MSG_CMSG_CLOEXEC 0x40000000
+#define MSG_CTRUNC 0x0008
 #define MSG_HIPRI 0x01
 #define MSG_PEEK __WASI_RIFLAGS_RECV_PEEK
 #define MSG_TRUNC 0x0020
@@ -1562,6 +1570,7 @@
 #define SB 250
 #define SCHAR_MAX 127
 #define SCHAR_MIN (-128)
+#define SCM_RIGHTS 0x01
 #define SCNd16 __INT16_FMTd__
 #define SCNd32 __INT32_FMTd__
 #define SCNd64 __INT64_FMTd__
@@ -1693,6 +1702,7 @@
 #define SOL_SOCKET 0x7fffffff
 #define SOL_TCP 6
 #define SOL_UDP 17
+#define SO_PEERCRED 17
 #define SO_TYPE 3
 #define SSIZE_MAX LONG_MAX
 #define STATUS ns_o_status

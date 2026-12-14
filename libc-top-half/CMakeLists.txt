@@ -169,6 +169,11 @@ add_sysroot_header(musl/include/paths.h paths.h)
 add_sysroot_header(musl/include/syslog.h syslog.h)
 add_sysroot_header(musl/include/sys/syslog.h sys/syslog.h)
 
+# Waffle's extended stat returns device numbers in musl's dev_t layout.
+if (TARGET_TRIPLE STREQUAL "wasm32-wasip1" OR TARGET_TRIPLE STREQUAL "wasm32-wasip1-threads")
+  add_sysroot_header(musl/include/sys/sysmacros.h sys/sysmacros.h)
+endif()
+
 # Waffle: <resolv.h> declares the res_* and dn_* calls in waffle-sockets.o.
 if (WASI STREQUAL "p1")
   add_sysroot_header(musl/include/resolv.h resolv.h)
@@ -508,6 +513,14 @@ if (WASI STREQUAL "p1")
     musl/src/network/serv.c
   )
 
+  # Named shared memory uses ordinary open/unlink in /dev/shm.
+  list(APPEND top_half_sources musl/src/mman/shm_open.c)
+  set_source_files_properties(musl/src/mman/shm_open.c PROPERTIES
+    COMPILE_DEFINITIONS _WASI_EMULATED_MMAN)
+
+  # Copy the login name supplied by waffle_identity.c into the caller's buffer.
+  list(APPEND top_half_sources musl/src/unistd/getlogin_r.c)
+
   # pthread_atfork's registry. waffle-continuation-fork.o's fork() runs the
   # handlers; a program without it registers handlers that never run, as on
   # any system where it never forks.
@@ -556,6 +569,14 @@ if (WASI STREQUAL "p1")
 endif()
 
 if (TARGET_TRIPLE MATCHES "wasip1-threads")
+  # Explicit opt-in. Archive extraction keeps the thread-list and file I/O
+  # dependencies out of programs that never call either naming function.
+  add_library(waffle-pthread-names STATIC EXCLUDE_FROM_ALL
+    musl/src/thread/wasi-threads/pthread_name_np.c)
+  target_link_libraries(waffle-pthread-names PRIVATE musl-top-half-interface)
+  target_compile_options(waffle-pthread-names PRIVATE -fvisibility=default -fno-lto -ffunction-sections)
+  sysroot_lib(waffle-pthread-names libwaffle-pthread-names.a)
+
   # pthreads functions needed for actual thread support
   list(APPEND top_half_sources
     musl/src/thread/wasi-threads/futex.c

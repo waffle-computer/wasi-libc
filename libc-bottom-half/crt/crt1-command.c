@@ -5,9 +5,6 @@
 #include <wasi/api.h>
 #include <wasi/descriptor_table.h>
 
-#if defined(__wasip1__)
-extern void __waffle_init_command_cwd(void);
-#endif
 extern void __wasm_call_ctors(void);
 extern int __main_void(void);
 extern void __wasm_call_dtors(void);
@@ -47,14 +44,6 @@ __attribute__((export_name("wasi:cli/run@0.3.0#run"))) int _start(void)
     __builtin_trap();
   }
   started = 1;
-#endif
-
-#if defined(__wasip1__)
-  // Initialize libc's working directory from Waffle's runtime_proc.cwd snapshot
-  // before constructors run. The default libc archive provides a weak no-op so
-  // stock WASI commands do not import runtime_proc.cwd unless they link
-  // waffle-command-cwd.o.
-  __waffle_init_command_cwd();
 #endif
 
   // The linker synthesizes this to call constructors.

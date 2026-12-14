@@ -11,7 +11,8 @@
 
 DIR *__wasilibc_nocwd_opendirat(int dir, const char *dirname) {
   // Open directory.
-  int fd = __wasilibc_nocwd_openat_nomode(dir, dirname, O_RDONLY | O_NONBLOCK | O_DIRECTORY);
+  int fd = __wasilibc_nocwd_openat_nomode(
+      dir, dirname, O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
   if (fd == -1)
     return NULL;
 

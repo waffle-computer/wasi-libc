@@ -8,20 +8,9 @@ set -euo pipefail
 #   build-waffle-sysroot.sh --source-tarball OUTPUT.tar.gz --commit SHA
 
 readonly repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-readonly sdk=${WASI_SDK_PATH:-/work/cache/wasi-sdk-34.0-x86_64-linux}
+source "$repo/scripts/sysroot-common.sh"
 readonly upstream_revision=2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13
-readonly SUPPORTED_TARGETS=(wasm32-wasip1 wasm32-wasip1-threads)
 target_triple=wasm32-wasip1
-readonly wasi_sdk_version=34.0
-readonly wasi_sdk_libc_rev=2e6fb9d8ee0c
-
-if [[ -n "${WASI_LIBC_SCRATCH_ROOT:-}" ]]; then
-  readonly scratch=$WASI_LIBC_SCRATCH_ROOT
-elif [[ -d /work/tmp && -w /work/tmp ]]; then
-  readonly scratch=/work/tmp
-else
-  readonly scratch=${TMPDIR:-/tmp}
-fi
 
 required_sysroot_outputs() {
   REQUIRED_SYSROOT_OUTPUTS=(
@@ -35,7 +24,6 @@ required_sysroot_outputs() {
     "lib/${target_triple}/libwasi-emulated-mman.a"
     "lib/${target_triple}/libwasi-emulated-process-clocks.a"
     "lib/${target_triple}/libwasi-emulated-signal.a"
-    "lib/${target_triple}/waffle-command-cwd.o"
     "lib/${target_triple}/waffle-continuation-fork.o"
     "lib/${target_triple}/waffle-fork.o"
     "lib/${target_triple}/waffle-locks.o"
@@ -95,11 +83,8 @@ if [[ -z "$mode" || -z "$output" ]]; then
   exit 1
 fi
 
-if [[ ! " ${SUPPORTED_TARGETS[*]} " =~ " ${target_triple} " ]]; then
-  echo "Unsupported --target: $target_triple (expected one of: ${SUPPORTED_TARGETS[*]})" >&2
-  exit 1
-fi
 readonly target_triple
+check_sysroot_target
 required_sysroot_outputs
 
 if [[ "$mode" == "source-tarball" ]]; then
@@ -120,27 +105,7 @@ if [[ "$mode" == "source-tarball" ]]; then
   exit 0
 fi
 
-if [[ "$mode" == "sysroot" && ( -e "$output" || -L "$output" ) ]]; then
-  echo "Output directory already exists: $output" >&2
-  exit 1
-fi
-
-if [[ ! -x "$sdk/bin/clang" ]] || ! grep -qx "$wasi_sdk_version" "$sdk/VERSION" || ! grep -qx "wasi-libc: $wasi_sdk_libc_rev" "$sdk/VERSION"; then
-  echo "WASI_SDK_PATH must name wasi-sdk $wasi_sdk_version with wasi-libc $wasi_sdk_libc_rev" >&2
-  exit 1
-fi
-
-for tool in cmake ninja tar gzip sha256sum find; do
-  if ! command -v "$tool" >/dev/null; then
-    echo "build-waffle-sysroot.sh needs $tool on PATH" >&2
-    exit 1
-  fi
-done
-
-if [[ ! -d "$scratch" || ! -w "$scratch" ]]; then
-  echo "Scratch root is not a writable directory: $scratch" >&2
-  exit 1
-fi
+check_sysroot_build
 
 verify_upstream_licenses() {
   local -A expected=(
@@ -191,6 +156,11 @@ verify_and_record_outputs() {
       exit 1
     fi
   done
+  # Optional to consumers, separate from the required outputs common to both targets.
+  if [[ "$target_triple" == *-threads && ! -f "$sysroot_dir/lib/$target_triple/libwaffle-pthread-names.a" ]]; then
+    echo "Missing threads profile archive: libwaffle-pthread-names.a" >&2
+    exit 1
+  fi
   local sig_syms
   sig_syms=$("$sdk/bin/llvm-nm" --defined-only --portability --no-sort "$sysroot_dir/lib/$target_triple/libwasi-emulated-signal.a" 2>/dev/null | grep -v -E '^(|.*:)$' || true)
   if [[ -n "$sig_syms" ]]; then
@@ -221,7 +191,7 @@ export ZERO_AR_DATE=1
 export LC_ALL=C
 export TZ=UTC
 
-readonly prefix_flags="-ffile-prefix-map=${repo}=wasi-libc -fmacro-prefix-map=${repo}=wasi-libc -fdebug-prefix-map=${repo}=wasi-libc -ffile-prefix-map=${work}=wasi-libc-build"
+prefix_flags="$(prefix_maps "$repo" wasi-libc) $(prefix_maps "$work" wasi-libc-build)"
 
 cmake -S "$repo" -B "$work/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
@@ -245,9 +215,7 @@ readonly built_sysroot="$work/build/sysroot"
 install_license_notices "$built_sysroot"
 verify_and_record_outputs "$built_sysroot"
 
-# Normalize permissions deterministically before publish or archiving.
-find "$built_sysroot" -type d -exec chmod 0755 {} +
-find "$built_sysroot" -type f -exec chmod 0644 {} +
+normalize_sysroot "$built_sysroot"
 
 readonly output_abs=$(realpath -m "$output")
 mkdir -p "$(dirname "$output_abs")"
@@ -262,14 +230,7 @@ if [[ "$mode" == "sysroot" ]]; then
 fi
 
 tmp_tarball="${output_abs}.tmp.$$"
-tar \
-  --sort=name \
-  --mtime='UTC 1970-01-01 00:00:00' \
-  --owner=0 --group=0 --numeric-owner \
-  --format=posix \
-  --pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime,delete=mtime' \
-  -cf - -C "$work/build" sysroot \
-  | gzip -n -9 > "$tmp_tarball"
+archive_sysroot "$built_sysroot" "$tmp_tarball"
 mv -f -- "$tmp_tarball" "$output_abs"
 
 tarball_sha=$(sha256sum "$output_abs" | cut -d' ' -f1)
@@ -279,6 +240,11 @@ if [[ -n "$manifest" ]]; then
   resolved_commit=${commit:-$(git -C "$repo" rev-parse HEAD)}
   manifest_abs=$(realpath -m "$manifest")
   mkdir -p "$(dirname "$manifest_abs")"
+  names_digest=""
+  if [[ "$target_triple" == *-threads ]]; then
+    names_sha=$(sha256sum "$built_sysroot/lib/$target_triple/libwaffle-pthread-names.a" | cut -d' ' -f1)
+    printf -v names_digest '    "libwaffle-pthread-names.a": "%s",\n' "$names_sha"
+  fi
   cat > "$manifest_abs" <<EOF
 {
   "schema": "waffle-sysroot-manifest/1",
@@ -295,12 +261,11 @@ if [[ -n "$manifest" ]]; then
   "objects": {
     "libc.a": "$(sha256sum "$built_sysroot/lib/$target_triple/libc.a" | cut -d' ' -f1)",
     "libsetjmp.a": "$(sha256sum "$built_sysroot/lib/$target_triple/libsetjmp.a" | cut -d' ' -f1)",
-    "waffle-command-cwd.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-command-cwd.o" | cut -d' ' -f1)",
     "waffle-process.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-process.o" | cut -d' ' -f1)",
     "waffle-locks.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-locks.o" | cut -d' ' -f1)",
     "waffle-fork.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-fork.o" | cut -d' ' -f1)",
     "waffle-continuation-fork.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-continuation-fork.o" | cut -d' ' -f1)",
-    "waffle-sockets.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-sockets.o" | cut -d' ' -f1)"
+${names_digest}    "waffle-sockets.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-sockets.o" | cut -d' ' -f1)"
   }
 }
 EOF

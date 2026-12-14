@@ -1,112 +1,18 @@
 #include <wasi/api.h>
 #if !defined(__wasip1__)
-#error "waffle-command-cwd.c is only built for WASI preview 1"
+#error "waffle-fs-hooks.c is only built for WASI preview 1"
 #endif
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sysexits.h>
 #include <unistd.h>
 // This object defines the profile hooks, so it declares them strong.
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_posix.h>
-#include <wasi/waffle_open.h>
 
-__attribute__((import_module("runtime_proc"), import_name("cwd")))
-extern int32_t __waffle_runtime_proc_cwd(char *buf, uint32_t capacity);
-
-extern void __wasilibc_set_initial_cwd(char *new_cwd);
-
-static uint32_t utf8_step(const unsigned char *buf, uint32_t i, uint32_t len) {
-  unsigned char c = buf[i];
-  if (c == 0) {
-    return 0;
-  }
-  if (c < 0x80) {
-    return 1;
-  }
-  if (c >= 0xC2 && c <= 0xDF) {
-    if (i + 1 >= len || (buf[i + 1] & 0xC0) != 0x80) {
-      return 0;
-    }
-    return 2;
-  }
-  if (c >= 0xE0 && c <= 0xEF) {
-    if (i + 2 >= len) {
-      return 0;
-    }
-    unsigned char c1 = buf[i + 1];
-    unsigned char c2 = buf[i + 2];
-    if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) {
-      return 0;
-    }
-    if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 >= 0xA0)) {
-      return 0;
-    }
-    return 3;
-  }
-  if (c >= 0xF0 && c <= 0xF4) {
-    if (i + 3 >= len) {
-      return 0;
-    }
-    unsigned char c1 = buf[i + 1];
-    unsigned char c2 = buf[i + 2];
-    unsigned char c3 = buf[i + 3];
-    if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) {
-      return 0;
-    }
-    if ((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90)) {
-      return 0;
-    }
-    return 4;
-  }
-  return 0;
-}
-
-static int is_valid_utf8_abs_path(const unsigned char *buf, uint32_t len) {
-  if (len == 0 || buf[0] != '/') {
-    return 0;
-  }
-  for (uint32_t i = 0; i < len;) {
-    uint32_t step = utf8_step(buf, i, len);
-    if (step == 0) {
-      return 0;
-    }
-    i += step;
-  }
-  return 1;
-}
-
-__attribute__((noinline)) void __waffle_init_command_cwd(void) {
-  int32_t len = __waffle_runtime_proc_cwd(NULL, 0);
-  if (len <= 0 || (uint32_t)len == UINT32_MAX) {
-    _Exit(EX_OSERR);
-  }
-  uint32_t ulen = (uint32_t)len;
-  char *buf = malloc((size_t)ulen + 1);
-  if (buf == NULL) {
-    _Exit(EX_OSERR);
-  }
-  int32_t written = __waffle_runtime_proc_cwd(buf, ulen);
-  if (written != len || !is_valid_utf8_abs_path((const unsigned char *)buf, ulen)) {
-    free(buf);
-    _Exit(EX_OSERR);
-  }
-  buf[ulen] = '\0';
-  __wasilibc_set_initial_cwd(buf);
-}
-
-// A Waffle command ends abort() with SIGABRT. This reference pulls libc's signal object, whose
-// __waffle_abort resolves abort's weak hook. Nothing reads it, so the linker drops it again, and
-// the signal imports stay only when the program reaches abort() or a signal call.
-extern void __waffle_abort(void);
-__attribute__((__visibility__("hidden"))) void (*const __waffle_abort_link)(void) = __waffle_abort;
-
-// Pull libc's TTY hooks object when a Waffle command is linked; --gc-sections
-// drops this pointer and any unused runtime_proc.tty_* imports.
-extern int32_t __waffle_tty_ioctl_hook(int32_t fd, uint32_t request, uint32_t arg);
-__attribute__((__visibility__("hidden"))) int32_t (*const __waffle_cwd_tty_hooks_link)(
-    int32_t, uint32_t, uint32_t) = __waffle_tty_ioctl_hook;
+// preopens.c only refers to chdir.o's relative-path resolvers
+// weakly. Pull them in even for programs that open files but never call
+// chdir. Section collection drops this pointer and the unused functions.
+__attribute__((__visibility__("hidden"))) int (*const __waffle_chdir_link)(const char *) = chdir;
 
 // The Waffle profile's hooks (wasi/waffle_posix.h) over runtime_fs. See
 // docs/host-abi.md in the Waffle repository.
@@ -119,6 +25,13 @@ __waffle_runtime_fs_uname_release(char *buf, uint32_t capacity);
 
 __attribute__((import_module("runtime_fs"), import_name("umask"))) extern uint32_t
 __waffle_runtime_fs_umask(uint32_t mask, uint32_t *previous);
+
+__attribute__((import_module("runtime_fs"), import_name("path_open_mode"))) extern uint32_t
+__waffle_runtime_fs_path_open_mode(uint32_t fd, uint32_t dirflags, const char *path,
+                                   uint32_t path_len, uint32_t oflags,
+                                   uint64_t fs_rights_base,
+                                   uint64_t fs_rights_inheriting, uint32_t fdflags,
+                                   uint32_t mode, __wasi_fd_t *opened);
 
 __attribute__((import_module("runtime_fs"),
                import_name("path_create_directory_mode"))) extern uint32_t
@@ -151,6 +64,9 @@ __attribute__((import_module("runtime_fs"), import_name("path_truncate"))) exter
 __waffle_runtime_fs_path_truncate(uint32_t fd, const char *path, uint32_t path_len,
                                   uint64_t size);
 
+__attribute__((import_module("runtime_fs"), import_name("cwd_route"))) extern int32_t
+__waffle_runtime_fs_cwd_route(void);
+
 __attribute__((import_module("runtime_fs"), import_name("chdir"))) extern uint32_t
 __waffle_runtime_fs_chdir(const char *path, uint32_t path_len);
 
@@ -159,6 +75,22 @@ __waffle_runtime_fs_fchdir(uint32_t fd);
 
 __attribute__((import_module("runtime_fs"), import_name("getcwd"))) extern uint32_t
 __waffle_runtime_fs_getcwd(char *buf, uint32_t capacity, uint32_t *used);
+
+__attribute__((import_module("runtime_fs"), import_name("memfd_create"))) extern uint32_t
+__waffle_runtime_fs_memfd_create(const char *name, uint32_t len, uint32_t flags, uint32_t *fd);
+
+__attribute__((import_module("runtime_fs"), import_name("fd_get_seals"))) extern uint32_t
+__waffle_runtime_fs_fd_get_seals(uint32_t fd, uint32_t *seals);
+
+__attribute__((import_module("runtime_fs"), import_name("fd_add_seals"))) extern uint32_t
+__waffle_runtime_fs_fd_add_seals(uint32_t fd, uint32_t seals);
+
+__attribute__((import_module("runtime_fs"), import_name("mmap_shared_attach"))) extern uint32_t
+__waffle_runtime_fs_mmap_shared_attach(uint32_t fd, void *addr, uint32_t length,
+                                       uint64_t offset, uint32_t *id);
+
+__attribute__((import_module("runtime_fs"), import_name("mmap_shared_detach"))) extern uint32_t
+__waffle_runtime_fs_mmap_shared_detach(uint32_t id);
 
 _Static_assert(sizeof(__waffle_filestat_ext_t) == 96, "runtime_fs extended filestat is 96 bytes");
 
@@ -174,6 +106,17 @@ __wasi_errno_t __waffle_nprocessors_hook(uint32_t *count) {
 
 __wasi_errno_t __waffle_uname_release_hook(char *buf, uint32_t capacity) {
   return (__wasi_errno_t)__waffle_runtime_fs_uname_release(buf, capacity);
+}
+
+__wasi_errno_t __waffle_path_open_hook(__wasi_fd_t fd, __wasi_lookupflags_t dirflags,
+                                       const char *path, __wasi_oflags_t oflags,
+                                       __wasi_rights_t fs_rights_base,
+                                       __wasi_rights_t fs_rights_inheriting,
+                                       __wasi_fdflags_t fdflags, uint32_t mode,
+                                       __wasi_fd_t *opened) {
+  return (__wasi_errno_t)__waffle_runtime_fs_path_open_mode(
+      fd, dirflags, path, (uint32_t)strlen(path), oflags, fs_rights_base,
+      fs_rights_inheriting, fdflags, mode, opened);
 }
 
 __wasi_errno_t __waffle_path_create_directory_hook(__wasi_fd_t fd, const char *path,
@@ -218,6 +161,10 @@ __wasi_errno_t __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
   return (__wasi_errno_t)__waffle_runtime_fs_path_truncate(fd, path, (uint32_t)strlen(path), size);
 }
 
+int32_t __waffle_cwd_route_hook(void) {
+  return __waffle_runtime_fs_cwd_route();
+}
+
 __wasi_errno_t __waffle_chdir_hook(const char *path) {
   return (__wasi_errno_t)__waffle_runtime_fs_chdir(path, (uint32_t)strlen(path));
 }
@@ -228,6 +175,28 @@ __wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd) {
 
 __wasi_errno_t __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used) {
   return (__wasi_errno_t)__waffle_runtime_fs_getcwd(buf, capacity, used);
+}
+
+__wasi_errno_t __waffle_memfd_create_hook(const char *name, uint32_t len,
+                                          uint32_t flags, uint32_t *fd) {
+  return (__wasi_errno_t)__waffle_runtime_fs_memfd_create(name, len, flags, fd);
+}
+
+__wasi_errno_t __waffle_fd_get_seals_hook(uint32_t fd, uint32_t *seals) {
+  return (__wasi_errno_t)__waffle_runtime_fs_fd_get_seals(fd, seals);
+}
+
+__wasi_errno_t __waffle_fd_add_seals_hook(uint32_t fd, uint32_t seals) {
+  return (__wasi_errno_t)__waffle_runtime_fs_fd_add_seals(fd, seals);
+}
+
+__wasi_errno_t __waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_t length,
+                                                uint64_t offset, uint32_t *id) {
+  return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared_attach(fd, addr, length, offset, id);
+}
+
+__wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id) {
+  return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared_detach(id);
 }
 
 // Keep the signal dependency after the filesystem imports. Pulling pause's

@@ -31,10 +31,12 @@ int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *rqtp,
 #if defined(__wasip1__)
   if (clock_id == NULL)
     return EINVAL;
-  if (__waffle_clock_nanosleep_hook)
-    return __waffle_clock_nanosleep_hook((int32_t)clock_id->id, flags, rqtp,
-                                         rmtp);
-  (void) rmtp;
+  if (__waffle_clock_nanosleep_hook) {
+    int result = __waffle_clock_nanosleep_hook((int32_t)clock_id->id, flags,
+                                              rqtp, rmtp);
+    if (result != ENOSYS)
+      return result;
+  }
   // Prepare polling subscription.
   __wasi_subscription_t sub = {
       .u.tag = __WASI_EVENTTYPE_CLOCK,

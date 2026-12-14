@@ -1,3 +1,6 @@
 add_internal_library_pair(wasi-emulated-mman mman.c)
+foreach(obj wasi-emulated-mman wasi-emulated-mman-static)
+  target_include_directories(${obj} PRIVATE ../headers/private)
+endforeach()
 sysroot_lib(wasi-emulated-mman-static libwasi-emulated-mman.a)
 sysroot_lib(wasi-emulated-mman libwasi-emulated-mman.so)

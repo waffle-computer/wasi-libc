@@ -8,6 +8,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wasi/waffle_posix.h>
+
+int32_t __wrap___waffle_runtime_fs_cwd_route(void) {
+  return __WAFFLE_CWD_PREOPENS;
+}
+
+// Serve the filesystem cwd both for the size probe and for the actual copy.
+uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t capacity,
+                                          uint32_t *used) {
+  static const char cwd[] = "/work";
+  *used = sizeof cwd - 1;
+  if (capacity < *used)
+    return ERANGE;
+  memcpy(buf, cwd, *used);
+  return 0;
+}
 
 int32_t __wrap___waffle_rp_job_of(int32_t pid) {
   assert(pid == 0);

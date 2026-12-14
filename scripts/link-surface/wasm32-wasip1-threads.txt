@@ -38,8 +38,6 @@ execvp waffle-process.o
 fgetpwent -
 freeifaddrs -
 getifaddrs -
-getlogin -
-getlogin_r -
 getpgid waffle-process.o
 getpgrp waffle-process.o
 getpid libwasi-emulated-getpid.a waffle-process.o
@@ -51,10 +49,9 @@ isastream -
 kill waffle-process.o
 killpg waffle-process.o
 longjmp -
-madvise -
-memfd_create -
+madvise libwasi-emulated-mman.a
 mincore -
-mlock -
+mlock libwasi-emulated-mman.a
 mlock2 -
 mlockall -
 mmap libwasi-emulated-mman.a
@@ -70,9 +67,9 @@ mq_timedreceive -
 mq_timedsend -
 mq_unlink -
 mremap -
-msync -
+msync libwasi-emulated-mman.a
 mtx_unlock -
-munlock -
+munlock libwasi-emulated-mman.a
 munlockall -
 munmap libwasi-emulated-mman.a
 ns_get16 waffle-sockets.o
@@ -83,7 +80,7 @@ ns_parserr waffle-sockets.o
 ns_put16 waffle-sockets.o
 ns_put32 waffle-sockets.o
 ns_skiprr waffle-sockets.o
-posix_madvise -
+posix_madvise libwasi-emulated-mman.a
 posix_spawn waffle-process.o
 posix_spawnp waffle-process.o
 pthread_attr_getinheritsched -
@@ -95,12 +92,12 @@ pthread_attr_setscope -
 pthread_getaffinity_np -
 pthread_getattr_default_np -
 pthread_getconcurrency -
-pthread_getname_np -
+pthread_getname_np libwaffle-pthread-names.a
 pthread_mutexattr_getprioceiling -
 pthread_mutexattr_setprioceiling -
 pthread_setaffinity_np -
 pthread_setattr_default_np -
-pthread_setname_np -
+pthread_setname_np libwaffle-pthread-names.a
 putpwent -
 recvmmsg -
 remap_file_pages -
@@ -117,8 +114,6 @@ sendmmsg -
 setjmp -
 setpgid waffle-process.o
 setsid waffle-process.o
-shm_open -
-shm_unlink -
 siglongjmp libsetjmp.a
 sigsetjmp -
 sysinfo -

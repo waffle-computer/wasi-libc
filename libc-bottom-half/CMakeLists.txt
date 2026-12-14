@@ -149,7 +149,8 @@ if (WASI STREQUAL "p1")
     cloudlibc/src/libc/sys/socket/send.c
     cloudlibc/src/libc/sys/socket/shutdown.c
     sources/accept-wasip1.c
-    sources/__waffle_command_cwd_default.c
+    sources/memfd_create.c
+    sources/waffle-fs-hooks.c
     sources/__waffle_process_default.c
     sources/waffle_chmod.c
     sources/waffle_identity.c
@@ -222,7 +223,7 @@ set_source_files_properties(sources/wasip3.c PROPERTIES
   COMPILE_OPTIONS -fvisibility=hidden)
 set_source_files_properties(sources/waffle-signal-ops.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
-set_source_files_properties(sources/waffle-timers.c PROPERTIES
+set_source_files_properties(sources/waffle-fs-hooks.c sources/waffle-timers.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
 
 add_object_library(bottom-half ${bottom_half_sources})
@@ -269,16 +270,6 @@ if (WASI STREQUAL "p1")
     OUTPUT ${crt_sysroot}/crt1-command.o
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:crt1-command> ${crt_sysroot}/crt1-command.o
     DEPENDS crt1-command $<TARGET_OBJECTS:crt1-command>
-  )
-  add_library(waffle-command-cwd OBJECT crt/waffle-command-cwd.c)
-  target_link_libraries(waffle-command-cwd PRIVATE musl-top-half-interface)
-  set_pic(waffle-command-cwd)
-  target_compile_options(waffle-command-cwd PRIVATE -fvisibility=default -fno-lto)
-  target_include_directories(waffle-command-cwd PRIVATE headers/private)
-  add_custom_command(
-    OUTPUT ${crt_sysroot}/waffle-command-cwd.o
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:waffle-command-cwd> ${crt_sysroot}/waffle-command-cwd.o
-    DEPENDS waffle-command-cwd $<TARGET_OBJECTS:waffle-command-cwd>
   )
   add_library(waffle-process OBJECT sources/waffle-process.c)
   target_link_libraries(waffle-process PRIVATE musl-top-half-interface)
@@ -359,7 +350,7 @@ if (WASI STREQUAL "p1")
       $<TARGET_OBJECTS:waffle-sockets> $<TARGET_OBJECTS:waffle-resolver>
     COMMAND_EXPAND_LISTS
   )
-  set(waffle_startup_objects ${crt_sysroot}/waffle-command-cwd.o ${crt_sysroot}/waffle-process.o ${crt_sysroot}/waffle-locks.o ${crt_sysroot}/waffle-fork.o ${crt_sysroot}/waffle-continuation-fork.o ${crt_sysroot}/waffle-sockets.o)
+  set(waffle_startup_objects ${crt_sysroot}/waffle-process.o ${crt_sysroot}/waffle-locks.o ${crt_sysroot}/waffle-fork.o ${crt_sysroot}/waffle-continuation-fork.o ${crt_sysroot}/waffle-sockets.o)
 else()
   set(waffle_startup_objects)
   if (WASI STREQUAL "p2")

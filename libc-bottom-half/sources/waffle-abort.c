@@ -1,6 +1,6 @@
 // Waffle's SIGABRT implementation for abort().
 //
-// Kept in its own archive member so Waffle commands (waffle-command-cwd.o) and
+// Kept in its own archive member so Waffle commands (waffle-process.o) and
 // fork-profile binaries (waffle-fork.o) can resolve abort()'s weak hook without
 // pulling waffle-signal.o or the exported __waffle_signal_dispatch thunk.
 

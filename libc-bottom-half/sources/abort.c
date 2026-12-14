@@ -1,6 +1,6 @@
 #include <stdlib.h>
 
-// Defined in waffle-abort.c. A Waffle command, which links waffle-command-cwd.o,
+// Defined in waffle-abort.c. A Waffle command, which links waffle-process.o,
 // or a fork-profile binary, which links waffle-fork.o, gets abort's SIGABRT
 // semantics without pulling waffle-signal-dispatch.o.
 // A stock link keeps no runtime_proc import, and abort traps.

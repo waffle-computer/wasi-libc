@@ -14,6 +14,10 @@
 #include <wasi/api.h>
 #include <wasi/libc-find-relpath.h>
 #include <wasi/libc.h>
+#include <wasi/preopen_path.h>
+#ifdef __wasip1__
+#include <wasi/waffle_posix.h>
+#endif
 
 #ifndef __wasip1__
 #include <wasi/descriptor_table.h>
@@ -21,8 +25,7 @@
 #include <wasi/file_utils.h>
 #endif
 
-/// Access to the the above preopen must be protected in the presence of
-/// threads.
+/// Protect the preopen table during discovery, matching, registration and reset.
 DECLARE_STRONG_LOCK(lock, static);
 
 #if defined(__wasip1__)
@@ -151,8 +154,7 @@ static int resize(void) {
 }
 
 // Normalize an absolute path. Removes leading `/` and leading `./`, so the
-// first character is the start of a directory name. This works because our
-// process always starts with a working directory of `/`. Additionally translate
+// first character is the start of a directory name. Additionally translate
 // `.` to the empty string.
 static const char *strip_prefixes(const char *path) {
   while (1) {
@@ -170,7 +172,7 @@ static const char *strip_prefixes(const char *path) {
   return path;
 }
 
-/// Similar to `internal_register_preopened_fd` but does not take a lock.
+/// The caller holds the table lock during discovery or registration.
 static int internal_register_preopened_fd_unlocked(preopen_t fd,
                                                    const char *relprefix) {
   // Check preconditions.
@@ -184,6 +186,9 @@ static int internal_register_preopened_fd_unlocked(preopen_t fd,
   char *prefix = strdup(strip_prefixes(relprefix));
   if (prefix == NULL)
     goto err;
+  size_t len = strlen(prefix);
+  while (len && prefix[len - 1] == '/')
+    prefix[--len] = '\0';
   preopens[num_preopens].prefix = prefix;
   if (preopen_state_initialize(&preopens[num_preopens].state, fd) < 0)
     goto err_free_prefix;
@@ -201,45 +206,35 @@ err:
 /// Are the `prefix_len` bytes pointed to by `prefix` a prefix of `path`?
 static bool prefix_matches(const char *prefix, size_t prefix_len,
                            const char *path) {
-  // Allow an empty string as a prefix of any relative path.
-  if (path[0] != '/' && prefix_len == 0)
+  if (!prefix_len)
     return true;
-
-  // Check whether any bytes of the prefix differ.
-  if (memcmp(path, prefix, prefix_len) != 0)
+  if (strncmp(path, prefix, prefix_len))
     return false;
+  return path[prefix_len] == '/' || path[prefix_len] == '\0';
+}
 
-  // Ignore trailing slashes in directory names.
-  size_t i = prefix_len;
-  while (i > 0 && prefix[i - 1] == '/') {
-    --i;
+// A reset between population and locking must not leave us with a stale
+// population check. Hold the lock from the check through the last match.
+static void lock_populated(void) {
+  for (;;) {
+    __wasilibc_populate_preopens();
+    STRONG_LOCK(lock);
+    if (preopens_populated)
+      return;
+    STRONG_UNLOCK(lock);
   }
-
-  // Match only complete path components.
-  char last = path[i];
-  return last == '/' || last == '\0';
 }
 
 #ifdef __wasip1__
-/// Register the given preopened file descriptor under the given path.
-///
-/// This function takes ownership of `prefix`.
-static int internal_register_preopened_fd(__wasi_fd_t fd,
-                                          const char *relprefix) {
-  STRONG_LOCK(lock);
-
-  int r = internal_register_preopened_fd_unlocked(fd, relprefix);
-
-  STRONG_UNLOCK(lock);
-
-  return r;
-}
-
-// See the documentation in libc.h
 int __wasilibc_register_preopened_fd(int fd, const char *prefix) {
-  __wasilibc_populate_preopens();
-
-  return internal_register_preopened_fd((__wasi_fd_t)fd, prefix);
+  if (fd < 0) {
+    errno = EBADF;
+    return -1;
+  }
+  lock_populated();
+  int result = internal_register_preopened_fd_unlocked((__wasi_fd_t)fd, prefix);
+  STRONG_UNLOCK(lock);
+  return result;
 }
 #endif
 
@@ -256,59 +251,105 @@ int __wasilibc_find_relpath(const char *path, const char **abs_prefix,
                                  (const char **)relative_path);
 }
 
-// See the documentation in libc-find-relpath.h.
-int __wasilibc_find_abspath(const char *path, const char **abs_prefix,
-                            const char **relative_path) {
-  // An empty pathname names no file (POSIX), so it must not become a preopen's root.
-  if (path[0] == '\0') {
-    errno = ENOENT;
-    return -1;
-  }
-  __wasilibc_populate_preopens();
-
-  // Strip leading `/` characters, the prefixes we're matching won't have
-  // them.
+// Search newest first so equal-length matches keep the latest registration.
+// The returned relative name borrows the input, never the preopen table.
+static int match_locked(const char *path, const char **prefix,
+                        const char **relative) {
   while (*path == '/')
     path++;
-  // Search through the preopens table. Iterate in reverse so that more
-  // recently added preopens take precedence over less recently addded ones.
   size_t match_len = 0;
   int fd = -1;
-  STRONG_LOCK(lock);
   for (size_t i = num_preopens; i > 0; --i) {
     const preopen *pre = &preopens[i - 1];
-    const char *prefix = pre->prefix;
-    size_t len = strlen(prefix);
+    size_t len = strlen(pre->prefix);
+    if (fd >= 0 && len <= match_len)
+      continue;
+    if (!prefix_matches(pre->prefix, len, path))
+      continue;
+    fd = preopen_state_get_fd(&pre->state);
+    match_len = len;
+    if (prefix)
+      *prefix = pre->prefix;
+  }
+  if (fd < 0) {
+    errno = ENOENT;
+    return -1;
+  }
+  path += match_len;
+  while (*path == '/')
+    path++;
+  *relative = *path ? path : ".";
+  return fd;
+}
 
-    // If we haven't had a match yet, or the candidate path is longer than
-    // our current best match's path, and the candidate path is a prefix of
-    // the requested path, take that as the new best path.
-    if ((fd == -1 || len > match_len) && prefix_matches(prefix, len, path)) {
-      fd = preopen_state_get_fd(&pre->state);
-      match_len = len;
-      *abs_prefix = prefix;
-    }
+int __wasilibc_find_abspath(const char *path, const char **abs_prefix,
+                            const char **relative_path) {
+  if (!*path) {
+    errno = ENOENT;
+    return -1;
+  }
+  lock_populated();
+  int fd = match_locked(path, abs_prefix, relative_path);
+  STRONG_UNLOCK(lock);
+  return fd;
+}
+
+int __wasilibc_find_abspath_owned(const char *path, char **prefix,
+                                  const char **relative) {
+  const char *selected;
+  lock_populated();
+  int fd = match_locked(path, &selected, relative);
+  if (fd >= 0 && !(*prefix = strdup(selected))) {
+    errno = ENOMEM;
+    fd = -1;
   }
   STRONG_UNLOCK(lock);
+  return fd;
+}
 
-  if (fd == -1) {
+static int uses_cwd(const struct __wasilibc_path *path) {
+  return path && path->fd == AT_FDCWD && *path->name != '/';
+}
+
+static int resolve_locked(struct __wasilibc_path *path) {
+  if (!path)
+    return 0;
+  path->fd = match_locked(path->name, NULL, &path->name);
+  return path->fd < 0 ? -1 : 0;
+}
+
+int __wasilibc_resolve_paths(struct __wasilibc_path *first,
+                             struct __wasilibc_path *second) {
+  if (!*first->name || (second && !*second->name)) {
     errno = ENOENT;
     return -1;
   }
 
-  // The relative path is the substring after the portion that was matched.
-  const char *computed = path + match_len;
+  struct __wasilibc_path *a = uses_cwd(first) ? first : NULL;
+  struct __wasilibc_path *b = uses_cwd(second) ? second : NULL;
+#ifdef __wasip1__
+  // No name lookup or preopen discovery for a kernel-relative operand.
+  if ((a || b) && __waffle_cwd_route() == __WAFFLE_CWD_KERNEL)
+    a = b = NULL;
+#endif
+  if ((a || b) && __wasilibc_absolutize && __wasilibc_absolutize(a, b))
+    return -1;
 
-  // Omit leading slashes in the relative path.
-  while (*computed == '/')
-    ++computed;
+  // Absolute names ignore the supplied dirfd. Explicit relative dirfds and
+  // kernel-relative operands go through unchanged.
+  if (*first->name == '/')
+    a = first;
+  if (second && *second->name == '/')
+    b = second;
+  if (!a && !b)
+    return 0;
 
-  // *at syscalls don't accept empty relative paths, so use "." instead.
-  if (*computed == '\0')
-    computed = ".";
-
-  *relative_path = computed;
-  return fd;
+  lock_populated();
+  int result = resolve_locked(a);
+  if (!result)
+    result = resolve_locked(b);
+  STRONG_UNLOCK(lock);
+  return result;
 }
 
 void __wasilibc_populate_preopens(void) {
@@ -331,7 +372,7 @@ void __wasilibc_populate_preopens(void) {
   for (__wasi_fd_t fd = 3; fd != 0; ++fd) {
     __wasi_prestat_t prestat;
     __wasi_errno_t ret = __wasi_fd_prestat_get(fd, &prestat);
-    if (ret == __WASI_ERRNO_BADF) {
+    if (ret == __WASI_ERRNO_BADF || ret == __WASI_ERRNO_INVAL) {
       // An inherited descriptor can occupy a slot without being a preopen.
       // Probe it separately: BADF means the scan reached the first empty slot,
       // while success means there is another open descriptor to skip.
@@ -345,8 +386,7 @@ void __wasilibc_populate_preopens(void) {
     }
     if (ret != __WASI_ERRNO_SUCCESS)
       goto oserr;
-    switch (prestat.tag) {
-    case __WASI_PREOPENTYPE_DIR: {
+    if (prestat.tag == __WASI_PREOPENTYPE_DIR) {
       char *prefix = malloc(prestat.u.dir.pr_name_len + 1);
       if (prefix == NULL)
         goto software;
@@ -363,11 +403,6 @@ void __wasilibc_populate_preopens(void) {
       free(prefix);
       if (r != 0)
         goto software;
-
-      break;
-    }
-    default:
-      break;
     }
   }
 #elif defined(__wasip2__) || defined(__wasip3__)

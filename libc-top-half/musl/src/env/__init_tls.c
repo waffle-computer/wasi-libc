@@ -128,7 +128,7 @@ int __init_tp(void *p)
 	   * - __lockfile relies on the fact the most significant two bits
 	   *   of TIDs are 0.
 	   */
-	  td->tid = 0x3fffffff;
+	  td->tid = WASI_INITIAL_THREAD_TID;
 	#endif
 #endif
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
