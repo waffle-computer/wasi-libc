@@ -40,6 +40,21 @@ static void parent(void) { mark("P"); }
 static void child(void) { mark("C"); }
 
 #ifdef _WAFFLE_CONTINUATION_FORK
+#include <wasi/waffle_posix.h>
+
+int32_t __wrap___waffle_runtime_fs_cwd_route(void) {
+  return __WAFFLE_CWD_PREOPENS;
+}
+
+uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t capacity,
+                                           uint32_t *used) {
+  static const char cwd[] = "/work";
+  *used = sizeof cwd - 1;
+  if (capacity < *used) return ERANGE;
+  memcpy(buf, cwd, *used);
+  return 0;
+}
+
 int32_t __waffle_rp_signal(int32_t sig, int32_t mode) { return 0; }
 int32_t __waffle_rp_fork_reserve(void) {
   return !strcmp(scenario, "refused") ? -EAGAIN : 0;

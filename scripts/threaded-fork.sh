@@ -6,7 +6,9 @@ threaded_flags=(--target="$target" --sysroot="$sysroot" -pthread -Oz -Wall -Werr
 threaded_sources=("$repo_root/scripts/threaded-fork-return.c" "$repo_root/scripts/threaded-fork-enter.s")
 "$clang" "${threaded_flags[@]}" "${threaded_sources[@]}" -o "$work/threaded-stock.wasm"
 threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
-"$clang" "${threaded_flags[@]}" "${threaded_sources[@]}" "$libdir/waffle-process.o" \
+"$clang" "${threaded_flags[@]}" -I "$repo_root/libc-bottom-half/headers/private" \
+  -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
+  "${threaded_sources[@]}" "$libdir/waffle-process.o" \
   "$continuation_object" -o "$work/threaded-return.wasm"
 "$clang" "${threaded_flags[@]}" "$repo_root/scripts/threaded-fork-locks.c" \
   -Wl,--wrap=pthread_rwlock_rdlock,--wrap=pthread_rwlock_wrlock,--wrap=pthread_rwlock_unlock \
