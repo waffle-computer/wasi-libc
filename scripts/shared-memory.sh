@@ -10,7 +10,12 @@ check_shared_memory() {
       -D_WASI_EMULATED_MMAN -D_GNU_SOURCE -x c -fsyntax-only - <<'C'
 #include <fcntl.h>
 #include <sys/mman.h>
-int probe(void) { return memfd_create("pool", MFD_CLOEXEC | MFD_ALLOW_SEALING); }
+int probe(void *p) {
+  return memfd_create("pool", MFD_CLOEXEC | MFD_ALLOW_SEALING) +
+         msync(p, 4096, MS_SYNC) + madvise(p, 4096, MADV_NORMAL) +
+         posix_madvise(p, 4096, POSIX_MADV_NORMAL) + mlock(p, 4096) +
+         munlock(p, 4096);
+}
 C
   done
 

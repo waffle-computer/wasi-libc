@@ -50,9 +50,9 @@ isastream -
 kill waffle-process.o
 killpg waffle-process.o
 longjmp -
-madvise -
+madvise libwasi-emulated-mman.a
 mincore -
-mlock -
+mlock libwasi-emulated-mman.a
 mlock2 -
 mlockall -
 mmap libwasi-emulated-mman.a
@@ -68,9 +68,9 @@ mq_timedreceive -
 mq_timedsend -
 mq_unlink -
 mremap -
-msync -
+msync libwasi-emulated-mman.a
 mtx_unlock -
-munlock -
+munlock libwasi-emulated-mman.a
 munlockall -
 munmap libwasi-emulated-mman.a
 ns_get16 waffle-sockets.o
@@ -81,7 +81,7 @@ ns_parserr waffle-sockets.o
 ns_put16 waffle-sockets.o
 ns_put32 waffle-sockets.o
 ns_skiprr waffle-sockets.o
-posix_madvise -
+posix_madvise libwasi-emulated-mman.a
 posix_spawn waffle-process.o
 posix_spawnp waffle-process.o
 pthread_attr_getinheritsched -

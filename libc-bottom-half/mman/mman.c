@@ -1,5 +1,6 @@
 // Emulated mappings use the same allocator and linear memory as the heap.
 // Only writable shared file mappings hand the host a live range.
+#define _GNU_SOURCE
 #define _WASI_EMULATED_MMAN
 #include <errno.h>
 #include <limits.h>
@@ -180,25 +181,54 @@ int munmap(void *addr, size_t length) {
   return 0;
 }
 
-int mprotect(void *addr, size_t length, int prot) {
-  // Address must be page-aligned.
+static int validate_memory_range(const void *addr, size_t length,
+                                 bool require_aligned) {
   size_t begin = (size_t)addr;
-  if ((begin & (PAGESIZE - 1)) != 0) {
-    errno = EINVAL;
-    return -1;
-  }
+  if (require_aligned && (begin & (PAGESIZE - 1)) != 0)
+    return EINVAL;
+  if (!addr && length > 0)
+    return ENOMEM;
 
-  // Length must not be big enough to wrap around.
   size_t end;
-  if (__builtin_add_overflow(begin, length, &end)) {
-    errno = ENOMEM;
-    return -1;
-  }
+  if (__builtin_add_overflow(begin, length, &end))
+    return ENOMEM;
 
-  // Range must be in bounds of linear memory.
-  size_t memory_size = __builtin_wasm_memory_size(0) * PAGESIZE;
-  if (end > memory_size) {
-    errno = ENOMEM;
+  uint64_t memory_size = (uint64_t)__builtin_wasm_memory_size(0) * PAGESIZE;
+  if ((uint64_t)end > memory_size)
+    return ENOMEM;
+  return 0;
+}
+
+static bool valid_madvise_hint(int advice) {
+  switch (advice) {
+  case MADV_NORMAL:
+  case MADV_RANDOM:
+  case MADV_SEQUENTIAL:
+  case MADV_WILLNEED:
+  case MADV_DONTNEED:
+    return true;
+  default:
+    return false;
+  }
+}
+
+static bool valid_posix_madvise_hint(int advice) {
+  switch (advice) {
+  case POSIX_MADV_NORMAL:
+  case POSIX_MADV_RANDOM:
+  case POSIX_MADV_SEQUENTIAL:
+  case POSIX_MADV_WILLNEED:
+  case POSIX_MADV_DONTNEED:
+    return true;
+  default:
+    return false;
+  }
+}
+
+int mprotect(void *addr, size_t length, int prot) {
+  int error = validate_memory_range(addr, length, true);
+  if (error) {
+    errno = error;
     return -1;
   }
 
@@ -208,6 +238,60 @@ int mprotect(void *addr, size_t length, int prot) {
     return -1;
   }
 
-  // Success!
   return 0;
+}
+
+int msync(void *addr, size_t length, int flags) {
+  const int valid_flags = MS_ASYNC | MS_SYNC | MS_INVALIDATE;
+  if ((flags & ~valid_flags) != 0 ||
+      ((flags & MS_ASYNC) != 0 && (flags & MS_SYNC) != 0)) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  int error = validate_memory_range(addr, length, true);
+  if (error) {
+    errno = error;
+    return -1;
+  }
+
+  // Shared file mappings are already live in VFS; private/anon maps have no
+  // backing writeback.
+  return 0;
+}
+
+int madvise(void *addr, size_t length, int advice) {
+  if (!valid_madvise_hint(advice)) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  int error = validate_memory_range(addr, length, true);
+  if (error) {
+    errno = error;
+    return -1;
+  }
+
+  return 0;
+}
+
+int posix_madvise(void *addr, size_t length, int advice) {
+  if (!valid_posix_madvise_hint(advice))
+    return EINVAL;
+
+  return validate_memory_range(addr, length, false);
+}
+
+int mlock(const void *addr, size_t length) {
+  (void)addr;
+  (void)length;
+  errno = ENOSYS;
+  return -1;
+}
+
+int munlock(const void *addr, size_t length) {
+  (void)addr;
+  (void)length;
+  errno = ENOSYS;
+  return -1;
 }
