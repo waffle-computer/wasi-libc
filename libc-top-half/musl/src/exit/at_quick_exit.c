@@ -7,7 +7,12 @@
 
 static void (*funcs[COUNT])(void);
 static int count;
+#ifdef __wasm_atomics__
+DECLARE_STRONG_LOCK(__waffle_at_quick_exit_lock, hidden);
+#define lock __waffle_at_quick_exit_lock
+#else
 DECLARE_STRONG_LOCK(lock, static);
+#endif
 
 void __funcs_on_quick_exit()
 {

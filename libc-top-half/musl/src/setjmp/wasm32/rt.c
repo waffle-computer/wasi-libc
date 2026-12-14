@@ -14,6 +14,11 @@ void __wasm_setjmp(void *env, uint32_t label, void *func_invocation_id);
 uint32_t __wasm_setjmp_test(void *env, void *func_invocation_id);
 void __wasm_longjmp(void *env, int val);
 
+#ifdef __wasm_atomics__
+extern __attribute__((__weak__, __visibility__("hidden"))) void
+__waffle_fork_on_longjmp(void *target_frame);
+#endif
+
 /*
  * jmp_buf should have large enough size and alignment to contain
  * this structure.
@@ -79,6 +84,11 @@ __wasm_longjmp(void *env, int val)
         }
         arg->env = env;
         arg->val = val;
+#ifdef __wasm_atomics__
+        if (__waffle_fork_on_longjmp) {
+                __waffle_fork_on_longjmp(jb->func_invocation_id);
+        }
+#endif
         __builtin_wasm_throw(1, arg); /* 1 == C_LONGJMP */
 }
 

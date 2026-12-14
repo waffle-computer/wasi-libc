@@ -15,6 +15,91 @@ threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
   -Wl,--wrap=__pthread_mutex_lock,--wrap=__ofl_lock,--wrap=__timedwait,--wrap=malloc,--wrap=free \
   "$continuation_object" -o "$work/threaded-locks.wasm"
 
+# All 16 internal locks active: ordering, reverse unwind, nonblocking ofl/syslog,
+# zero copied waiters/wakes, preopens cold/populated/reset, cwd routes, need_locks.
+"$clang" "${threaded_flags[@]}" "${musl_internal_includes[@]}" \
+  "$repo_root/scripts/threaded-fork-order.c" "$repo_root/scripts/threaded-fork-enter.s" \
+  -Wl,--wrap=__fork_lock,--wrap=__fork_unlock,--wrap=__fork_reset \
+  -Wl,--wrap=__inhibit_ptc,--wrap=__release_ptc,--wrap=__reset_ptc \
+  -Wl,--wrap=__trylock,--wrap=__lock,--wrap=__unlock,--wrap=__wake \
+  -Wl,--wrap=__waffle_signal_atfork,--wrap=__pthread_key_atfork \
+  -Wl,--wrap=__waffle_tl_atfork,--wrap=__malloc_atfork \
+  -Wl,--wrap=malloc,--wrap=free \
+  -Wl,--wrap=__wasi_fd_prestat_get \
+  "$continuation_object" -lwasi-emulated-mman -o "$work/threaded-order.wasm"
+
+# Recursion guard and setjmp/longjmp/siglongjmp unwind (caught inside prepare + escaping).
+"$clang" --target="$target" --sysroot="$sysroot" -pthread -Oz -Wall -Werror \
+  -D_WAFFLE_CONTINUATION_FORK -I "$repo_root/libc-bottom-half/headers/private" \
+  -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
+  -Wl,--max-memory=268435456 -Wl,-mllvm,-wasm-enable-sjlj -Wl,-mllvm,-wasm-use-legacy-eh=false \
+  "$repo_root/scripts/threaded-fork-guard.c" "$continuation_object" -lsetjmp \
+  -o "$work/threaded-guard.wasm"
+
+# Child repair from both main and secondary callers, deferred stack free, FILE/mutex safety,
+# warm heap growth, and execve JSON/cwd allocation.
+"$clang" "${threaded_flags[@]}" "${musl_internal_includes[@]}" \
+  -Wl,--wrap=free,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
+  "$repo_root/scripts/threaded-fork-repair.c" "$repo_root/scripts/threaded-fork-enter.s" \
+  "$libdir/waffle-process.o" "$continuation_object" -o "$work/threaded-repair.wasm"
+
+# Cold dlmalloc heap fork (zero prior allocations) on both parent and child branches.
+"$clang" --target="$target" --sysroot="$sysroot" -pthread -Oz -Wall -Werror \
+  -D_WAFFLE_CONTINUATION_FORK -Wl,--max-memory=268435456 \
+  "$repo_root/scripts/threaded-fork-cold-heap.c" "$continuation_object" \
+  -o "$work/threaded-cold-heap.wasm"
+
+# Minimal link control: optional archives/members must NOT be pulled in when unused,
+# while mandatory fork/ptc/allocator hooks remain present.
+cat > "$work/threaded-min-link.c" <<'EOF'
+#include <stdint.h>
+#include <unistd.h>
+int32_t __waffle_rp_signal(int32_t sig, int32_t mode) { (void)sig; (void)mode; return 0; }
+int32_t __waffle_rp_fork_reserve(void) { return -11; }
+int32_t __wafflify_suspend(int32_t arena, int32_t len) { (void)arena; (void)len; return 1; }
+int32_t __waffle_rp_fork_resume(void) { return 0; }
+int main(void) { return fork() == -1 ? 0 : 1; }
+EOF
+for mode in gc nogc; do
+  gc_flag=(-Wl,--gc-sections)
+  [[ "$mode" == nogc ]] && gc_flag=(-Wl,--no-gc-sections)
+  "$clang" --target="$target" --sysroot="$sysroot" -pthread -Oz -Wall -Werror \
+    -D_WAFFLE_CONTINUATION_FORK "${gc_flag[@]}" -Wl,--max-memory=268435456 \
+    "$work/threaded-min-link.c" "$continuation_object" -lwasi-emulated-mman \
+    -o "$work/threaded-min-$mode.wasm"
+  min_info=$(inspect_wasm "$work/threaded-min-$mode.wasm")
+  for forbidden in \
+    FUNC=syslog: FUNC=openlog: FUNC=setlocale: FUNC=__newlocale: \
+    FUNC=atexit: FUNC=__cxa_atexit: FUNC=at_quick_exit: \
+    FUNC=random: FUNC=srandom: FUNC=getcwd: FUNC=chdir: \
+    FUNC=__wasilibc_populate_preopens: FUNC=mmap: FUNC=munmap: \
+    FUNC=__sigaction: FUNC=__waffle_signal_atfork: EXPORT=0:__waffle_signal_dispatch \
+    FUNC=pthread_key_create: FUNC=__pthread_key_atfork: \
+    FUNC=__ofl_lock: FUNC=__pthread_create: FUNC=__waffle_tl_atfork: \
+    EXPORT=0:wasi_thread_start:; do
+    if printf '%s\n' "$min_info" | grep -Fq "$forbidden"; then
+      echo "FAIL: minimal threaded fork ($mode) unexpectedly retained $forbidden" >&2
+      exit 1
+    fi
+  done
+  if [[ "$mode" == gc ]] && printf '%s\n' "$min_info" | grep -Fq 'IMPORT=wasi.thread-spawn:'; then
+    echo "FAIL: minimal threaded fork (gc) unexpectedly retained IMPORT=wasi.thread-spawn:" >&2
+    exit 1
+  fi
+  for required in FUNC=__fork_lock: FUNC=__inhibit_ptc: FUNC=__malloc_atfork:; do
+    if ! printf '%s\n' "$min_info" | grep -Fq "$required"; then
+      echo "FAIL: minimal threaded fork ($mode) missing mandatory $required" >&2
+      exit 1
+    fi
+  done
+done
+
+# Confirm threaded links with pthread_create resolve __waffle_tl_atfork strongly.
+if ! inspect_wasm "$work/threaded-locks.wasm" | grep -Fq 'FUNC=__waffle_tl_atfork:'; then
+  echo "FAIL: threaded-locks.wasm missing strong __waffle_tl_atfork from pthread_create.c" >&2
+  exit 1
+fi
+
 if [[ -n "${WASMTIME:-}" ]]; then
   run_threaded=(timeout 60 "$WASMTIME" run -W threads=y -W shared-memory=y)
   check_thread_return() {
@@ -38,4 +123,12 @@ if [[ -n "${WASMTIME:-}" ]]; then
   check_thread_return exec CER
   check_thread_return explicit C 37
   "${run_threaded[@]}" "$work/threaded-locks.wasm"
+  mkdir -p "$work/order-root"
+  "${run_threaded[@]}" --dir "$work/order-root::/" "$work/threaded-order.wasm"
+  timeout 60 "$WASMTIME" run -W threads=y -W shared-memory=y -W exceptions=y "$work/threaded-guard.wasm"
+  check_thread_return main "" 0 threaded-repair
+  check_thread_return secondary "" 0 threaded-repair
+  "${run_threaded[@]}" "$work/threaded-cold-heap.wasm" parent
+  "${run_threaded[@]}" "$work/threaded-cold-heap.wasm" child
+  "${run_threaded[@]}" "$work/threaded-min-gc.wasm"
 fi

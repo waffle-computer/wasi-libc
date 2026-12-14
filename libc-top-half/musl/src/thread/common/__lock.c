@@ -62,6 +62,18 @@ void __unlock(volatile int *l)
 	}
 }
 
+#ifdef __wasm_atomics__
+int __trylock(volatile int *l)
+{
+	int need_locks = libc.need_locks;
+	if (!need_locks) return 0;
+	if (a_cas(l, 0, INT_MIN + 1) != 0)
+		return EBUSY;
+	if (need_locks < 0) libc.need_locks = 0;
+	return 0;
+}
+#endif
+
 #ifndef NDEBUG
 void __wasilibc_assert_held_lock(volatile int *lock) {
   assert(lock);

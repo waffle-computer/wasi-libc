@@ -22,7 +22,12 @@ static struct fl
 static int finished_atexit;
 static int slot;
 
+#ifdef __wasm_atomics__
+DECLARE_WEAK_LOCK(__waffle_atexit_lock, hidden);
+#define lock __waffle_atexit_lock
+#else
 DECLARE_WEAK_LOCK(lock, static);
+#endif
 
 void __funcs_on_exit()
 {

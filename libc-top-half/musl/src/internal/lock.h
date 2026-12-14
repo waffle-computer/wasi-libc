@@ -16,6 +16,9 @@
 #ifdef _REENTRANT
 hidden void __lock(volatile int *lock);
 hidden void __unlock(volatile int *lock);
+#ifdef __wasm_atomics__
+hidden int __trylock(volatile int *lock);
+#endif
 # define DECLARE_STRONG_LOCK(name, ...) __VA_ARGS__ volatile int name
 # define STRONG_LOCK(x) __lock(&x)
 # define STRONG_UNLOCK(x) __unlock(&x)

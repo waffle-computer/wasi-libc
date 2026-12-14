@@ -1866,23 +1866,23 @@ if ! grep -Eq '^[0-9a-f]+ 00010000 [DdBb] __waffle_fork_arena$' <<<"$continuatio
   exit 1
 fi
 
+continuation_flags=()
+if [[ "$target" == *-threads ]]; then
+  continuation_flags+=(-pthread)
+fi
 # Only a test build of the source can change the arena size.
 readonly musl_internal_includes=(-I "$repo_root/libc-top-half/musl/src/include"
   -I "$repo_root/libc-top-half/musl/src/internal" -I "$repo_root/libc-top-half/musl/arch/wasm32"
   -I "$repo_root/libc-top-half/musl/arch/generic" -I "$repo_root/libc-top-half/headers/private"
   -I "$repo_root/libc-bottom-half/headers/private")
-"$clang" --target="$target" --sysroot="$sysroot" -O2 "${musl_internal_includes[@]}" \
+"$clang" --target="$target" --sysroot="$sysroot" -O2 "${continuation_flags[@]}" \
+  "${musl_internal_includes[@]}" \
   -D__WAFFLE_TEST_FORK_ARENA_BYTES=4096 \
   -c "$repo_root/libc-bottom-half/sources/waffle-continuation-fork.c" -o "$work/test-arena.o"
 if ! "$sdk/bin/llvm-nm" --print-size "$work/test-arena.o" |
   grep -Eq '^[0-9a-f]+ 00001000 [DdBb] __waffle_fork_arena$'; then
   echo "FAIL: __WAFFLE_TEST_FORK_ARENA_BYTES does not size the test arena" >&2
   exit 1
-fi
-
-continuation_flags=()
-if [[ "$target" == *-threads ]]; then
-  continuation_flags+=(-pthread)
 fi
 cat > "$work/continuation-fork.c" <<'EOF'
 #include <pthread.h>
@@ -1967,7 +1967,7 @@ fork_call_names=()
 fork_functions=(__fork_prepare __fork_unlock __fork_complete __waffle_rp_fork_reserve
   __waffle_rp_fork_resume __waffle_rp_signal __wafflify_suspend)
 if [[ "$target" == *-threads ]]; then
-  fork_functions+=(__fork_lock __inhibit_ptc __release_ptc __reset_ptc __fork_reset)
+  fork_functions+=(acquire_internal_locks reset_child_state release_internal_locks)
 fi
 for name in "${fork_functions[@]}"; do
   idx=$(continuation_func "$name")
@@ -1995,9 +1995,9 @@ expected_fork_calls="__fork_prepare __waffle_rp_fork_reserve __fork_unlock __for
 __waffle_rp_signal:$rp_signal_critical_enter __wafflify_suspend __waffle_rp_fork_resume \
 __fork_unlock __waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
 if [[ "$target" == *-threads ]]; then
-  expected_fork_calls="__fork_prepare __waffle_rp_signal:$rp_signal_critical_enter __fork_lock __inhibit_ptc \
-__waffle_rp_fork_reserve __wafflify_suspend __waffle_rp_fork_resume __reset_ptc __fork_reset \
-__release_ptc __fork_unlock __waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
+  expected_fork_calls="__fork_prepare __waffle_rp_signal:$rp_signal_critical_enter acquire_internal_locks \
+__waffle_rp_fork_reserve __wafflify_suspend __waffle_rp_fork_resume reset_child_state release_internal_locks \
+__waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
 fi
 if [[ "$fork_calls" != "$expected_fork_calls" ]]; then
   echo "FAIL: fork() calls [${fork_calls}], expected [${expected_fork_calls}]" >&2

@@ -72,6 +72,48 @@ static void process_map_base_deferred_free()
 	free(map_base_deferred_free);
 	map_base_deferred_free = NULL;
 }
+
+#ifdef __wasm_atomics__
+static void repair_child_thread_state(void)
+{
+	pthread_t self = __pthread_self();
+
+	/* Discard copied lock, waiter and deferred-free state without waking
+	 * vanished peers or freeing vanished stacks. */
+	a_store(&__thread_list_lock, 0);
+	tl_lock_count = 0;
+	tl_lock_waiters = 0;
+	map_base_deferred_free = NULL;
+
+	/* Rebuild the singleton list while keeping caller TLS, stack, mapping,
+	 * errno, locale, TSD values, cancel settings and cleanup frames. Keep a
+	 * nonzero caller tid so inherited locks owned by parent main
+	 * (WASI_INITIAL_THREAD_TID) or vanished siblings never falsely match the
+	 * child leader, while caller-owned atfork mutexes keep matching. */
+	self->prev = self->next = self;
+	if (!self->tid) self->tid = WASI_INITIAL_THREAD_TID;
+	self->detach_state = DT_JOINABLE;
+	self->result = 0;
+	self->cancel = 0;
+	self->timer_id = 0;
+	self->killlock = 0;
+	self->robust_list.head = &self->robust_list.head;
+	self->robust_list.off = 0;
+	self->robust_list.pending = 0;
+	self->stdio_locks = 0;
+
+	/* Preserve libc.threaded as the completed first-thread setup flag. */
+	libc.threads_minus_1 = 0;
+	libc.need_locks = 0;
+}
+
+hidden void __waffle_tl_atfork(int who)
+{
+	if (who < 0) __tl_lock();
+	else if (who == 0) __tl_unlock();
+	else repair_child_thread_state();
+}
+#endif
 #endif
 
 #ifdef __wasilibc_unmodified_upstream

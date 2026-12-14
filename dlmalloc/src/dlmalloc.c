@@ -96,3 +96,22 @@ size_t malloc_usable_size(void *ptr) {
 void *__libc_malloc(size_t) __attribute__((alias("malloc")));
 void __libc_free(void *) __attribute__((alias("free")));
 void *__libc_calloc(size_t nmemb, size_t size) __attribute__((alias("calloc")));
+
+#ifdef __wasm_atomics__
+#if !USE_LOCKS
+#error "dlmalloc threaded fork hook requires USE_LOCKS"
+#endif
+__attribute__((__visibility__("hidden"))) void __malloc_atfork(int who) {
+    if (who < 0) {
+        ensure_initialization();
+        (void)ACQUIRE_LOCK(&gm->mutex);
+        ACQUIRE_MALLOC_GLOBAL_LOCK()
+    } else if (who == 0) {
+        RELEASE_MALLOC_GLOBAL_LOCK()
+        RELEASE_LOCK(&gm->mutex);
+    } else {
+        (void)INITIAL_LOCK(&malloc_global_mutex);
+        (void)INITIAL_LOCK(&gm->mutex);
+    }
+}
+#endif
