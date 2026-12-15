@@ -51,6 +51,9 @@ struct pthread {
 	volatile unsigned char canceldisable, cancelasync;
 	unsigned char tsd_used:1;
 	unsigned char dlerror_flag:1;
+#ifdef __wasi_pthread_exit__
+	unsigned char exit_in_progress:1;
+#endif
 	unsigned char *map_base;
 	size_t map_size;
 	void *stack;
@@ -208,6 +211,12 @@ hidden void __futexwait(volatile void *addr, int val, int priv);
 hidden void __acquire_ptc(void);
 hidden void __release_ptc(void);
 hidden void __inhibit_ptc(void);
+
+#ifdef __wasi_pthread_exit__
+hidden void __pthread_exit_begin(void *);
+hidden void __pthread_exit_finish(void);
+hidden void __pthread_drain_deferred_free(void);
+#endif
 
 hidden void __tl_lock(void);
 hidden void __tl_unlock(void);

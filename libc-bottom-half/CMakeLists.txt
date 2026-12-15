@@ -12,6 +12,9 @@ if(WASI_SDK_VERSION)
     set(__wasi_sdk_major__ ${CMAKE_MATCH_1})
   endif()
 endif()
+if(TARGET_TRIPLE STREQUAL "wasm32-wasip1-threads")
+  set(__wasi_pthread_exit__ 1)
+endif()
 configure_file(headers/public/wasi/version.h.in ${SYSROOT_INC}/wasi/version.h)
 add_custom_target(sysroot-wasi-snapshot-header DEPENDS ${SYSROOT_INC}/wasi/version.h)
 add_dependencies(sysroot_inc sysroot-wasi-snapshot-header)
@@ -141,6 +144,10 @@ set(bottom_half_sources
   sources/waffle-signal.c
   sources/__cabi_realloc_wrapper.S
 )
+
+if (TARGET_TRIPLE MATCHES "-threads$")
+  list(APPEND bottom_half_sources sources/wasip1-thread-spawn.c)
+endif()
 
 if (WASI STREQUAL "p1")
   list(APPEND bottom_half_sources
