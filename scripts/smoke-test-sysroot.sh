@@ -264,11 +264,58 @@ int main(void) {
   memset(name, '!', sizeof name);
   assert(getlogin_r(name, sizeof name) == 0);
   assert(memcmp(name, "user", sizeof name) == 0);
+
+  assert(getuid() == 1000 && geteuid() == 1000);
+  assert(setuid(1000) == 0 && seteuid(1000) == 0);
+  assert(setgid(1000) == 0 && setegid(1000) == 0);
+  uid_t bad_uids[] = {0, 1001, (uid_t)-1};
+  for (unsigned i = 0; i < sizeof bad_uids / sizeof bad_uids[0]; i++) {
+    errno = 0;
+    assert(setuid(bad_uids[i]) == -1 && errno == EPERM);
+    errno = 0;
+    assert(seteuid(bad_uids[i]) == -1 && errno == EPERM);
+  }
+  gid_t bad_gids[] = {0, 1001, (gid_t)-1};
+  for (unsigned i = 0; i < sizeof bad_gids / sizeof bad_gids[0]; i++) {
+    errno = 0;
+    assert(setgid(bad_gids[i]) == -1 && errno == EPERM);
+    errno = 0;
+    assert(setegid(bad_gids[i]) == -1 && errno == EPERM);
+  }
+  assert(setreuid(1000, 1000) == 0);
+  assert(setreuid((uid_t)-1, 1000) == 0);
+  assert(setreuid(1000, (uid_t)-1) == 0);
+  assert(setreuid((uid_t)-1, (uid_t)-1) == 0);
+  errno = 0;
+  assert(setreuid(0, 1000) == -1 && errno == EPERM);
+  errno = 0;
+  assert(setreuid(1000, 0) == -1 && errno == EPERM);
+  errno = 0;
+  assert(setreuid(0, (uid_t)-1) == -1 && errno == EPERM);
+  errno = 0;
+  assert(setreuid((uid_t)-1, 1001) == -1 && errno == EPERM);
+  assert(setregid(1000, 1000) == 0);
+  assert(setregid((gid_t)-1, 1000) == 0);
+  assert(setregid(1000, (gid_t)-1) == 0);
+  assert(setregid((gid_t)-1, (gid_t)-1) == 0);
+  errno = 0;
+  assert(setregid(0, 1000) == -1 && errno == EPERM);
+  errno = 0;
+  assert(setregid(1000, 0) == -1 && errno == EPERM);
+  errno = 0;
+  assert(setregid(0, (gid_t)-1) == -1 && errno == EPERM);
+  errno = 0;
+  assert(setregid((gid_t)-1, 1001) == -1 && errno == EPERM);
   return 0;
 }
 EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
   -Wl,--max-memory=268435456 "$work/principal.c" -o "$work/principal.wasm"
+principal_info=$(inspect_wasm "$work/principal.wasm")
+if grep -E '^IMPORT=runtime_(proc|fs|net)\.' <<< "$principal_info"; then
+  echo "FAIL: principal credential setters unexpectedly imported runtime_*" >&2
+  exit 1
+fi
 
 # System information. Compile the same calls with stock libc, the real command
 # profile and recording hooks. The unused profile above must retain neither import.
@@ -3181,6 +3228,221 @@ fi
 if [[ "$target" == *-threads ]]; then
   source "$repo_root/scripts/threaded-fork.sh"
 fi
+
+# 10d. Entry shapes (0-arg, 2-arg, 3-arg with waffle-main-envp.o, reactor) under plain and LTO,
+#      --gc-sections environ isolation for 2-arg main, continuation-only vfork(), and wait3()/wait4().
+shell_flags=()
+if [[ "$target" == *-threads ]]; then
+  shell_flags+=(-pthread)
+fi
+cat > "$work/entry-void.c" <<'EOF'
+int main(void) { return 0; }
+EOF
+cat > "$work/entry-argv.c" <<'EOF'
+int main(int argc, char *argv[]) {
+  return argc >= 1 && argv != 0 && argv[0] != 0 ? 0 : 1;
+}
+EOF
+cat > "$work/entry-envp.c" <<'EOF'
+#include <assert.h>
+#include <string.h>
+
+extern char **environ;
+
+int main(int argc, char *argv[], char *envp[]) {
+  assert(argc == 3);
+  assert(strcmp(argv[1], "alpha") == 0);
+  assert(strcmp(argv[2], "beta") == 0);
+  assert(argv[3] == NULL);
+  assert(envp != NULL && envp == environ);
+  int found = 0;
+  for (char **p = envp; *p != NULL; p++) {
+    if (strcmp(*p, "WAFFLE_ENVP_TEST=ok") == 0) {
+      found = 1;
+      break;
+    }
+  }
+  assert(found == 1);
+  return 0;
+}
+EOF
+cat > "$work/entry-reactor.c" <<'EOF'
+__attribute__((export_name("ping")))
+int ping(int x) { return x + 1; }
+EOF
+
+shell_wasmtime=()
+if [[ "$target" == *-threads ]]; then
+  shell_wasmtime+=(-W threads=y -W shared-memory=y)
+fi
+
+for opt in plain lto; do
+  opt_flags=(-O2)
+  if [[ "$opt" == lto ]]; then
+    opt_flags+=(-flto)
+  fi
+  "$clang" --target="$target" --sysroot="$sysroot" "${opt_flags[@]}" "${shell_flags[@]}" \
+    -Wall -Werror -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+    "$work/entry-void.c" "$libdir/waffle-process.o" -o "$work/entry-void-$opt.wasm"
+
+  "$clang" --target="$target" --sysroot="$sysroot" "${opt_flags[@]}" "${shell_flags[@]}" \
+    -Wall -Werror -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+    "$work/entry-argv.c" -o "$work/entry-argv-$opt.wasm"
+  argv_info=$(inspect_wasm "$work/entry-argv-$opt.wasm")
+  if grep -Eq '^IMPORT=wasi_snapshot_preview1\.environ_(sizes_)?get:' <<< "$argv_info"; then
+    echo "FAIL: stock 2-arg main ($opt) unexpectedly imported environ_* under --gc-sections" >&2
+    exit 1
+  fi
+
+  "$clang" --target="$target" --sysroot="$sysroot" "${opt_flags[@]}" "${shell_flags[@]}" \
+    -Wall -Werror -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+    "$work/entry-envp.c" "$libdir/waffle-main-envp.o" -o "$work/entry-envp-$opt.wasm"
+  "$clang" --target="$target" --sysroot="$sysroot" "${opt_flags[@]}" "${shell_flags[@]}" \
+    -Wall -Werror -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+    "$work/entry-envp.c" "$libdir/waffle-process.o" "$libdir/waffle-main-envp.o" \
+    -o "$work/entry-envp-proc-$opt.wasm"
+
+  "$clang" --target="$target" --sysroot="$sysroot" "${opt_flags[@]}" "${shell_flags[@]}" \
+    -mexec-model=reactor -Wall -Werror -Wl,--gc-sections -Wl,--fatal-warnings \
+    -Wl,--max-memory=268435456 "$work/entry-reactor.c" -o "$work/entry-reactor-$opt.wasm"
+
+  if [[ -n "${WASMTIME:-}" ]]; then
+    "$WASMTIME" run "${shell_wasmtime[@]}" "$work/entry-argv-$opt.wasm"
+    "$WASMTIME" run "${shell_wasmtime[@]}" --env WAFFLE_ENVP_TEST=ok \
+      "$work/entry-envp-$opt.wasm" alpha beta
+  fi
+done
+
+# Continuation-only vfork(): declared and defined solely in the continuation profile.
+cat > "$work/continuation-vfork.c" <<'EOF'
+#define _GNU_SOURCE
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef vfork
+#error "vfork must be a function in the continuation profile"
+#endif
+int main(void) {
+  pid_t pid = vfork();
+  if (pid == 0) _exit(0);
+  int st = 0;
+  return pid < 0 || waitpid(pid, &st, 0) != pid;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -D_WAFFLE_CONTINUATION_FORK -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+  "$work/continuation-vfork.c" "$libdir/waffle-process.o" "$libdir/waffle-continuation-fork.o" \
+  -o "$work/continuation-vfork.wasm"
+vfork_info=$(inspect_wasm "$work/continuation-vfork.wasm")
+for spec in \
+  "runtime_proc.fork_reserve:()->(i32)" \
+  "runtime_proc.fork_resume:()->(i32)" \
+  "wafflify.suspend:(i32,i32)->(i32)"; do
+  if ! printf '%s\n' "$vfork_info" | grep -qx "IMPORT=$spec"; then
+    echo "FAIL: continuation vfork guest missing $spec import" >&2
+    exit 1
+  fi
+done
+
+cat > "$work/vfork-decl-check.c" <<'EOF'
+#define _GNU_SOURCE
+#include <unistd.h>
+int check_vfork(void) { return (int)vfork(); }
+EOF
+if "$clang" --target="$target" --sysroot="$sysroot" "${shell_flags[@]}" \
+  -Werror=implicit-function-declaration -fsyntax-only "$work/vfork-decl-check.c" 2>/dev/null; then
+  echo "FAIL: stock <unistd.h> unexpectedly declared vfork()" >&2
+  exit 1
+fi
+if "$clang" --target="$target" --sysroot="$sysroot" "${shell_flags[@]}" \
+  -D_WAFFLE_FORK_PROFILE -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
+  -Werror=implicit-function-declaration -fsyntax-only "$work/vfork-decl-check.c" 2>/dev/null; then
+  echo "FAIL: Phase 1 _WAFFLE_FORK_PROFILE <unistd.h> unexpectedly declared vfork()" >&2
+  exit 1
+fi
+cat > "$work/vfork-probe.c" <<'EOF'
+char vfork(void);
+int main(void) { return vfork(); }
+EOF
+if "$clang" --target="$target" --sysroot="$sysroot" -O2 "${shell_flags[@]}" \
+  "$work/vfork-probe.c" -o "$work/vfork-probe-stock.wasm" 2> "$work/vfork-probe-stock.err"; then
+  echo "FAIL: stock link unexpectedly resolved vfork()" >&2
+  exit 1
+fi
+if ! grep -q 'undefined symbol: vfork$' "$work/vfork-probe-stock.err"; then
+  echo "FAIL: stock vfork() probe failed for another reason:" >&2
+  cat "$work/vfork-probe-stock.err" >&2
+  exit 1
+fi
+if "$clang" --target="$target" --sysroot="$sysroot" -O2 "${shell_flags[@]}" \
+  -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
+  -Wl,-mllvm,-wasm-enable-sjlj -Wl,-mllvm,-wasm-use-legacy-eh=false \
+  "$work/vfork-probe.c" "$libdir/waffle-process.o" "$libdir/waffle-fork.o" -lsetjmp \
+  -o "$work/vfork-probe-phase1.wasm" 2> "$work/vfork-probe-phase1.err"; then
+  echo "FAIL: Phase 1 waffle-fork.o unexpectedly resolved vfork()" >&2
+  exit 1
+fi
+if ! grep -q 'undefined symbol: vfork$' "$work/vfork-probe-phase1.err"; then
+  echo "FAIL: Phase 1 vfork() probe failed for another reason:" >&2
+  cat "$work/vfork-probe-phase1.err" >&2
+  exit 1
+fi
+
+# wait3()/wait4(): header include order independence and waffle-process.o linkage.
+for order in alone wait-first resource-first; do
+  wait_headers='#include <sys/wait.h>'
+  wait_defs=()
+  if [[ "$order" == wait-first ]]; then
+    wait_headers=$'#include <sys/wait.h>\n#include <sys/resource.h>'
+    wait_defs=(-D_WASI_EMULATED_PROCESS_CLOCKS)
+  elif [[ "$order" == resource-first ]]; then
+    wait_headers=$'#include <sys/resource.h>\n#include <sys/wait.h>'
+    wait_defs=(-D_WASI_EMULATED_PROCESS_CLOCKS)
+  fi
+  cat > "$work/wait34-$order.c" <<EOF
+#define _GNU_SOURCE
+$wait_headers
+#include <assert.h>
+#include <errno.h>
+#include <limits.h>
+#include <string.h>
+
+static void assert_filled(const struct rusage *u, unsigned char byte) {
+  const unsigned char *p = (const unsigned char *)u;
+  for (size_t i = 0; i < sizeof *u; i++) {
+    assert(p[i] == byte);
+  }
+}
+
+int main(void) {
+  int status = 0;
+  struct rusage usage;
+  memset(&usage, 0x5a, sizeof usage);
+  errno = 0;
+  assert(wait4(1, &status, ~0, &usage) == -1 && errno == EINVAL);
+  assert_filled(&usage, 0x5a);
+  errno = 0;
+  assert(wait3(&status, ~0, &usage) == -1 && errno == EINVAL);
+  assert_filled(&usage, 0x5a);
+  errno = 0;
+  assert(wait4(INT_MIN, &status, 0, &usage) == -1 && errno == ECHILD);
+  assert_filled(&usage, 0x5a);
+  errno = 0;
+  assert(wait4(INT_MIN, &status, 0, NULL) == -1 && errno == ECHILD);
+  return 0;
+}
+EOF
+  "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+    "${wait_defs[@]}" -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+    "$work/wait34-$order.c" "$libdir/waffle-process.o" -o "$work/wait34-$order.wasm"
+  wait_info=$(inspect_wasm "$work/wait34-$order.wasm")
+  if ! grep -Fq 'IMPORT=runtime_proc.waitid:' <<< "$wait_info"; then
+    echo "FAIL: wait3/wait4 ($order) missing runtime_proc.waitid import" >&2
+    exit 1
+  fi
+  if [[ -n "${WASMTIME:-}" ]]; then
+    "$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y "$work/wait34-$order.wasm"
+  fi
+done
 
 # 11. Link closure: archives and opt-in objects resolve on their own, and headers declare only
 #     functions the sysroot defines.

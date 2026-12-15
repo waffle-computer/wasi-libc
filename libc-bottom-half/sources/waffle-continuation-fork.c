@@ -280,3 +280,5 @@ pid_t fork(void) {
     return fail(rc);
   return rc;
 }
+
+pid_t vfork(void) { return fork(); }

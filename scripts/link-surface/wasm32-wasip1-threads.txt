@@ -132,6 +132,8 @@ verrx -
 vwarn -
 vwarnx -
 wait waffle-process.o
+wait3 waffle-process.o
+wait4 waffle-process.o
 waitid waffle-process.o
 waitpid waffle-process.o
 warn -

@@ -77,6 +77,21 @@ for objects in waffle-locks.o waffle-process.o waffle-sockets.o \
   fi
 done
 
+# waffle-main-envp.o bridges __main_argc_argv to 3-argument main(argc, argv, envp).
+printf 'int main(int argc, char **argv, char **envp) { return (argc && argv && envp) ? 0 : 1; }\n' > "$work/main-envp.c"
+for objects in waffle-main-envp.o "waffle-process.o waffle-main-envp.o"; do
+  inputs=()
+  for object in $objects; do
+    inputs+=("$libdir/$object")
+  done
+  if ! "$clang" "${link_flags[@]}" "$work/main-envp.c" "${inputs[@]}" \
+    -o "$work/main-envp.wasm" 2> "$work/link.err"; then
+    echo "FAIL: $objects does not link against a 3-argument main:" >&2
+    grep -v '^>>>' "$work/link.err" >&2
+    failed=1
+  fi
+done
+
 (cd "$includedir" && find . -name '*.h' -not -path './bits/*' | sed 's|^\./||' | LC_ALL=C sort |
   sed 's/.*/#include <&>/') > "$work/all-headers.c"
 "$clang" --target="$target" --sysroot="$sysroot" -D_GNU_SOURCE -D_ALL_SOURCE \

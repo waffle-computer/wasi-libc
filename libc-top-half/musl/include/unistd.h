@@ -190,7 +190,7 @@ gid_t getegid(void);
 #if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int getgroups(int, gid_t []);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no setuid etc. */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int setuid(uid_t);
 int seteuid(uid_t);
 int setgid(gid_t);
@@ -216,7 +216,7 @@ size_t confstr(int, char *, size_t);
 #define F_LOCK  1
 #define F_TLOCK 2
 #define F_TEST  3
-#ifdef __wasilibc_unmodified_upstream /* WASI has no setreuid */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int setreuid(uid_t, uid_t);
 int setregid(gid_t, gid_t);
 #endif
@@ -248,8 +248,10 @@ unsigned ualarm(unsigned, unsigned);
 int brk(void *);
 #endif
 void *sbrk(intptr_t);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
+#if defined(__wasilibc_unmodified_upstream) || defined(_WAFFLE_CONTINUATION_FORK)
 pid_t vfork(void);
+#endif
+#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int vhangup(void);
 int chroot(const char *);
 #endif
