@@ -1,7 +1,7 @@
 // Waffle's POSIX process surface over the runtime_proc kernel imports.
 // Linking waffle-process.o replaces libc.a's stock WASI pipe, dup and
-// close-on-exec behaviour and adds getpid, getppid, gettid, kill, wait, waitpid,
-// waitid, wait3, wait4, posix_spawn and the exec family.
+// close-on-exec behaviour and adds getpid, getppid, gettid, kill, reboot,
+// wait, waitpid, waitid, wait3, wait4, posix_spawn and the exec family.
 #define _GNU_SOURCE
 #include <wasi/api.h>
 #if !defined(__wasip1__)
@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -66,6 +67,7 @@ RUNTIME_PROC("release_start_status") extern int32_t
 RUNTIME_PROC("clock_nanosleep") extern int32_t
     __waffle_rp_clock_nanosleep(int32_t clock_id, int32_t flags,
                                 const void *req, void *rem);
+RUNTIME_PROC("reboot") extern int32_t __waffle_rp_reboot(int32_t cmd);
 
 // Resolve libc's weak filesystem, abort and TTY hooks for Waffle programs.
 // These references select the archive members. Section collection drops
@@ -223,10 +225,15 @@ int kill(pid_t pid, int sig) {
   }
   if (pid == 0)
     return kill_group_dispatch(0, sig);
-  // Signalling every process the caller may signal has no Waffle route yet.
   if (pid == -1) {
-    errno = ENOSYS;
-    return -1;
+    if (!valid_kill_signal(sig)) {
+      errno = EINVAL;
+      return -1;
+    }
+    int32_t result = __waffle_rp_kill(-1, sig);
+    if (result < 0)
+      return fail(result);
+    return 0;
   }
   if (pid == INT_MIN) {
     errno = ESRCH;
@@ -249,6 +256,17 @@ int killpg(pid_t pgrp, int sig) {
     return -1;
   }
   return kill_group_dispatch(pgrp, sig);
+}
+
+int reboot(int cmd) {
+  if (__waffle_fork_is_child && __waffle_fork_is_child()) {
+    errno = EPERM;
+    return -1;
+  }
+  int32_t result = __waffle_rp_reboot((int32_t)cmd);
+  if (result < 0)
+    return fail(result);
+  return 0;
 }
 
 pid_t setsid(void) { return descriptor_result(__waffle_rp_setsid()); }

@@ -133,6 +133,7 @@ __WAFFLE_HOOK extern __wasi_errno_t __waffle_chdir_hook(const char *path);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used);
+__WAFFLE_HOOK extern __wasi_errno_t __waffle_sync_hook(void);
 
 // These local profile hooks have no runtime_fs import. A plain link leaves
 // them null. Poll gets the FD_STATE tag and select uses pause() to wait for

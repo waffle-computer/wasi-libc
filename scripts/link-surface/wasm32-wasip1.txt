@@ -100,6 +100,7 @@ pthread_setaffinity_np -
 pthread_setattr_default_np -
 pthread_setname_np -
 putpwent -
+reboot waffle-process.o
 recvmmsg -
 remap_file_pages -
 renameat2 -
