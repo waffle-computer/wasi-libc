@@ -132,6 +132,7 @@ set(bottom_half_sources
   sources/dup.c
   sources/environ.c
   sources/errno.c
+  sources/find_relpath.c
   sources/getcwd.c
   sources/getentropy.c
   sources/isatty.c

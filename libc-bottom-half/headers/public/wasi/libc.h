@@ -15,9 +15,8 @@ struct stat;
 struct timespec;
 
 /// Populate libc's preopen tables. This is normally done automatically
-/// just before it's needed, however if you call `__wasi_fd_renumber` or
-/// `__wasi_fd_close` directly, and you need the preopens to be accurate
-/// afterward, you should call this before doing so.
+/// just before it's needed. Use `close` and `__wasilibc_fd_renumber` to
+/// keep the table in sync. Direct WASI descriptor operations bypass it.
 void __wasilibc_populate_preopens(void);
 
 /// Clear the set of preopens (and, on p2+, any other open file descriptors).

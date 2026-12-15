@@ -3,6 +3,18 @@
 
 #include <stdlib.h>
 
+#ifdef __wasip1__
+#include <wasi/api.h>
+
+// Path-free links use weak passthroughs. The process profile supplies the
+// duplication import so ordinary path users never acquire that dependency.
+typedef int32_t (*__wasilibc_dup_fn)(uint32_t, uint32_t, uint32_t);
+__wasi_errno_t __wasilibc_close_preopen_fd(int fd);
+__wasi_errno_t __wasilibc_renumber_preopen_fd(int fd, int newfd);
+int32_t __wasilibc_dup_exact_preopen_fd(int fd, int newfd, uint32_t mode,
+                                        __wasilibc_dup_fn dup_fn);
+#endif
+
 // The resolved name borrows either the input or this operand's allocation.
 // Keep that allocation until the syscall returns, including across re-entry.
 struct __wasilibc_path {
@@ -21,10 +33,10 @@ static inline void __wasilibc_path_release(struct __wasilibc_path *path) {
       __attribute__((cleanup(__wasilibc_path_release))) = {.fd = (dirfd),      \
                                                            .name = (path)}
 
-// Only Preview 1 can omit cwd handling in a stock open-only link.
-#ifdef __wasip1__
-__attribute__((__weak__))
+#if defined(__wasip2__) || defined(__wasip3__)
+int __wasilibc_ensure_cwd(void);
 #endif
+
 int __wasilibc_absolutize(struct __wasilibc_path *first,
                           struct __wasilibc_path *second);
 

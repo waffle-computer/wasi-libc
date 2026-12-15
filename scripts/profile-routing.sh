@@ -10,8 +10,14 @@ fi
   -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
   -Wl,--wrap=__waffle_runtime_fs_chdir,--wrap=__waffle_runtime_fs_fchdir \
   -Wl,--wrap=__waffle_runtime_fs_path_mkfifo,--wrap=fstatat,--wrap=realloc \
+  -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_fdstat_get,--wrap=__wasi_path_open \
+  -Wl,--wrap=__waffle_runtime_fs_path_filestat_ext,--wrap=__waffle_runtime_fs_path_truncate \
   -Wl,--wrap=__wasi_path_rename,--wrap=__wasi_path_link \
   "$libdir/waffle-process.o" -o "$work/cwd-route.wasm"
+"${routing_cc[@]}" "$repo_root/scripts/preopen-eviction.c" \
+  -Wl,--wrap=calloc,--wrap=strdup,--wrap=free,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__wasi_fd_close \
+  -Wl,--wrap=__waffle_rp_fd_dup,--wrap=__waffle_rp_fd_cloexec \
+  "$libdir/waffle-process.o" -o "$work/preopen-eviction.wasm"
 "${routing_cc[@]}" "$repo_root/scripts/preopen-scan.c" \
   -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_prestat_dir_name,--wrap=__wasi_fd_fdstat_get \
   -o "$work/preopen-scan.wasm"
@@ -43,6 +49,15 @@ if [[ -n "${WASMTIME:-}" ]]; then
     echo "FAIL: invalid cwd route did not trap" >&2
     exit 1
   fi
+  "${routing_engine[@]}" "$work/preopen-eviction.wasm"
+  mkdir -p "$work/root/b" "$work/mount"
+  echo decoy > "$work/root/b/foo"
+  echo original > "$work/mount/foo"
+  for mutation in close dup2 dup3 renumber; do
+    "${routing_engine[@]}" --dir "$work/root::/" --dir "$work/mount::/a" \
+      "$work/preopen-eviction.wasm" "$mutation"
+    grep -qx decoy "$work/root/b/foo"
+  done
   "${routing_engine[@]}" "$work/preopen-scan.wasm"
   readonly ex_oserr=71
   for fault in prestat fdstat; do
@@ -55,4 +70,16 @@ if [[ -n "${WASMTIME:-}" ]]; then
   done
   "${routing_engine[@]}" "$work/stock-poll.wasm"
   "${routing_engine[@]}" "$work/process-fallbacks.wasm"
+fi
+
+if [[ "$target" == *-threads ]]; then
+  "${routing_cc[@]}" -pthread -Wl,--import-memory,--export-memory,--shared-memory \
+    -Wl,--wrap=__lock,--wrap=__unlock,--wrap=__waffle_runtime_signal,--wrap=__waffle_rp_fd_cloexec \
+    -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_prestat_dir_name,--wrap=__wasi_fd_fdstat_get \
+    -Wl,--wrap=__wasi_fd_close,--wrap=__wasi_fd_renumber,--wrap=__waffle_rp_fd_dup \
+    "$repo_root/scripts/preopen-race.c" "$libdir/waffle-process.o" -o "$work/preopen-race.wasm"
+  if [[ -n "${WASMTIME_THREADS:-}" ]]; then
+    timeout 120 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
+      "$work/preopen-race.wasm"
+  fi
 fi

@@ -229,7 +229,7 @@ profile_info=$(inspect_wasm "$work/profile.wasm")
 # O_CLOEXEC in the same call, even for a read-only descriptor.
 check_cwd_imports "$profile_info"
 if [[ $(grep -Fc 'IMPORT=runtime_fs.path_open_mode:' <<< "$profile_info") != 1 ]] ||
-   grep -Fq 'IMPORT=runtime_proc.fd_cloexec:' <<< "$profile_info"; then
+   grep -Eq '^IMPORT=runtime_proc\.fd_(cloexec|dup):' <<< "$profile_info"; then
   echo "FAIL: open must use the filesystem cwd and install O_CLOEXEC in path_open_mode" >&2
   echo "$profile_info" >&2
   exit 1
@@ -414,7 +414,7 @@ static void expect_regular(const char *what, int ret, int dirfd, const char *nam
   }
 }
 // `dir` is the absolute spelling of `dirfd`, ending in '/'.
-static void check_other_types(int dirfd, const char *dir) {
+static inline void check_other_types(int dirfd, const char *dir) {
   static const mode_t eperm[] = {S_IFDIR, S_IFCHR, S_IFBLK, S_IFSOCK};
   char path[64];
   snprintf(path, sizeof path, "%sn", dir);
@@ -528,8 +528,8 @@ int main(void) {
   return fifo_failures != 0;
 }
 EOF
-# With a declared kernel working directory, a relative path
-# reaches the host as the AT_FDCWD sentinel and its own spelling.
+# The kernel route preserves both absolute and relative spellings, even
+# without a preopen. Wasmtime itself cannot open a kernel AT_FDCWD path.
 cat > "$work/fifo-kernel-cwd.c" <<'EOF'
 #include <stdlib.h>
 #include <string.h>
@@ -559,16 +559,9 @@ static void expect_sentinel(const char *what, int ret, const char *path, uint32_
   calls = 0;
 }
 int main(void) {
-  int dirfd = open("/", O_RDONLY | O_DIRECTORY);
-  if (dirfd < 0) {
-    puts("FAIL open /");
-    return 1;
-  }
-  check_other_types(dirfd, "/");
-  if (calls != 0) {
-    puts("FAIL mknod of a non-FIFO type reached the hook");
-    return 1;
-  }
+  expect_errno("kernel-cwd non-FIFO", mknod("/dir", S_IFDIR, 0), EPERM);
+  expect_sentinel("kernel-cwd absolute", mkfifo("/abs", 0644), "/abs", 0644);
+  expect_sentinel("kernel-cwd absolute at", mkfifoat(999, "/abs", 0600), "/abs", 0600);
   expect_sentinel("kernel-cwd mkfifo", mkfifo("rel", 0644), "rel", 0644);
   expect_sentinel("kernel-cwd mkfifoat", mkfifoat(AT_FDCWD, "rel2", 0600), "rel2", 0600);
   expect_sentinel("kernel-cwd mknodat", mknodat(AT_FDCWD, "rel3", S_IFIFO | 04755, 0), "rel3",
@@ -628,7 +621,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
     echo "FAIL: the FIFO guests created entries without a host hook" >&2
     exit 1
   fi
-  if ! "$WASMTIME" run "${fifo_wasmtime[@]}" --dir "$work/fifo::/" "$work/fifo-kernel-cwd.wasm" \
+  if ! "$WASMTIME" run "${fifo_wasmtime[@]}" "$work/fifo-kernel-cwd.wasm" \
     > "$work/fifo-kernel-cwd.out" 2>&1; then
     echo "FAIL: the fifo-kernel-cwd guest failed under Wasmtime:" >&2
     cat "$work/fifo-kernel-cwd.out" >&2

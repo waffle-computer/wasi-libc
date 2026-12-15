@@ -40,6 +40,8 @@ int __wasilibc_find_relpath(const char *path,
  * prefix which was matched is stored to `abs_prefix`, and `relative_path` may
  * be an interior pointer to the `abspath` string.
  *
+ * The table owns `abs_prefix`. It stays valid until `__wasilibc_reset_preopens`,
+ * even if the descriptor is closed or replaced.
  * The `abs_prefix` returned string will not contain a leading `/`. Note that
  * this may be the empty string. Additionally the returned `relative_path` will
  * not contain a leading `/`. The `relative_path` return will not return an
