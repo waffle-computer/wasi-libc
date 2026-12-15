@@ -15,7 +15,7 @@ typedef struct {
   DECLARE_STRONG_LOCK(lock);
   filesystem_own_descriptor_t file_handle;
   // Current position in stream, relative to the beginning of the
-  // *file_handle*, measured in bytes
+  // *file_handle*, measured in bytes, or `OFFSET_AT_EOF`.
   off_t offset;
   int oflag;
 #ifdef __wasip2__
@@ -36,8 +36,7 @@ typedef struct {
 #endif
 } file_t;
 
-static void file_close_streams(void *data) {
-  file_t *file = (file_t *)data;
+static void file_close_read_stream(file_t *file) {
   STRONG_ASSERT_HELD(file->lock);
 
 #ifdef __wasip2__
@@ -45,30 +44,62 @@ static void file_close_streams(void *data) {
     poll_pollable_drop_own(file->read_pollable);
     file->read_pollable.__handle = 0;
   }
-  if (file->write_pollable.__handle != 0) {
-    poll_pollable_drop_own(file->write_pollable);
-    file->write_pollable.__handle = 0;
-  }
   if (file->read_stream.__handle != 0) {
     streams_input_stream_drop_own(file->read_stream);
     file->read_stream.__handle = 0;
+  }
+#else
+  wasip3_read_state_close(&file->read);
+  if (file->read_result != 0) {
+    filesystem_future_result_void_error_code_drop_readable(file->read_result);
+    file->read_result = 0;
+  }
+#endif
+}
+
+static void file_close_write_stream(file_t *file) {
+  STRONG_ASSERT_HELD(file->lock);
+
+#ifdef __wasip2__
+  if (file->write_pollable.__handle != 0) {
+    poll_pollable_drop_own(file->write_pollable);
+    file->write_pollable.__handle = 0;
   }
   if (file->write_stream.__handle != 0) {
     streams_output_stream_drop_own(file->write_stream);
     file->write_stream.__handle = 0;
   }
 #else
-  wasip3_read_state_close(&file->read);
   wasip3_write_state_close(&file->write);
-  if (file->read_result != 0) {
-    filesystem_future_result_void_error_code_drop_readable(file->read_result);
-    file->read_result = 0;
-  }
   if (file->write_result != 0) {
     filesystem_future_result_void_error_code_drop_readable(file->write_result);
     file->write_result = 0;
   }
 #endif
+}
+
+static void file_close_streams(void *data) {
+  file_t *file = (file_t *)data;
+  file_close_read_stream(file);
+  file_close_write_stream(file);
+}
+
+static int file_size(file_t *file, off_t *size);
+
+// Sentinel value for `file_t::offset` indicating that the offset is the end of
+// the file, but its exact value isn't known.
+#define OFFSET_AT_EOF ((off_t) - 1)
+
+// Resolves `OFFSET_AT_EOF`, if present, to the current size of the file.
+static int file_resolve_offset(file_t *file) {
+  STRONG_ASSERT_HELD(file->lock);
+  if (file->offset != OFFSET_AT_EOF)
+    return 0;
+  off_t end;
+  if (file_size(file, &end) < 0)
+    return -1;
+  file->offset = end;
+  return 0;
 }
 
 static void file_free(void *data) {
@@ -106,7 +137,30 @@ static int file_get_read_stream(void *data, wasi_read_t *read) {
   file_t *file = (file_t *)data;
   STRONG_LOCK(file->lock);
   // .. intentionally don't unlock `file->lock` as this function lets the
-  // caller do that (see `descriptor_table.h` for details of this callback).
+  // caller do that (see `descriptor_table.h` for details of this callback),
+  // except in an error where this is unlocked.
+
+  // Reads and writes share a single file offset, but the read and write
+  // streams each track their own position. Only one direction's stream is
+  // kept open at a time, so close any write stream here to ensure that the
+  // read stream, once opened, stays in sync with `file->offset`.
+  //
+  // Rationalizing a concurrent write elsewhere with a read is left for later so
+  // an error is returned in that case. Fixing this case would need to somehow
+  // handle a reasonable cursor update in that situation and both sides would
+  // have to somehow be aware of the other or something like that.
+#ifndef __wasip2__
+  if (wasip3_io_state_blocked(&file->write)) {
+    STRONG_UNLOCK(file->lock);
+    errno = EOPNOTSUPP;
+    return -1;
+  }
+#endif
+  file_close_write_stream(file);
+  if (file_resolve_offset(file) < 0) {
+    STRONG_UNLOCK(file->lock);
+    return -1;
+  }
 
 #ifdef __wasip2__
   if (file->read_stream.__handle == 0) {
@@ -116,6 +170,7 @@ static int file_get_read_stream(void *data, wasi_read_t *read) {
         &file->read_stream, &error_code);
     if (!ok) {
       translate_error(&error_code);
+      STRONG_UNLOCK(file->lock);
       return -1;
     }
   }
@@ -169,6 +224,19 @@ static int file_get_write_stream(void *data, wasi_write_t *write) {
   // .. intentionally don't unlock `file->lock` as this function lets the
   // caller do that (see `descriptor_table.h` for details of this callback).
 
+  // See `file_get_read_stream` for why the opposite stream is closed here.
+#ifndef __wasip2__
+  if (wasip3_io_state_blocked(&file->read)) {
+    STRONG_UNLOCK(file->lock);
+    errno = EOPNOTSUPP;
+    return -1;
+  }
+#endif
+  file_close_read_stream(file);
+  if (file->oflag & O_APPEND)
+    file->offset = OFFSET_AT_EOF;
+  assert(file->offset != OFFSET_AT_EOF || (file->oflag & O_APPEND));
+
 #ifdef __wasip2__
   if (file->write_stream.__handle == 0) {
     filesystem_error_code_t error_code;
@@ -185,6 +253,7 @@ static int file_get_write_stream(void *data, wasi_write_t *write) {
     }
     if (!ok) {
       translate_error(&error_code);
+      STRONG_UNLOCK(file->lock);
       return -1;
     }
   }
@@ -209,7 +278,7 @@ static int file_get_write_stream(void *data, wasi_write_t *write) {
   write->eof = file_write_eof;
   write->eof_data = data;
 #endif
-  write->offset = &file->offset;
+  write->offset = (file->oflag & O_APPEND) ? NULL : &file->offset;
   write->timeout = 0;
   write->blocking = true;
   return 0;
@@ -246,7 +315,7 @@ static int file_fstat(void *data, struct stat *buf) {
   return 0;
 }
 
-static int file_seek_end(file_t *file) {
+static int file_size(file_t *file, off_t *size) {
   STRONG_ASSERT_HELD(file->lock);
   filesystem_descriptor_stat_t stat;
   filesystem_error_code_t error;
@@ -256,7 +325,7 @@ static int file_seek_end(file_t *file) {
     translate_error(&error);
     return -1;
   }
-  file->offset = (off_t)stat.size;
+  *size = (off_t)stat.size;
   return 0;
 }
 
@@ -279,10 +348,11 @@ static off_t file_seek(void *data, off_t offset, int whence) {
   }
 #endif
 
-  // If this file is in append mode, reset our knowledge of the current cursor
-  // to the current end of the file.
-  if ((file->oflag & O_APPEND) && file_seek_end(file) < 0)
+  // Ensure `file->offset` is an actual byte count, handling O_APPEND writes
+  // that may have previously happened.
+  if (file_resolve_offset(file) < 0)
     return -1;
+  off_t cur = file->offset;
 
   off_t result;
   switch (whence) {
@@ -290,14 +360,13 @@ static off_t file_seek(void *data, off_t offset, int whence) {
     result = offset;
     break;
   case SEEK_CUR:
-    result = file->offset + offset;
+    result = cur + offset;
     break;
   case SEEK_END: {
-    // If we're in append mode we already reset to the end, but if we're not
-    // in append mode then do the reset to the end here.
-    if (!(file->oflag & O_APPEND) && file_seek_end(file) < 0)
+    off_t end;
+    if (file_size(file, &end) < 0)
       return -1;
-    result = file->offset + offset;
+    result = end + offset;
     break;
   }
   default:
@@ -364,6 +433,23 @@ static int file_fcntl_setfl(void *data, int flags) {
   defer STRONG_UNLOCK(file->lock);
 
   flags &= O_NONBLOCK | O_APPEND;
+
+  // The write stream, if open, was created in either append or positional
+  // mode based on the old value of `O_APPEND`. If that's changing then the
+  // stream needs to be closed so the next write opens one in the new mode.
+  if ((file->oflag ^ flags) & O_APPEND) {
+#ifndef __wasip2__
+    // See `file_seek` for why this is disallowed.
+    if (wasip3_io_state_blocked(&file->write)) {
+      errno = EOPNOTSUPP;
+      return -1;
+    }
+#endif
+    if (file_resolve_offset(file) < 0)
+      return -1;
+    file_close_write_stream(file);
+  }
+
   file->oflag = (file->oflag & ~(O_NONBLOCK | O_APPEND)) | flags;
   return 0;
 }

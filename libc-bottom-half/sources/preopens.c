@@ -18,13 +18,15 @@
 #ifdef __wasip1__
 #include <wasi/waffle_posix.h>
 #endif
+#include <wasi/report-error.h>
 
-#ifndef __wasip1__
+#if defined(__wasip2__) || defined(__wasip3__)
 #include <wasi/descriptor_table.h>
 #include <wasi/file.h>
 #include <wasi/file_utils.h>
 #endif
 
+#if defined(__wasip1__) || defined(__wasip2__) || defined(__wasip3__)
 /// Protect the preopen table during discovery, matching, registration and reset.
 #ifdef __wasm_atomics__
 DECLARE_STRONG_LOCK(__waffle_preopens_lock, __attribute__((__visibility__("hidden"))));
@@ -84,10 +86,8 @@ static void preopen_state_assert_open(const preopen_state_t *state) {
 
 static int preopen_state_initialize(preopen_state_t *state, preopen_t fd) {
   state->libc_fd = __wasilibc_add_file(fd, O_RDWR);
-  if (state->libc_fd < 0) {
-    filesystem_descriptor_drop_own(fd);
+  if (state->libc_fd < 0)
     return -1;
-  }
   return 0;
 }
 
@@ -243,19 +243,6 @@ int __wasilibc_register_preopened_fd(int fd, const char *prefix) {
 }
 #endif
 
-// See the documentation in libc-find-relpath.h.
-int __wasilibc_find_relpath(const char *path, const char **abs_prefix,
-                            char **relative_path, size_t relative_path_len) {
-  // If `chdir` is linked, whose object file defines this symbol, then we
-  // call that. Otherwise if the program can't `chdir` then `path` is
-  // absolute (or relative to the root dir), so we delegate to `find_abspath`
-  if (__wasilibc_find_relpath_alloc)
-    return __wasilibc_find_relpath_alloc(path, abs_prefix, relative_path,
-                                         &relative_path_len, 0);
-  return __wasilibc_find_abspath(path, abs_prefix,
-                                 (const char **)relative_path);
-}
-
 // Search newest first so equal-length matches keep the latest registration.
 // The returned relative name borrows the input, never the preopen table.
 static int match_locked(const char *path, const char **prefix,
@@ -336,8 +323,10 @@ int __wasilibc_resolve_paths(struct __wasilibc_path *first,
   // No name lookup or preopen discovery for a kernel-relative operand.
   if ((a || b) && __waffle_cwd_route() == __WAFFLE_CWD_KERNEL)
     a = b = NULL;
-#endif
   if ((a || b) && __wasilibc_absolutize && __wasilibc_absolutize(a, b))
+#else
+  if ((a || b) && __wasilibc_absolutize(a, b))
+#endif
     return -1;
 
   // Absolute names ignore the supplied dirfd. Explicit relative dirfds and
@@ -434,6 +423,9 @@ void __wasilibc_populate_preopens(void) {
     if (r != 0)
       goto software;
   }
+  // Names are freed above; descriptors now belong to the table.
+  if (preopens.len > 0)
+    free(preopens.ptr);
 
 #else
 #error "Unknown WASI version"
@@ -477,3 +469,14 @@ void __wasilibc_reset_preopens(void) {
 
   STRONG_UNLOCK(lock);
 }
+#elif defined(__webp2__)
+void __wasilibc_populate_preopens(void) {
+  WASILIBC_LOG_UNSUPPORTED("__wasilibc_populate_preopens");
+}
+
+void __wasilibc_reset_preopens(void) {
+  WASILIBC_LOG_UNSUPPORTED("__wasilibc_reset_preopens");
+}
+#else
+#error "Unknown WASI version"
+#endif

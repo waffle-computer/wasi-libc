@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 env:
-  WASI_SDK_VERSION: "34.0"
-  WASI_SDK_SHA256: "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4"
+  WASI_SDK_VERSION: "35.0"
+  WASI_SDK_SHA256: "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72"
 
 jobs:
   release:
@@ -39,21 +39,21 @@ jobs:
       - name: Install ninja-build
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
 
-      - name: Restore pinned wasi-sdk 34.0
+      - name: Restore pinned wasi-sdk 35.0
         id: sdk
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/wasi-sdk-34.0-x86_64-linux
-          key: ${{ runner.os }}-wasi-sdk-34-${{ env.WASI_SDK_SHA256 }}
+          path: ${{ runner.temp }}/wasi-sdk-35.0-x86_64-linux
+          key: ${{ runner.os }}-wasi-sdk-35-${{ env.WASI_SDK_SHA256 }}
 
-      - name: Download pinned wasi-sdk 34.0
+      - name: Download pinned wasi-sdk 35.0
         if: steps.sdk.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          gh release download wasi-sdk-34 --repo WebAssembly/wasi-sdk --pattern wasi-sdk-34.0-x86_64-linux.tar.gz --output wasi-sdk.tar.gz
+          gh release download wasi-sdk-35 --repo WebAssembly/wasi-sdk --pattern wasi-sdk-35.0-x86_64-linux.tar.gz --output wasi-sdk.tar.gz
           printf '%s  %s\n' "$WASI_SDK_SHA256" wasi-sdk.tar.gz | sha256sum --check --status
           tar -xzf wasi-sdk.tar.gz
           rm -f wasi-sdk.tar.gz
@@ -64,7 +64,7 @@ jobs:
 
       - name: Build deterministic release assets & verify two-directory reproducibility
         env:
-          WASI_SDK_PATH: ${{ runner.temp }}/wasi-sdk-34.0-x86_64-linux
+          WASI_SDK_PATH: ${{ runner.temp }}/wasi-sdk-35.0-x86_64-linux
           WASI_LIBC_SCRATCH_ROOT: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -101,7 +101,7 @@ jobs:
           gh release create "$tag" \
             --verify-tag \
             --title "$tag" \
-            --notes "Deterministic Waffle \`wasm32-wasip1\` and \`wasm32-wasip1-threads\` C and C++ sysroots and corresponding fork source built from commit \`${GITHUB_SHA}\` with \`wasi-sdk 34.0\` (upstream \`wasi-libc\` base \`2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13\`)." \
+            --notes "Deterministic Waffle \`wasm32-wasip1\` and \`wasm32-wasip1-threads\` C and C++ sysroots and corresponding fork source built from commit \`${GITHUB_SHA}\` with \`wasi-sdk 35.0\` (upstream \`wasi-libc\` base \`1b72a152edb329d7b8400d03d5db85ede3dd13ac\`)." \
             "$out"/waffle-sysroot-"${tag}"-*.tar.gz \
             "$out"/waffle-sysroot-"${tag}"-*-manifest.json \
             "$out"/waffle-cxx-sysroot-"${tag}"-*.tar.gz \

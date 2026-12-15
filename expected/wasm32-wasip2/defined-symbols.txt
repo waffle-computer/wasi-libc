@@ -35,6 +35,7 @@ __ctype_tolower_loc
 __ctype_toupper_loc
 __cxa_atexit
 __cxa_finalize
+__daylight
 __default_guardsize
 __default_stacksize
 __des_setkey
@@ -277,6 +278,7 @@ __tanl
 __testcancel
 __timedwait
 __timedwait_cp
+__timezone
 __tl_lock
 __tl_unlock
 __tm_to_secs
@@ -294,6 +296,8 @@ __tre_mem_alloc_impl
 __tre_mem_destroy
 __tre_mem_new_impl
 __tsearch_balance
+__tzname
+__tzname_to_isdst
 __uflow
 __unlist_locked_file
 __unlock
@@ -309,6 +313,7 @@ __wasilibc_add_file
 __wasilibc_add_tcp_socket
 __wasilibc_add_udp_socket
 __wasilibc_cwd
+__wasilibc_cwd_mallocd
 __wasilibc_deinitialize_environ
 __wasilibc_descriptor_deallocate
 __wasilibc_dttoif
@@ -355,8 +360,11 @@ __wasilibc_random
 __wasilibc_read
 __wasilibc_rename_newat
 __wasilibc_rename_oldat
+__wasilibc_report_error
+__wasilibc_report_errorf
 __wasilibc_reset_preopens
 __wasilibc_rmdirat
+__wasilibc_set_stream_errno
 __wasilibc_setsockopt_timeout
 __wasilibc_sockaddr_to_wasi
 __wasilibc_sockaddr_validate
@@ -364,7 +372,11 @@ __wasilibc_stat
 __wasilibc_tell
 __wasilibc_unlinkat
 __wasilibc_unspecified_addr
+__wasilibc_utf8_abort_current
+__wasilibc_utf8_reset
+__wasilibc_utf8_write
 __wasilibc_utimens
+__wasilibc_validate_utf8
 __wasilibc_wasi_family_to_libc
 __wasilibc_wasi_to_sockaddr
 __wasilibc_write
@@ -541,6 +553,7 @@ ctanhl
 ctanl
 ctime
 ctime_r
+daylight
 descriptor_table_clear
 descriptor_table_dup
 descriptor_table_get
@@ -1460,6 +1473,7 @@ time
 timegm
 times
 timespec_get
+timezone
 toascii
 tolower
 tolower_l
@@ -1478,6 +1492,8 @@ truncl
 tsearch
 tss_get
 twalk
+tzname
+tzset
 udp_borrow_incoming_datagram_stream
 udp_borrow_outgoing_datagram_stream
 udp_borrow_udp_socket

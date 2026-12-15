@@ -1,7 +1,8 @@
 # Shared by the C and C++ sysroot builders.
-readonly sdk=${WASI_SDK_PATH:-/work/cache/wasi-sdk-34.0-x86_64-linux}
-readonly wasi_sdk_version=34.0
-readonly wasi_sdk_libc_rev=2e6fb9d8ee0c
+readonly wasi_sdk_version=35.0
+readonly wasi_sdk_build_version=35.0+m
+readonly sdk=${WASI_SDK_PATH:-/work/cache/wasi-sdk-$wasi_sdk_version-x86_64-linux}
+readonly wasi_sdk_libc_rev=1b72a152edb3
 
 if [[ -n "${WASI_LIBC_SCRATCH_ROOT:-}" ]]; then
   readonly scratch=$WASI_LIBC_SCRATCH_ROOT
@@ -23,9 +24,9 @@ check_sysroot_build() {
     echo "Output directory already exists: $output" >&2
     exit 1
   fi
-  if [[ ! -x "$sdk/bin/clang" ]] || ! grep -Fxq "$wasi_sdk_version" "$sdk/VERSION" ||
+  if [[ ! -x "$sdk/bin/clang" || $(head -n 1 "$sdk/VERSION") != "$wasi_sdk_build_version" ]] ||
       ! grep -Fxq "wasi-libc: $wasi_sdk_libc_rev" "$sdk/VERSION"; then
-    echo "WASI_SDK_PATH must name wasi-sdk $wasi_sdk_version with wasi-libc $wasi_sdk_libc_rev" >&2
+    echo "WASI_SDK_PATH must name wasi-sdk $wasi_sdk_build_version with wasi-libc $wasi_sdk_libc_rev" >&2
     exit 1
   fi
   local tool

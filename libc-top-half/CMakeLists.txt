@@ -148,6 +148,11 @@ list(REMOVE_ITEM globbed_headers
 )
 
 # Waffle installs netdb.h on p1; its resolver is in waffle-sockets.o.
+if(WEB STREQUAL "p2")
+  list(REMOVE_ITEM globbed_headers
+    musl/include/netdb.h
+  )
+endif()
 
 foreach(header ${globbed_headers})
   if(${header} MATCHES "^musl/include/")
@@ -495,10 +500,12 @@ list(APPEND top_half_sources
   musl/src/process/posix_spawn_file_actions_init.c
 )
 
-list(APPEND top_half_sources
-  musl/src/network/gai_strerror.c
-  musl/src/network/hstrerror.c
-)
+if (NOT WEB STREQUAL "p2")
+  list(APPEND top_half_sources
+    musl/src/network/gai_strerror.c
+    musl/src/network/hstrerror.c
+  )
+endif()
 
 # Waffle: the rest of <netdb.h> on Preview 1. musl's protocol table, herror
 # and its empty host, network and service enumerations need no kernel. The

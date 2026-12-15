@@ -21,10 +21,16 @@ static inline void __wasilibc_path_release(struct __wasilibc_path *path) {
       __attribute__((cleanup(__wasilibc_path_release))) = {.fd = (dirfd),      \
                                                            .name = (path)}
 
-// A plain link without chdir treats relative names as rooted at "/".
-__attribute__((__weak__)) int
-__wasilibc_absolutize(struct __wasilibc_path *first,
-                      struct __wasilibc_path *second);
+// Only Preview 1 can omit cwd handling in a stock open-only link.
+#ifdef __wasip1__
+__attribute__((__weak__))
+#endif
+int __wasilibc_absolutize(struct __wasilibc_path *first,
+                          struct __wasilibc_path *second);
+
+int __wasilibc_find_preopen(const char *path, const char **borrowed,
+                            char **owned, char **relative, size_t *capacity,
+                            int can_realloc);
 
 int __wasilibc_resolve_paths(struct __wasilibc_path *first,
                              struct __wasilibc_path *second);

@@ -87,7 +87,7 @@ __wasilibc_cmsg_nxthdr(const struct msghdr *__msg, const struct cmsghdr *__cmsg)
 
 #define SO_RCVTIMEO 20
 #define SO_SNDTIMEO 21
-#elif defined(__wasip2__) || defined(__wasip3__)
+#elif defined(__wasip2__) || defined(__wasip3__) || defined(__webp2__)
 #define MSG_DONTWAIT 0x0040
 #define MSG_NOSIGNAL 0x4000
 #define MSG_PEEK 0x0002

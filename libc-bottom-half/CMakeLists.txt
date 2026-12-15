@@ -34,6 +34,10 @@ if (NOT (WASI STREQUAL "p3"))
   list(REMOVE_ITEM globbed_headers headers/public/wasi/__generated_wasip3.h)
 endif()
 
+if (NOT (WEB STREQUAL "p2"))
+  list(REMOVE_ITEM globbed_headers headers/public/wasi/__generated_webp2.h)
+endif()
+
 foreach(header ${globbed_headers})
   string(REPLACE "headers/public/" "" dst ${header})
   add_sysroot_header(${header} ${dst})
@@ -53,6 +57,7 @@ endforeach()
 # =============================================================================
 # building bottom-half sources
 #
+
 set(bottom_half_sources
   cloudlibc/src/libc/dirent/closedir.c
   cloudlibc/src/libc/dirent/dirfd.c
@@ -116,6 +121,7 @@ set(bottom_half_sources
   sources/__wasilibc_initialize_environ.c
   sources/__wasilibc_random.c
   sources/__wasilibc_real.c
+  sources/__wasilibc_report_error.c
   sources/__wasilibc_rmdirat.c
   sources/__wasilibc_tell.c
   sources/__wasilibc_unlinkat.c
@@ -138,6 +144,7 @@ set(bottom_half_sources
   sources/reallocarray.c
   sources/sbrk.c
   sources/truncate.c
+  sources/utf8.c
   sources/waffle-abort.c
   sources/waffle-signal-dispatch.c
   sources/waffle-signal-ops.c
@@ -172,22 +179,28 @@ else()
     sources/bind.c
     sources/connect.c
     sources/descriptor_table.c
+    sources/file_utils.c
     sources/getsockpeername.c
     sources/listen.c
-    sources/file_utils.c
-    sources/file.c
     sources/recv.c
     sources/send.c
     sources/shutdown.c
     sources/socket.c
-    sources/sockets_utils.c
     sources/sockopt.c
-    sources/tcp.c
-    sources/udp.c
-    sources/netdb.c
   )
 endif()
 
+if (WASI STREQUAL "p2" OR WASI STREQUAL "p3")
+  list(APPEND bottom_half_sources
+    sources/file.c
+    sources/netdb.c
+    sources/sockets_utils.c
+    sources/tcp.c
+    sources/udp.c
+  )
+endif()
+
+# wasip2-specific
 if(WASI STREQUAL "p2")
   list(APPEND bottom_half_sources
     sources/wasip2.c
@@ -195,6 +208,7 @@ if(WASI STREQUAL "p2")
   )
 endif()
 
+# wasip3-specific
 if (WASI STREQUAL "p3")
   list(APPEND bottom_half_sources
     sources/wasip3.c
@@ -217,9 +231,20 @@ if (WASI STREQUAL "p1")
   )
 endif()
 
+# webp2-specific
+if (WEB STREQUAL "p2")
+  list(APPEND bottom_half_sources
+    sources/webp2.c
+    sources/webp2_stdio.c
+  )
+endif()
+
 if (HAVE_WASM_LIBCALL_THREAD_CONTEXT)
-  list(APPEND bottom_half_sources sources/__wasm_task_hook.S
-    sources/wasip3_tls.c)
+  list(APPEND bottom_half_sources
+    sources/__wasm_task_hook.S
+    sources/wasip3_tls.c
+    sources/task_context.c
+  )
 endif()
 
 # Don't export symbols of generated code in shared libraries, so specifically
@@ -227,6 +252,8 @@ endif()
 set_source_files_properties(sources/wasip2.c PROPERTIES
   COMPILE_OPTIONS -fvisibility=hidden)
 set_source_files_properties(sources/wasip3.c PROPERTIES
+  COMPILE_OPTIONS -fvisibility=hidden)
+set_source_files_properties(sources/webp2.c PROPERTIES
   COMPILE_OPTIONS -fvisibility=hidden)
 set_source_files_properties(sources/waffle-signal-ops.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
@@ -251,8 +278,10 @@ endforeach()
 # Clang will link by default based on compiler flags. These are compiled into
 # "object libraries" with CMake and then they're copied into the final location
 # with adjustments based on WASI versions.
-foreach(file crt/crt1-command.c
-             crt/crt1-reactor.c)
+
+set(crt_sources crt/crt1-reactor.c crt/crt1-command.c)
+
+foreach(file ${crt_sources})
   cmake_path(GET file STEM stem)
   add_library(${stem} OBJECT ${file})
   clang_format_target(${stem})
@@ -272,7 +301,7 @@ add_custom_command(
 )
 
 if (WASI STREQUAL "p1")
-  # wasip1: crt1-command.o is a straight copy of what CMake produces
+  # crt1-command.o is a straight copy of what CMake produces
   add_custom_command(
     OUTPUT ${crt_sysroot}/crt1-command.o
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:crt1-command> ${crt_sysroot}/crt1-command.o
@@ -361,9 +390,14 @@ if (WASI STREQUAL "p1")
 else()
   set(waffle_startup_objects)
   if (WASI STREQUAL "p2")
+    set(witdir wasi/p2/wit)
     set(world wasi:cli/command@${wasip2-version})
   elseif (WASI STREQUAL "p3")
+    set(witdir wasi/p3/wit)
     set(world wasi:cli/command@${wasip3-version})
+  elseif (WEB STREQUAL "p2")
+    set(witdir web/p2/wit)
+    set(world command)
   else()
     message(FATAL_ERROR "Unknown WASI version: ${WASI}")
   endif()
@@ -390,7 +424,7 @@ else()
     OUTPUT ${crt_sysroot}/crt1-command.o
     COMMAND
       ${wasm_tools} component embed
-        ${CMAKE_SOURCE_DIR}/wasi/${WASI}/wit
+        ${CMAKE_SOURCE_DIR}/${witdir}
         $<TARGET_OBJECTS:crt1-command>
         --world ${world}
         -o ${crt_sysroot}/crt1-command.o
@@ -406,11 +440,11 @@ add_custom_command(
   DEPENDS ${crt_sysroot}/crt1-command.o
 )
 
-add_custom_target(sysroot-startup-objects
-  DEPENDS
-    ${crt_sysroot}/crt1-reactor.o
-    ${crt_sysroot}/crt1-command.o
-    ${crt_sysroot}/crt1.o
-    ${waffle_startup_objects}
+set(startup_objects
+  ${crt_sysroot}/crt1-reactor.o
+  ${crt_sysroot}/crt1-command.o
+  ${crt_sysroot}/crt1.o
+  ${waffle_startup_objects}
 )
+add_custom_target(sysroot-startup-objects DEPENDS ${startup_objects})
 add_dependencies(sysroot sysroot-startup-objects)

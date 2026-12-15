@@ -89,6 +89,7 @@ extern WAFFLE_WEAK_HIDDEN volatile int __locale_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_atexit_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_at_quick_exit_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_random_lock;
+extern WAFFLE_WEAK_HIDDEN volatile int __waffle_tz_lock;
 extern __attribute__((__weak__)) volatile int __wasilibc_cwd_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_preopens_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_mman_lock;
@@ -120,48 +121,35 @@ hidden void __waffle_fork_on_longjmp(void *target_frame) {
     fork_guard_frame = 0;
 }
 
+// Acquire in this order, then release or reset in reverse. In particular,
+// tzset may allocate while holding the timezone lock, so dlmalloc comes last.
+static volatile int *const blocking_words[] = {
+  &__locale_lock,
+  &__waffle_atexit_lock,
+  &__waffle_at_quick_exit_lock,
+  &__waffle_random_lock,
+  &__waffle_tz_lock,
+  &__wasilibc_cwd_lock,
+  &__waffle_preopens_lock,
+  &__waffle_mman_lock,
+};
+static const size_t word_count = sizeof blocking_words / sizeof blocking_words[0];
+
 static void lock_blocking_words(void) {
-  volatile int *const words[] = {
-    &__locale_lock,
-    &__waffle_atexit_lock,
-    &__waffle_at_quick_exit_lock,
-    &__waffle_random_lock,
-    &__wasilibc_cwd_lock,
-    &__waffle_preopens_lock,
-    &__waffle_mman_lock,
-  };
-  for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
-    if (words[i]) __lock(words[i]);
+  for (size_t i = 0; i < word_count; i++) {
+    if (blocking_words[i]) __lock(blocking_words[i]);
   }
 }
 
 static void unlock_blocking_words(void) {
-  volatile int *const words[] = {
-    &__locale_lock,
-    &__waffle_atexit_lock,
-    &__waffle_at_quick_exit_lock,
-    &__waffle_random_lock,
-    &__wasilibc_cwd_lock,
-    &__waffle_preopens_lock,
-    &__waffle_mman_lock,
-  };
-  for (size_t i = sizeof words / sizeof words[0]; i > 0; i--) {
-    if (words[i - 1]) __unlock(words[i - 1]);
+  for (size_t i = word_count; i > 0; i--) {
+    if (blocking_words[i - 1]) __unlock(blocking_words[i - 1]);
   }
 }
 
 static void reset_blocking_words(void) {
-  volatile int *const words[] = {
-    &__locale_lock,
-    &__waffle_atexit_lock,
-    &__waffle_at_quick_exit_lock,
-    &__waffle_random_lock,
-    &__wasilibc_cwd_lock,
-    &__waffle_preopens_lock,
-    &__waffle_mman_lock,
-  };
-  for (size_t i = sizeof words / sizeof words[0]; i > 0; i--) {
-    if (words[i - 1]) a_store(words[i - 1], 0);
+  for (size_t i = word_count; i > 0; i--) {
+    if (blocking_words[i - 1]) a_store(blocking_words[i - 1], 0);
   }
 }
 

@@ -9,7 +9,7 @@ set -euo pipefail
 
 readonly repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$repo/scripts/sysroot-common.sh"
-readonly upstream_revision=2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13
+readonly upstream_revision=1b72a152edb329d7b8400d03d5db85ede3dd13ac
 target_triple=wasm32-wasip1
 
 required_sysroot_outputs() {
@@ -205,7 +205,7 @@ cmake -S "$repo" -B "$work/build" -G Ninja \
   -DCMAKE_C_ARCHIVE_CREATE="<CMAKE_AR> --format=gnu qcD <TARGET> <OBJECTS>" \
   -DCMAKE_C_ARCHIVE_FINISH="<CMAKE_RANLIB> -D <TARGET>" \
   -DTARGET_TRIPLE="$target_triple" \
-  -DWASI_SDK_VERSION="$wasi_sdk_version" \
+  -DWASI_SDK_VERSION="$wasi_sdk_build_version" \
   -DBUILD_SHARED=OFF \
   -DBUILD_TESTS=OFF
 
