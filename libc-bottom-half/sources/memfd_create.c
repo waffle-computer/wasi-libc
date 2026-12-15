@@ -14,7 +14,9 @@ int memfd_create(const char *name, unsigned flags) {
     return -1;
   }
   size_t len = strnlen(name, MEMFD_NAME_MAX + 1);
-  if (len > MEMFD_NAME_MAX || (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING))) {
+  if (len > MEMFD_NAME_MAX ||
+      (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_HUGETLB |
+                 MFD_NOEXEC_SEAL | MFD_EXEC))) {
     errno = EINVAL;
     return -1;
   }

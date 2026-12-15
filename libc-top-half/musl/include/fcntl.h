@@ -140,6 +140,7 @@ int posix_fallocate(int, off_t, off_t);
 #define F_SEAL_GROW	0x0004
 #define F_SEAL_WRITE	0x0008
 #define F_SEAL_FUTURE_WRITE	0x0010
+#define F_SEAL_EXEC	0x0020
 
 #define F_GET_RW_HINT		1035
 #define F_SET_RW_HINT		1036

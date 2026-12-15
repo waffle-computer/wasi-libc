@@ -11,6 +11,7 @@ extern "C" {
 #include <fcntl.h>
 
 #define __NEED_sigset_t
+#define __NEED_struct_timespec
 
 #include <bits/alltypes.h>
 
@@ -72,6 +73,7 @@ int epoll_create1(int);
 int epoll_ctl(int, int, int, struct epoll_event *);
 int epoll_wait(int, struct epoll_event *, int, int);
 int epoll_pwait(int, struct epoll_event *, int, int, const sigset_t *);
+int epoll_pwait2(int, struct epoll_event *, int, const struct timespec *, const sigset_t *);
 
 
 #ifdef __cplusplus

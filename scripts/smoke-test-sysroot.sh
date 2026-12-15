@@ -3857,7 +3857,270 @@ if [[ -n "${WASMTIME:-}" ]]; then
     "$work/pid1-syscalls-behavior.wasm"
 fi
 
-# 11. Link closure: archives and opt-in objects resolve on their own, and headers declare only
+# 11. Linux event FDs (epoll, eventfd, timerfd, signalfd), POLLRDHUP, clocks, and sealed memfd.
+cat > "$work/linux-events-behavior.c" <<'EOF'
+#define _GNU_SOURCE
+#define _WASI_EMULATED_MMAN
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/signalfd.h>
+#include <sys/timerfd.h>
+#include <time.h>
+#include <wasi/api.h>
+
+_Static_assert(sizeof(struct epoll_event) == 16, "epoll_event size");
+_Static_assert(offsetof(struct epoll_event, events) == 0, "epoll_event.events");
+_Static_assert(offsetof(struct epoll_event, data) == 8, "epoll_event.data");
+_Static_assert(sizeof(struct signalfd_siginfo) == 128, "signalfd_siginfo size");
+_Static_assert(sizeof(struct itimerspec) == 32, "itimerspec size");
+_Static_assert(POLLRDHUP == 0x0400, "POLLRDHUP");
+_Static_assert(EPOLLRDHUP == 0x2000, "EPOLLRDHUP");
+_Static_assert(F_SEAL_EXEC == 0x0020, "F_SEAL_EXEC");
+_Static_assert(MFD_NOEXEC_SEAL == 0x0008U, "MFD_NOEXEC_SEAL");
+_Static_assert(MFD_EXEC == 0x0010U, "MFD_EXEC");
+
+struct test_raw_timespec {
+  int64_t tv_sec;
+  int32_t tv_nsec;
+  int32_t pad;
+};
+struct test_raw_itimerspec {
+  struct test_raw_timespec it_interval;
+  struct test_raw_timespec it_value;
+};
+
+static uint32_t last_efd_init;
+static int32_t last_efd_flags;
+int32_t __wrap___waffle_rp_eventfd(uint32_t initval, int32_t flags) {
+  last_efd_init = initval;
+  last_efd_flags = flags;
+  return 10;
+}
+
+static int32_t last_tfd_clock;
+static int32_t last_tfd_flags;
+int32_t __wrap___waffle_rp_timerfd_create(int32_t clockid, int32_t flags) {
+  last_tfd_clock = clockid;
+  last_tfd_flags = flags;
+  return 11;
+}
+
+static int32_t last_tfd_set_flags;
+static struct test_raw_itimerspec last_tfd_new;
+int32_t __wrap___waffle_rp_timerfd_settime(
+    int32_t fd, int32_t flags, const struct test_raw_itimerspec *new_val,
+    struct test_raw_itimerspec *old_val) {
+  assert(fd == 11);
+  last_tfd_set_flags = flags;
+  last_tfd_new = *new_val;
+  if (old_val) {
+    old_val->it_interval.tv_sec = 2;
+    old_val->it_interval.tv_nsec = 300;
+    old_val->it_value.tv_sec = 1;
+    old_val->it_value.tv_nsec = 400;
+  }
+  return 0;
+}
+
+int32_t __wrap___waffle_rp_timerfd_gettime(
+    int32_t fd, struct test_raw_itimerspec *curr) {
+  assert(fd == 11);
+  curr->it_interval.tv_sec = 5;
+  curr->it_interval.tv_nsec = 600;
+  curr->it_value.tv_sec = 7;
+  curr->it_value.tv_nsec = 800;
+  return 0;
+}
+
+static int32_t last_sfd_fd;
+static uint64_t last_sfd_mask;
+static int32_t last_sfd_flags;
+int32_t __wrap___waffle_rp_signalfd(int32_t fd, const uint64_t *mask,
+                                    int32_t flags) {
+  last_sfd_fd = fd;
+  last_sfd_mask = *mask;
+  last_sfd_flags = flags;
+  return 12;
+}
+
+static int32_t last_ep_create_flags;
+int32_t __wrap___waffle_rp_epoll_create1(int32_t flags) {
+  last_ep_create_flags = flags;
+  return 13;
+}
+
+static int32_t last_ep_op;
+static const struct epoll_event *last_ep_ev;
+int32_t __wrap___waffle_rp_epoll_ctl(int32_t epfd, int32_t op, int32_t fd,
+                                     const struct epoll_event *ev) {
+  assert(epfd == 13 && fd == 10);
+  last_ep_op = op;
+  last_ep_ev = ev;
+  return 0;
+}
+
+static int64_t last_ep_timeout_ns;
+static int last_ep_has_mask;
+static uint64_t last_ep_mask;
+int32_t __wrap___waffle_rp_epoll_pwait(int32_t epfd, struct epoll_event *events,
+                                       int32_t maxevents, int64_t timeout_ns,
+                                       const uint64_t *sigmask,
+                                       int32_t *out_count) {
+  assert(epfd == 13 && events != NULL && maxevents == 4);
+  last_ep_timeout_ns = timeout_ns;
+  last_ep_has_mask = sigmask != NULL;
+  last_ep_mask = sigmask ? *sigmask : 0;
+  events[0].events = EPOLLIN | EPOLLRDHUP;
+  events[0].data.u64 = 0x123456789abcdef0ULL;
+  *out_count = 1;
+  return 0;
+}
+
+static uint32_t last_memfd_flags;
+__wasi_errno_t __waffle_memfd_create_hook(const char *name, uint32_t len,
+                                          uint32_t flags, uint32_t *fd) {
+  assert(len == 3 && memcmp(name, "xkb", 3) == 0);
+  last_memfd_flags = flags;
+  *fd = 14;
+  return 0;
+}
+
+__wasi_eventtype_t __waffle_poll_fd_state_hook(void) { return 3; }
+
+static size_t last_poll_nsubs;
+static __wasi_eventtype_t last_poll_tags[4];
+__wasi_errno_t __wrap___wasi_poll_oneoff(const __wasi_subscription_t *in,
+                                         __wasi_event_t *out, size_t nsubs,
+                                         size_t *nevents) {
+  last_poll_nsubs = nsubs;
+  for (size_t i = 0; i < nsubs && i < 4; i++) last_poll_tags[i] = in[i].u.tag;
+  out[0].userdata = in[0].userdata;
+  out[0].error = 0;
+  out[0].type = in[0].u.tag;
+  out[0].fd_readwrite.nbytes = 0;
+  out[0].fd_readwrite.flags = (__wasi_eventrwflags_t)(0x8000 | 0x4000 | 0x0100);
+  *nevents = 1;
+  return 0;
+}
+
+int main(void) {
+  assert(eventfd(5, EFD_CLOEXEC | EFD_NONBLOCK | EFD_SEMAPHORE) == 10);
+  assert(last_efd_init == 5 && last_efd_flags == (1 | 2 | 4));
+  errno = 0;
+  assert(eventfd(0, 0x800) == -1 && errno == EINVAL);
+  errno = 0;
+  assert(eventfd_read(10, NULL) == -1 && errno == EFAULT);
+
+  assert(timerfd_create(CLOCK_REALTIME, 0) == 11 && last_tfd_clock == 0);
+  assert(timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC) == 11 &&
+         last_tfd_clock == 1 && last_tfd_flags == 1);
+  assert(timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK) == 11 &&
+         last_tfd_clock == 7 && last_tfd_flags == 2);
+  assert(timerfd_create(CLOCK_REALTIME_ALARM, 0) == 11 && last_tfd_clock == 8);
+  assert(timerfd_create(CLOCK_BOOTTIME_ALARM, 0) == 11 && last_tfd_clock == 9);
+  errno = 0;
+  assert(timerfd_create(NULL, 0) == -1 && errno == EINVAL);
+
+  struct itimerspec spec = {{3, 100}, {4, 200}};
+  struct itimerspec old = {0};
+  assert(timerfd_settime(11, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &spec,
+                         &old) == 0);
+  assert(last_tfd_set_flags == (1 | 2));
+  assert(last_tfd_new.it_interval.tv_sec == 3 &&
+         last_tfd_new.it_value.tv_nsec == 200);
+  assert(old.it_interval.tv_sec == 2 && old.it_value.tv_nsec == 400);
+  struct itimerspec cur = {0};
+  assert(timerfd_gettime(11, &cur) == 0);
+  assert(cur.it_interval.tv_sec == 5 && cur.it_value.tv_nsec == 800);
+
+  sigset_t mask;
+  sigemptyset(&mask);
+  sigaddset(&mask, SIGUSR1);
+  assert(signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK) == 12);
+  assert(last_sfd_fd == -1 && last_sfd_flags == (1 | 2));
+  assert(last_sfd_mask == (1ULL << (SIGUSR1 - 1)));
+  errno = 0;
+  assert(signalfd(-1, NULL, 0) == -1 && errno == EFAULT);
+
+  errno = 0;
+  assert(epoll_create(0) == -1 && errno == EINVAL);
+  assert(epoll_create(1) == 13 && last_ep_create_flags == 0);
+  assert(epoll_create1(EPOLL_CLOEXEC) == 13 && last_ep_create_flags == 1);
+  struct epoll_event ev = {.events = EPOLLIN | EPOLLET, .data = {.u64 = 77}};
+  assert(epoll_ctl(13, EPOLL_CTL_ADD, 10, &ev) == 0 &&
+         last_ep_op == EPOLL_CTL_ADD && last_ep_ev == &ev);
+  assert(epoll_ctl(13, EPOLL_CTL_DEL, 10, NULL) == 0 &&
+         last_ep_op == EPOLL_CTL_DEL && last_ep_ev == NULL);
+  errno = 0;
+  assert(epoll_ctl(13, EPOLL_CTL_ADD, 10, NULL) == -1 && errno == EFAULT);
+
+  struct epoll_event out[4];
+  assert(epoll_wait(13, out, 4, -1) == 1 && last_ep_timeout_ns == -1 &&
+         !last_ep_has_mask && out[0].events == (EPOLLIN | EPOLLRDHUP) &&
+         out[0].data.u64 == 0x123456789abcdef0ULL);
+  assert(epoll_pwait(13, out, 4, 25, &mask) == 1 &&
+         last_ep_timeout_ns == 25000000LL && last_ep_has_mask &&
+         last_ep_mask == (1ULL << (SIGUSR1 - 1)));
+  struct timespec ts = {1, 500};
+  assert(epoll_pwait2(13, out, 4, &ts, NULL) == 1 &&
+         last_ep_timeout_ns == 1000000500LL && !last_ep_has_mask);
+  struct timespec huge = {INT64_MAX / 1000, 0};
+  assert(epoll_pwait2(13, out, 4, &huge, NULL) == 1 &&
+         last_ep_timeout_ns == INT64_MAX);
+  struct timespec bad_ts = {0, 1000000000L};
+  errno = 0;
+  assert(epoll_pwait2(13, out, 4, &bad_ts, NULL) == -1 && errno == EINVAL);
+
+  assert(memfd_create("xkb", MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL) == 14);
+  assert(last_memfd_flags == (MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL));
+  assert(memfd_create("xkb", MFD_HUGETLB | MFD_EXEC) == 14);
+  errno = 0;
+  assert(memfd_create("xkb", 0x20U) == -1 && errno == EINVAL);
+
+  struct pollfd pfd = {.fd = 10, .events = POLLIN | POLLOUT | POLLRDHUP};
+  assert(poll(&pfd, 1, -1) == 1);
+  assert(last_poll_nsubs == 2 && last_poll_tags[0] == __WASI_EVENTTYPE_FD_READ &&
+         last_poll_tags[1] == __WASI_EVENTTYPE_FD_WRITE);
+  assert(pfd.revents == (POLLIN | POLLRDHUP));
+
+  pfd.events = POLLRDHUP;
+  pfd.revents = 0;
+  assert(poll(&pfd, 1, -1) == 1);
+  assert(last_poll_nsubs == 1 && last_poll_tags[0] == 4);
+  assert(pfd.revents == POLLRDHUP);
+
+  return 0;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+  -Wl,--wrap=__waffle_rp_eventfd \
+  -Wl,--wrap=__waffle_rp_timerfd_create \
+  -Wl,--wrap=__waffle_rp_timerfd_settime \
+  -Wl,--wrap=__waffle_rp_timerfd_gettime \
+  -Wl,--wrap=__waffle_rp_signalfd \
+  -Wl,--wrap=__waffle_rp_epoll_create1 \
+  -Wl,--wrap=__waffle_rp_epoll_ctl \
+  -Wl,--wrap=__waffle_rp_epoll_pwait \
+  -Wl,--wrap=__wasi_poll_oneoff \
+  "$work/linux-events-behavior.c" \
+  -o "$work/linux-events-behavior.wasm"
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y \
+    "$work/linux-events-behavior.wasm"
+fi
+
+# 12. Link closure: archives and opt-in objects resolve on their own, and headers declare only
 #     functions the sysroot defines.
 bash "$(dirname "${BASH_SOURCE[0]}")/check-sysroot-closure.sh" "$sysroot" "$target"
 

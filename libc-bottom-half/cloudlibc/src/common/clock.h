@@ -7,6 +7,9 @@
 
 #define CLOCKID_REALTIME 0
 #define CLOCKID_MONOTONIC 1
+#define CLOCKID_BOOTTIME 7
+#define CLOCKID_REALTIME_ALARM 8
+#define CLOCKID_BOOTTIME_ALARM 9
 
 // In this implementation we define clockid_t as a pointer type, so that
 // we can implement them as full objects. Right now we only use those

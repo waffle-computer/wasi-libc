@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <wasi/waffle_fork.h>
+#include <wasi/waffle_posix.h>
 
 #define WAFFLE_IMPORT(name) \
   __attribute__((__import_module__("runtime_proc"), __import_name__(#name)))
@@ -61,7 +62,8 @@ static int32_t check_fork_landing(int32_t rc) {
   return rc;
 }
 
-static uint64_t low_bits(const sigset_t *set) {
+__attribute__((__visibility__("hidden"))) uint64_t
+__waffle_pack_sigset(const sigset_t *set) {
   uint64_t bits;
   memcpy(&bits, set, sizeof bits);
   return bits;
@@ -109,7 +111,7 @@ int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info,
   struct waffle_raw_timespec raw_ts;
   if (timeout && pack_timeout(timeout, &raw_ts) < 0) return -1;
 
-  uint64_t bits = low_bits(set);
+  uint64_t bits = __waffle_pack_sigset(set);
   int32_t signo = 0;
   struct waffle_raw_siginfo raw_info;
   memset(&raw_info, 0, sizeof raw_info);

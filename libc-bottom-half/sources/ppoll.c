@@ -31,6 +31,8 @@ static short waffle_revents(__wasi_eventrwflags_t flags, short events) {
     revents |= POLLHUP;
   if ((flags & __WAFFLE_EVENTRWFLAGS_NVAL) != 0)
     revents |= POLLNVAL;
+  if ((flags & __WAFFLE_EVENTRWFLAGS_RDHUP) != 0)
+    revents |= POLLRDHUP;
   return revents & (events | POLLERR | POLLHUP | POLLNVAL);
 }
 
@@ -49,10 +51,24 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
     short events = pollfd->events & ~POLLPRI;
     bool created_events = false;
     if ((events & POLLRDNORM) != 0) {
+      // When POLLRDHUP is also requested, FD_READ already covers peer half-close
+      // and carries __WAFFLE_EVENTRWFLAGS_RDHUP, keeping <= 2 subs per pollfd.
       __wasi_subscription_t *subscription = &subscriptions[nsubscriptions++];
       *subscription = (__wasi_subscription_t){
           .userdata = (uintptr_t)pollfd,
           .u.tag = __WASI_EVENTTYPE_FD_READ,
+          .u.u.fd_read.file_descriptor = pollfd->fd,
+      };
+      created_events = true;
+    } else if ((events & POLLRDHUP) != 0) {
+      if (!__waffle_poll_fd_state_hook) {
+        errno = ENOSYS;
+        return -1;
+      }
+      __wasi_subscription_t *subscription = &subscriptions[nsubscriptions++];
+      *subscription = (__wasi_subscription_t){
+          .userdata = (uintptr_t)pollfd,
+          .u.tag = __WAFFLE_EVENTTYPE_FD_RDHUP,
           .u.u.fd_read.file_descriptor = pollfd->fd,
       };
       created_events = true;
@@ -128,7 +144,8 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
     const __wasi_event_t *event = &events[i];
     if (event->type == __WASI_EVENTTYPE_FD_READ ||
         event->type == __WASI_EVENTTYPE_FD_WRITE ||
-        event->type == __WAFFLE_EVENTTYPE_FD_STATE) {
+        event->type == __WAFFLE_EVENTTYPE_FD_STATE ||
+        event->type == __WAFFLE_EVENTTYPE_FD_RDHUP) {
       struct pollfd *pollfd = (struct pollfd *)(uintptr_t)event->userdata;
       __wasi_eventrwflags_t flags = event->fd_readwrite.flags;
       if ((flags & __WAFFLE_EVENTRWFLAGS_REVENTS) != 0) {

@@ -27,9 +27,6 @@ dn_expand waffle-sockets.o
 dn_skipname waffle-sockets.o
 err -
 errx -
-eventfd -
-eventfd_read -
-eventfd_write -
 execl waffle-process.o
 execle waffle-process.o
 execlp waffle-process.o

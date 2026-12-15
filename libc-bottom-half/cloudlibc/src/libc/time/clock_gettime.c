@@ -11,8 +11,18 @@
 
 int __clock_gettime(clockid_t clock_id, struct timespec *tp) {
 #if defined(__wasip1__)
+  if (clock_id == NULL) {
+    errno = EINVAL;
+    return -1;
+  }
+  __wasi_clockid_t wasi_id = (__wasi_clockid_t)clock_id->id;
+  if (clock_id->id == CLOCKID_BOOTTIME || clock_id->id == CLOCKID_BOOTTIME_ALARM) {
+    wasi_id = __WASI_CLOCKID_MONOTONIC;
+  } else if (clock_id->id == CLOCKID_REALTIME_ALARM) {
+    wasi_id = __WASI_CLOCKID_REALTIME;
+  }
   __wasi_timestamp_t ts;
-  __wasi_errno_t error = __wasi_clock_time_get(clock_id->id, 1, &ts);
+  __wasi_errno_t error = __wasi_clock_time_get(wasi_id, 1, &ts);
   if (error != 0) {
     errno = error;
     return -1;
