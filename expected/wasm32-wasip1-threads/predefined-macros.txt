@@ -3598,6 +3598,7 @@
 #define __wasi_libc_find_relpath_h 
 #define __wasi_libc_h 
 #define __wasi_libc_nocwd_h 
+#define __wasi_pthread_exit__ 1
 #define __wasi_sdk_major__ 34
 #define __wasi_sdk_version__ "34.0"
 #define __wasi_wasip1_h 

@@ -109,6 +109,9 @@ static _Thread_local uintptr_t fork_guard_frame;
 
 hidden void __waffle_fork_thread_return(void) {
   if (restored_child) _Exit(0);
+  // An exiting prepare handler abandons this fork before reservation.
+  // Cleanup handlers and TSD destructors may make their own fork calls.
+  fork_guard_frame = 0;
 }
 
 hidden void __waffle_fork_on_longjmp(void *target_frame) {

@@ -21,279 +21,10 @@ static void dummy_0()
 }
 weak_alias(dummy_0, __acquire_ptc);
 weak_alias(dummy_0, __release_ptc);
-weak_alias(dummy_0, __waffle_fork_thread_return);
-weak_alias(dummy_0, __pthread_tsd_run_dtors);
-weak_alias(dummy_0, __do_orphaned_stdio_locks);
 #ifdef __wasilibc_unmodified_upstream
 weak_alias(dummy_0, __dl_thread_cleanup);
 weak_alias(dummy_0, __membarrier_init);
 #endif
-
-static int tl_lock_count;
-static int tl_lock_waiters;
-
-void __tl_lock(void)
-{
-	int tid = __pthread_self()->tid;
-	int val = __thread_list_lock;
-	if (val == tid) {
-		tl_lock_count++;
-		return;
-	}
-	while ((val = a_cas(&__thread_list_lock, 0, tid)))
-		__wait(&__thread_list_lock, &tl_lock_waiters, val, 0);
-}
-
-void __tl_unlock(void)
-{
-	if (tl_lock_count) {
-		tl_lock_count--;
-		return;
-	}
-	a_store(&__thread_list_lock, 0);
-	if (tl_lock_waiters) __wake(&__thread_list_lock, 1, 0);
-}
-
-void __tl_sync(pthread_t td)
-{
-	a_barrier();
-	int val = __thread_list_lock;
-	if (!val) return;
-	__wait(&__thread_list_lock, &tl_lock_waiters, val, 0);
-	if (tl_lock_waiters) __wake(&__thread_list_lock, 1, 0);
-}
-
-#ifndef __wasilibc_unmodified_upstream
-static void *map_base_deferred_free;
-
-static void process_map_base_deferred_free()
-{
-	/* called with __tl_lock held */
-	free(map_base_deferred_free);
-	map_base_deferred_free = NULL;
-}
-
-#ifdef __wasm_atomics__
-static void repair_child_thread_state(void)
-{
-	pthread_t self = __pthread_self();
-
-	/* Discard copied lock, waiter and deferred-free state without waking
-	 * vanished peers or freeing vanished stacks. */
-	a_store(&__thread_list_lock, 0);
-	tl_lock_count = 0;
-	tl_lock_waiters = 0;
-	map_base_deferred_free = NULL;
-
-	/* Rebuild the singleton list while keeping caller TLS, stack, mapping,
-	 * errno, locale, TSD values, cancel settings and cleanup frames. Keep a
-	 * nonzero caller tid so inherited locks owned by parent main
-	 * (WASI_INITIAL_THREAD_TID) or vanished siblings never falsely match the
-	 * child leader, while caller-owned atfork mutexes keep matching. */
-	self->prev = self->next = self;
-	if (!self->tid) self->tid = WASI_INITIAL_THREAD_TID;
-	self->detach_state = DT_JOINABLE;
-	self->result = 0;
-	self->cancel = 0;
-	self->timer_id = 0;
-	self->killlock = 0;
-	self->robust_list.head = &self->robust_list.head;
-	self->robust_list.off = 0;
-	self->robust_list.pending = 0;
-	self->stdio_locks = 0;
-
-	/* Preserve libc.threaded as the completed first-thread setup flag. */
-	libc.threads_minus_1 = 0;
-	libc.need_locks = 0;
-}
-
-hidden void __waffle_tl_atfork(int who)
-{
-	if (who < 0) __tl_lock();
-	else if (who == 0) __tl_unlock();
-	else repair_child_thread_state();
-}
-#endif
-#endif
-
-#ifdef __wasilibc_unmodified_upstream
-_Noreturn void __pthread_exit(void *result)
-#else
-static void __pthread_exit(void *result)
-#endif
-{
-	pthread_t self = __pthread_self();
-	sigset_t set;
-
-	self->canceldisable = 1;
-	self->cancelasync = 0;
-	self->result = result;
-
-	while (self->cancelbuf) {
-		void (*f)(void *) = self->cancelbuf->__f;
-		void *x = self->cancelbuf->__x;
-		self->cancelbuf = self->cancelbuf->__next;
-		f(x);
-	}
-
-	__pthread_tsd_run_dtors();
-
-#ifdef __wasilibc_unmodified_upstream
-	__block_app_sigs(&set);
-#endif
-
-	/* This atomic potentially competes with a concurrent pthread_detach
-	 * call; the loser is responsible for freeing thread resources. */
-	int state = a_cas(&self->detach_state, DT_JOINABLE, DT_EXITING);
-
-	if (state==DT_DETACHED && self->map_base) {
-		/* Since __unmapself bypasses the normal munmap code path,
-		 * explicitly wait for vmlock holders first. This must be
-		 * done before any locks are taken, to avoid lock ordering
-		 * issues that could lead to deadlock. */
-#ifdef __wasilibc_unmodified_upstream
-		__vm_wait();
-#endif
-	}
-
-	/* Access to target the exiting thread with syscalls that use
-	 * its kernel tid is controlled by killlock. For detached threads,
-	 * any use past this point would have undefined behavior, but for
-	 * joinable threads it's a valid usage that must be handled.
-	 * Signals must be blocked since pthread_kill must be AS-safe. */
-	WEAK_LOCK(self->killlock);
-
-	/* The thread list lock must be AS-safe, and thus depends on
-	 * application signals being blocked above. */
-	__tl_lock();
-
-	/* If this is the only thread in the list, don't proceed with
-	 * termination of the thread, but restore the previous lock and
-	 * signal state to prepare for exit to call atexit handlers. */
-	if (self->next == self) {
-		__tl_unlock();
-		WEAK_UNLOCK(self->killlock);
-		self->detach_state = state;
-#ifdef __wasilibc_unmodified_upstream
-		__restore_sigs(&set);
-#endif
-		exit(0);
-	}
-
-	/* At this point we are committed to thread termination. */
-
-	/* After the kernel thread exits, its tid may be reused. Clear it
-	 * to prevent inadvertent use and inform functions that would use
-	 * it that it's no longer available. At this point the killlock
-	 * may be released, since functions that use it will consistently
-	 * see the thread as having exited. Release it now so that no
-	 * remaining locks (except thread list) are held if we end up
-	 * resetting need_locks below. */
-	self->tid = 0;
-	WEAK_UNLOCK(self->killlock);
-
-#ifdef __wasilibc_unmodified_upstream
-	/* Process robust list in userspace to handle non-pshared mutexes
-	 * and the detached thread case where the robust list head will
-	 * be invalid when the kernel would process it. */
-	__vm_lock();
-#endif
-	volatile void *volatile *rp;
-	while ((rp=self->robust_list.head) && rp != &self->robust_list.head) {
-		pthread_mutex_t *m = (void *)((char *)rp
-			- offsetof(pthread_mutex_t, _m_next));
-		int waiters = m->_m_waiters;
-		int priv = (m->_m_type & 128) ^ 128;
-		self->robust_list.pending = rp;
-		self->robust_list.head = *rp;
-		int cont = a_swap(&m->_m_lock, 0x40000000);
-		self->robust_list.pending = 0;
-		if (cont < 0 || waiters)
-			__wake(&m->_m_lock, 1, priv);
-	}
-#ifdef __wasilibc_unmodified_upstream
-	__vm_unlock();
-#endif
-
-	__do_orphaned_stdio_locks();
-#ifdef __wasilibc_unmodified_upstream
-	__dl_thread_cleanup();
-#endif
-
-	/* Last, unlink thread from the list. This change will not be visible
-	 * until the lock is released, which only happens after SYS_exit
-	 * has been called, via the exit futex address pointing at the lock.
-	 * This needs to happen after any possible calls to LOCK() that might
-	 * skip locking if process appears single-threaded. */
-	if (!--libc.threads_minus_1) libc.need_locks = -1;
-	self->next->prev = self->prev;
-	self->prev->next = self->next;
-	self->prev = self->next = self;
-
-#ifdef __wasilibc_unmodified_upstream
-	if (state==DT_DETACHED && self->map_base) {
-		/* Detached threads must block even implementation-internal
-		 * signals, since they will not have a stack in their last
-		 * moments of existence. */
-		__block_all_sigs(&set);
-
-		/* Robust list will no longer be valid, and was already
-		 * processed above, so unregister it with the kernel. */
-		if (self->robust_list.off)
-			__syscall(SYS_set_robust_list, 0, 3*sizeof(long));
-
-		/* The following call unmaps the thread's stack mapping
-		 * and then exits without touching the stack. */
-		__unmapself(self->map_base, self->map_size);
-	}
-#else
-	if (state==DT_DETACHED && self->map_base) {
-		/* As we use malloc/free which is considerably more complex
-		 * than mmap/munmap to call and can even require a valid
-		 * thread context, it's difficult to implement __unmapself.
-		 *
-		 * Here we take an alternative approach which simply defers
-		 * the deallocation. An obvious downside of this approach is
-		 * that it keeps the stack longer. (possibly forever.)
-		 * To avoid wasting too much memory, we only defer a single
-		 * item at most. */
-		process_map_base_deferred_free();
-		map_base_deferred_free = self->map_base;
-		// Can't use `exit()` here, because it is too high level
-		return;
-	}
-#endif
-
-	/* Wake any joiner. */
-	a_store(&self->detach_state, DT_EXITED);
-	__wake(&self->detach_state, 1, 1);
-
-#ifdef __wasilibc_unmodified_upstream
-	for (;;) __syscall(SYS_exit, 0);
-#else
-	// Can't use `exit()` here, because it is too high level
-
-	/* On Linux, the thread is created with CLONE_CHILD_CLEARTID,
-	 * and the lock (__thread_list_lock) will be unlocked by kernel when
-	 * this thread terminates.
-	 * See also set_tid_address(2)
-	 *
-	 * In WebAssembly, we leave it to wasi_thread_start instead.
-	 */
-#endif
-}
-
-void __do_cleanup_push(struct __ptcb *cb)
-{
-	struct pthread *self = __pthread_self();
-	cb->__next = self->cancelbuf;
-	self->cancelbuf = cb;
-}
-
-void __do_cleanup_pop(struct __ptcb *cb)
-{
-	__pthread_self()->cancelbuf = cb->__next;
-}
 
 struct start_args {
 #ifdef __wasilibc_unmodified_upstream
@@ -353,6 +84,14 @@ static int start_c11(void *p)
 void wasi_thread_start(int tid, void *p);
 hidden void *__dummy_reference = wasi_thread_start;
 
+/* Keep the weak definition beside its caller so creation alone never
+ * asks the archive index for the strong exception-handling wrapper. */
+static void default_call(void *(*start_func)(void *), void *start_arg)
+{
+	__pthread_exit_begin(start_func(start_arg));
+}
+weak_alias(default_call, __wasi_thread_start_call);
+
 hidden void __wasi_thread_start_C(int tid, void *p)
 {
 	struct start_args *args = p;
@@ -362,12 +101,8 @@ hidden void __wasi_thread_start_C(int tid, void *p)
 	// whichever thread (parent or child) reaches this point first can proceed
 	// without waiting.
 	atomic_store((atomic_int *) &(self->tid), tid);
-	// Execute the user's start function.
-	void *result = args->start_func(args->start_arg);
-	/* A restored caller is the child leader. It must leave before any
-	 * secondary teardown, including when this function is inlined. */
-	__waffle_fork_thread_return();
-	__pthread_exit(result);
+	__wasi_thread_start_call(args->start_func, args->start_arg);
+	__pthread_exit_finish();
 }
 #endif
 
@@ -506,7 +241,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 		 * Note: We can't perform a simple "handoff" becasue allocation
 		 * sizes might be different. (eg. the stack size might differ) */
 		__tl_lock();
-		process_map_base_deferred_free();
+		__pthread_drain_deferred_free();
 		__tl_unlock();
 		map = malloc(size);
 		if (!map) goto fail;
@@ -663,7 +398,4 @@ fail:
 	return EAGAIN;
 }
 
-#ifdef __wasilibc_unmodified_upstream
-weak_alias(__pthread_exit, pthread_exit);
-#endif
 weak_alias(__pthread_create, pthread_create);

@@ -577,11 +577,21 @@ if (TARGET_TRIPLE MATCHES "wasip1-threads")
   target_compile_options(waffle-pthread-names PRIVATE -fvisibility=default -fno-lto -ffunction-sections)
   sysroot_lib(waffle-pthread-names libwaffle-pthread-names.a)
 
+  # Only programs using pthread_exit extract the exception boundary.
+  set_source_files_properties(musl/src/thread/wasi-threads/pthread_exit_unwind.s
+    PROPERTIES COMPILE_OPTIONS "-mexception-handling;-mllvm;-wasm-use-legacy-eh=false")
+
+  # Resolve list locks before the weak fallbacks in pthread_key_create.c
+  # so creating a thread alone does not allocate a TSD array.
+  list(PREPEND top_half_sources musl/src/thread/wasi-threads/pthread_exit_core.c)
+
   # pthreads functions needed for actual thread support
   list(APPEND top_half_sources
     musl/src/thread/wasi-threads/futex.c
     musl/src/thread/wasi-threads/pthread_create.c
     musl/src/thread/wasi-threads/pthread_detach.c
+    musl/src/thread/wasi-threads/pthread_exit.c
+    musl/src/thread/wasi-threads/pthread_exit_unwind.s
     musl/src/thread/wasi-threads/pthread_join.c
     musl/src/thread/wasi-threads/wasi_thread_start.s
     musl/src/thread/wasi-threads/__wasilibc_busywait.c

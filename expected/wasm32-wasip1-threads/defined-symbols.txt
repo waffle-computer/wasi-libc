@@ -207,6 +207,10 @@ __progname
 __progname_full
 __pthread_cond_timedwait
 __pthread_create
+__pthread_drain_deferred_free
+__pthread_exit_begin
+__pthread_exit_finish
+__pthread_exit_throw
 __pthread_join
 __pthread_key_atfork
 __pthread_key_create
@@ -452,6 +456,7 @@ __wasi_sock_send
 __wasi_sock_shutdown
 __wasi_thread_spawn
 __wasi_thread_start_C
+__wasi_thread_start_call
 __wasilibc_absolutize
 __wasilibc_access
 __wasilibc_cwd
@@ -1290,6 +1295,7 @@ pthread_condattr_setpshared
 pthread_create
 pthread_detach
 pthread_equal
+pthread_exit
 pthread_getattr_np
 pthread_getcpuclockid
 pthread_getname_np

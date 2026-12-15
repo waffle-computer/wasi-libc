@@ -84,6 +84,10 @@ int __pthread_key_delete(pthread_key_t k)
 	return 0;
 }
 
+#ifdef __wasi_pthread_exit__
+weak hidden void __waffle_fork_thread_return(void);
+#endif
+
 void __pthread_tsd_run_dtors()
 {
 	pthread_t self = __pthread_self();
@@ -95,11 +99,14 @@ void __pthread_tsd_run_dtors()
 			void *val = self->tsd[i];
 			void (*dtor)(void *) = keys[i];
 			self->tsd[i] = 0;
-			if (val && dtor && dtor != nodtor) {
-				__pthread_rwlock_unlock(&key_lock);
-				dtor(val);
-				__pthread_rwlock_rdlock(&key_lock);
-			}
+			if (!val || !dtor || dtor == nodtor) continue;
+			__pthread_rwlock_unlock(&key_lock);
+			dtor(val);
+#ifdef __wasi_pthread_exit__
+			/* A child restored in the destructor must not retake key_lock. */
+			if (__waffle_fork_thread_return) __waffle_fork_thread_return();
+#endif
+			__pthread_rwlock_rdlock(&key_lock);
 		}
 		__pthread_rwlock_unlock(&key_lock);
 	}
