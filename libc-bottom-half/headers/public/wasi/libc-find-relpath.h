@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 
+#ifndef __webp2__
+
 /**
  * Look up the given `path`, relative to the cwd, in the preopened directory
  * map. If a suitable entry is found, then the file descriptor for that entry
@@ -57,19 +59,16 @@ int __wasilibc_find_abspath(const char *abspath,
  * `relative` as a malloc'd buffer that will be `realloc`'d to the appropriate
  * size to contain the relative path.
  *
- * Note that this is a weak symbol and if it's not defined you can use
- * `__wasilibc_find_relpath`. The weak-nature of this symbols means that if it's
- * not otherwise included in the compilation then `chdir` wasn't used an there's
- * no need for this symbol.
- *
  * See documentation on `__wasilibc_find_relpath` for more information.
  */
 int __wasilibc_find_relpath_alloc(const char *path, const char **abs,
                                   char **relative, size_t *relative_len,
-                                  int can_realloc) __attribute__((__weak__));
+                                  int can_realloc);
 
 #ifdef __cplusplus
 }
 #endif
+
+#endif // !__webp2__
 
 #endif

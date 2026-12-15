@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <wasi/api.h>
+#include <wasi/report-error.h>
 
 #ifndef __wasip1__
 #include <stddefer.h>
@@ -20,6 +21,15 @@
 
 int __wasilibc_nocwd_fstatat(int fd, const char *restrict path, struct stat *restrict buf,
                              int flag) {
+  if (path[0] == '\0') {
+    // With AT_EMPTY_PATH an empty path refers to fd itself; otherwise the
+    // WASI path-relative stat calls cannot resolve it, so reject as ENOENT.
+    if (flag & AT_EMPTY_PATH)
+      return fstat(fd, buf);
+    errno = ENOENT;
+    return -1;
+  }
+
 #if defined(__wasip1__)
   __wasi_lookupflags_t lookup_flags = 0;
   if ((flag & AT_SYMLINK_NOFOLLOW) == 0)
@@ -67,7 +77,7 @@ int __wasilibc_nocwd_fstatat(int fd, const char *restrict path, struct stat *res
   // Get the metadata hash for this file
   filesystem_metadata_hash_value_t metadata;
   filesystem_error_code_t error;
-  filesystem_path_flags_t path_flags = (flag | AT_SYMLINK_NOFOLLOW) ? 0
+  filesystem_path_flags_t path_flags = (flag & AT_SYMLINK_NOFOLLOW) ? 0
     : FILESYSTEM_PATH_FLAGS_SYMLINK_FOLLOW;
   if (!filesystem_method_descriptor_metadata_hash_at(file_handle,
                                                      path_flags,
@@ -98,6 +108,10 @@ int __wasilibc_nocwd_fstatat(int fd, const char *restrict path, struct stat *res
   // Convert the internal data to an external struct
   to_public_stat(&metadata, &internal_stat, buf);
   return 0;
+#elif defined(__webp2__)
+  WASILIBC_LOG_UNSUPPORTED("__wasilibc_nocwd_fstatat");
+  errno = ENOENT;
+  return -1;
 #else
 # error "Unsupported WASI version"
 #endif

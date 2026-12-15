@@ -18,7 +18,7 @@ set -euo pipefail
 
 readonly sysroot=${1:?Usage: check-sysroot-closure.sh SYSROOT_DIR [TARGET]}
 readonly target=${2:-wasm32-wasip1}
-readonly sdk=${WASI_SDK_PATH:-/work/cache/wasi-sdk-34.0-x86_64-linux}
+readonly sdk=${WASI_SDK_PATH:-/work/cache/wasi-sdk-35.0-x86_64-linux}
 readonly clang="$sdk/bin/clang"
 readonly nm="$sdk/bin/llvm-nm"
 readonly libdir="$sysroot/lib/$target"

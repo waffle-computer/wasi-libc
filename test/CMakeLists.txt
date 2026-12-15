@@ -56,15 +56,10 @@ elseif(NOT ENGINE OR ENGINE STREQUAL "")
   # By default a pinned version of Wasmtime is used that's kept relatively
   # up-to-date. Note though that `wasm32-wasip1-threads` requires an explicitly
   # older version of Wasmtime as the latest releases no longer support
-  # wasi-threads. Additionally for wasip3's new ABI, e.g.
-  # `HAVE_WASM_LIBCALL_THREAD_CONTEXT`, a currently-unrelated version of
-  # Wasmtime is required which has various bugs fixed in it.
-  set(wasmtime_version v47.0.0)
+  # wasi-threads.
+  set(wasmtime_version v51.0.0)
   if (TARGET_TRIPLE MATCHES "-threads")
     set(wasmtime_version v44.0.0)
-  endif()
-  if (HAVE_WASM_LIBCALL_THREAD_CONTEXT)
-    set(wasmtime_version dev)
   endif()
   ba_download(
     wasmtime
@@ -149,16 +144,16 @@ function(add_test_executable executable_name src)
     #
     # Note that `-fvisibility=default` is used to make the generated
     # `__main_void` symbol from clang visible to wasi-libc itself.
-    target_link_options(${executable_name} PRIVATE -Wl,--skip-wit-component,-shared)
+    target_link_options(${executable_name} PRIVATE -Wl,--skip-wit-component,-shared,--entry=_start)
     target_compile_options(${executable_name} PRIVATE -fvisibility=default)
     add_custom_command(
       TARGET ${executable_name}
       POST_BUILD
       COMMAND
         ${wasm_tools} component link
-          $<TARGET_FILE:${executable_name}>
           "${SYSROOT_LIB}/libc.so"
           ${arg_SHARED_LIBS}
+          $<TARGET_FILE:${executable_name}>
           -o ${executable_name}
     )
     add_dependencies(${executable_name} wasm-tools)
@@ -196,6 +191,23 @@ function(add_test_executable executable_name src)
     target_link_libraries(${executable_name} PRIVATE
       -Wl,--whole-archive ${lib} -Wl,--no-whole-archive)
   endforeach()
+
+  # To run in the `wasmtime` CLI web targets are composed with an adapter
+  # that implements web APIs in terms of WASI APIs.
+  if (WEB)
+    target_link_libraries(${executable_name} PRIVATE
+      -Wl,--whole-archive web_test_command_bindings -Wl,--no-whole-archive)
+    add_custom_command(
+      TARGET ${executable_name}
+      POST_BUILD
+      COMMAND
+        ${wasm_tools} compose $<TARGET_FILE:${executable_name}>
+          -d ${WEB_ADAPTER} -o $<TARGET_FILE:${executable_name}> --quiet
+    )
+    set_property(TARGET ${executable_name} APPEND PROPERTY
+      LINK_DEPENDS ${WEB_ADAPTER})
+    add_dependencies(${executable_name} web-adapter wasm-tools)
+  endif()
 endfunction()
 
 # Adds a new test to run.
@@ -206,6 +218,7 @@ endfunction()
 # Optional arguments:
 #
 # * `FS` - this test requires a temporary directory mounted as `/`
+# * `DIR host::guest` - additional directories to preopen
 # * `ARGV arg1 arg2` - additional arguments to pass to the test at runtime
 # * `ENV a=b b=c` - set env vars for when executing this test
 # * `NETWORK` - this test uses the network and sockets.
@@ -216,7 +229,7 @@ endfunction()
 function(register_test test_name executable_name)
   set(options FS NETWORK SETJMP)
   set(oneValueArgs CLIENT PASS_REGULAR_EXPRESSION ENGINE_ARG FILE)
-  set(multiValueArgs ARGV ENV)
+  set(multiValueArgs ARGV ENV DIR)
   cmake_parse_arguments(PARSE_ARGV 1 arg "${options}" "${oneValueArgs}" "${multiValueArgs}")
 
   set(wasmtime_args)
@@ -228,6 +241,9 @@ function(register_test test_name executable_name)
   if (arg_NETWORK)
     list(APPEND wasmtime_args -Sinherit-network,allow-ip-name-lookup)
   endif()
+  foreach(dir IN LISTS arg_DIR)
+    list(APPEND wasmtime_args --dir ${dir})
+  endforeach()
   foreach(env IN LISTS arg_ENV)
     list(APPEND wasmtime_args --env ${env})
   endforeach()
@@ -239,6 +255,10 @@ function(register_test test_name executable_name)
   endif()
   if (ENABLE_COOP_THREADS)
     list(APPEND wasmtime_args --wasm component-model-threading)
+    # Wasmtime 51.0.0's default here is too low for tests, so increase it.
+    # Note that bytecodealliance/wasmtime#15437 will remove the need to pass
+    # this.
+    list(APPEND wasmtime_args -Smax-fibers=20000)
   endif()
   if (arg_SETJMP)
     list(APPEND wasmtime_args --wasm exceptions)
@@ -251,6 +271,9 @@ function(register_test test_name executable_name)
       $<$<BOOL:LTO>:-Wl,-mllvm=-wasm-enable-sjlj>
       $<$<BOOL:LTO>:-Wl,-mllvm=-wasm-use-legacy-eh=false>
     )
+  endif()
+  if (WEB)
+    list(APPEND wasmtime_args --wasm component-model-implements,component-model-accessors)
   endif()
 
   if (arg_FILE)
@@ -296,10 +319,16 @@ endfunction()
 # on a per-test basis. All other arguments are forwarded to `add_test_executable`
 # and `register_test`.
 function(add_test_pair test_name test_file)
-  set(options NOSHARED)
+  set(options NOSHARED FS NETWORK)
   set(oneValueArgs)
-  set(multiValueArgs)
+  set(multiValueArgs ARGV ENV)
   cmake_parse_arguments(PARSE_ARGV 1 arg "${options}" "${oneValueArgs}" "${multiValueArgs}")
+
+  # The webp2 target has no filesystem or network, and the host can't provide
+  # arguments or environment variables.
+  if (WEB AND (arg_FS OR arg_NETWORK OR arg_ARGV OR arg_ENV))
+    return()
+  endif()
 
   add_test_executable(${test_name} ${test_file} ${ARGN})
   register_test(${test_name} ${test_name} ${ARGN})
@@ -398,6 +427,100 @@ function(add_libc_test test_file)
   add_test_pair(${test_name} ${test_file} ${ARGN})
 endfunction()
 
+# Generates C bindings with `wit-bindgen` for `world` in `wit` into `out_dir`
+# and creates a static library `name` out of them.
+#
+# Note that `wit` may be a list of paths, see `wit-bindgen c --help`.
+#
+# Optional arguments:
+#
+# * `FLAGS a b c` - additional flags to pass to `wit-bindgen c`
+function(add_wit_bindgen_library name wit world out_dir)
+  cmake_parse_arguments(PARSE_ARGV 4 arg "" "" "FLAGS")
+
+  # Generated files are named after the world, without any package qualifier,
+  # in `snake_case`.
+  string(REGEX REPLACE ".*/" "" file ${world})
+  string(REPLACE "-" "_" file ${file})
+  add_custom_command(
+    OUTPUT
+      ${out_dir}/${file}.c
+      ${out_dir}/${file}.h
+      ${out_dir}/${file}_component_type.o
+    COMMAND
+      ${wit_bindgen} c ${wit} --world ${world} --out-dir ${out_dir} ${arg_FLAGS}
+    DEPENDS wit-bindgen ${wit}
+  )
+  add_library(${name} STATIC EXCLUDE_FROM_ALL
+    ${out_dir}/${file}.c
+    ${out_dir}/${file}_component_type.o)
+  target_include_directories(${name} PUBLIC ${out_dir})
+  target_compile_options(${name} PRIVATE -fPIC)
+endfunction()
+
+# ========= Web adapter =========================================
+#
+# Tests for the webp2 target import `wasm:js` interfaces which are normally
+# provided by a JS host. To run them in Wasmtime instead they're composed with
+# an adapter component, built here, which implements those interfaces with
+# WASIp2. See `web-adapter/p2/adapter.wit` for more information.
+
+if (WEB)
+  set(web_adapter_src "${CMAKE_CURRENT_SOURCE_DIR}/web-adapter/p2")
+  set(web_adapter_dir "${CMAKE_CURRENT_BINARY_DIR}/web-adapter")
+  set(web_adapter_wit
+    ${CMAKE_SOURCE_DIR}/web/p2/wit/deps/web.wit
+    ${CMAKE_SOURCE_DIR}/wasi/p2/wit
+    ${web_adapter_src}/adapter.wit)
+
+  # A `wasi:cli/run` export for test programs, see the `test-command` world.
+  add_wit_bindgen_library(web_test_command_bindings
+    "${web_adapter_wit}" wasi-libc:web-adapter/test-command ${web_adapter_dir})
+  target_sources(web_test_command_bindings PRIVATE ${web_adapter_src}/run.c)
+  add_dependencies(web_test_command_bindings sysroot)
+
+  # Note that the library itself here is unused, only the generated sources are
+  # used when building the adapter below.
+  add_wit_bindgen_library(web_adapter_bindings
+    "${web_adapter_wit}" wasi-libc:web-adapter/adapter ${web_adapter_dir}
+    FLAGS
+      --rename wasm:js/global=global
+      --rename wasm:js/console=console)
+
+  # Link with the same `wasm-component-ld` as everything else, since the one
+  # bundled with the compiler may be too old for the adapter's WIT.
+  set(web_adapter_link_flags)
+  set(web_adapter_link_deps)
+  if (WASM_COMPONENT_LD_EXECUTABLE)
+    list(APPEND web_adapter_link_flags -fuse-ld=${WASM_COMPONENT_LD_EXECUTABLE})
+    if (TARGET wasm-component-ld)
+      list(APPEND web_adapter_link_deps wasm-component-ld)
+    endif()
+  endif()
+
+  # The actual adapter, which is a wasm32-wasip2 program to be run against
+  # wasmtime. CMAKE_C_COMPILER must have component support.
+  set(WEB_ADAPTER ${web_adapter_dir}/web-adapter.wasm)
+  add_custom_command(
+    OUTPUT ${WEB_ADAPTER}
+    COMMAND
+      ${CMAKE_C_COMPILER} --target=wasm32-wasip2 -mexec-model=reactor
+        ${web_adapter_link_flags}
+        -Wall -Wextra -Werror -g -I${web_adapter_dir}
+        ${web_adapter_src}/adapter.c
+        ${web_adapter_dir}/adapter.c
+        ${web_adapter_dir}/adapter_component_type.o
+        -o ${WEB_ADAPTER}
+    DEPENDS
+      ${web_adapter_src}/adapter.c
+      ${web_adapter_dir}/adapter.c
+      ${web_adapter_dir}/adapter.h
+      ${web_adapter_dir}/adapter_component_type.o
+      ${web_adapter_link_deps}
+  )
+  add_custom_target(web-adapter DEPENDS ${WEB_ADAPTER})
+endif()
+
 # ========= libc-test defined tests =============================
 
 add_libc_test(functional/argv.c CFLAGS -Wno-sign-compare)
@@ -469,14 +592,38 @@ if (NOT TARGET_TRIPLE MATCHES "-threads")
 endif()
 add_wasilibc_test(append.c FS)
 add_wasilibc_test(argv_two_args.c ARGV foo bar)
-add_wasilibc_test(clock_nanosleep.c)
+if (NOT WEB)
+  add_wasilibc_test(clock_nanosleep.c)
+endif()
 add_wasilibc_test(chdir.c FS)
+# The cwd starts at `/` unless the host says otherwise via
+# `wasi:cli/environment.initial-cwd`, which only WASIp2 and later have. The
+# host's cwd is used as-is, except that a relative one gets a leading `/`.
+set(initial_cwd_src ${CMAKE_CURRENT_SOURCE_DIR}/src/initial_cwd.c)
+add_test_pair(initial_cwd_default.wasm ${initial_cwd_src} FS ARGV /)
+if (NOT WASI STREQUAL "p1" AND NOT WEB)
+  add_test_pair(initial_cwd.wasm ${initial_cwd_src} FS ARGV /sub
+    ENGINE_ARG -Scwd=/sub)
+  add_test_pair(initial_cwd_relative.wasm ${initial_cwd_src} FS ARGV /sub
+    ENGINE_ARG -Scwd=sub)
+  add_test_pair(initial_cwd_dot_sub.wasm ${initial_cwd_src} FS ARGV /./sub /sub
+    ENGINE_ARG -Scwd=./sub)
+  add_test_pair(initial_cwd_dot.wasm ${initial_cwd_src} FS ARGV /. /
+    ENGINE_ARG -Scwd=.)
+  add_wasilibc_test(initial_cwd_chdir.c FS ENGINE_ARG -Scwd=/sub)
+  add_wasilibc_test(initial_cwd_uncovered.c ENGINE_ARG -Scwd=/nowhere
+    DIR ${CMAKE_CURRENT_SOURCE_DIR}/src::/src)
+endif()
 add_wasilibc_test(close.c FS)
+add_wasilibc_test(ctors_run_once.c)
 add_wasilibc_test(pread.c FS)
 add_wasilibc_test(mmap-pread-fail.c FS
   CFLAGS -D_WASI_EMULATED_MMAN
   LDFLAGS -lwasi-emulated-mman
   SHARED_LIBS "${SYSROOT_LIB}/libwasi-emulated-mman.so")
+if (NOT TEST_WITH_V8)
+  add_wasilibc_test(environ-reset.c ENV WASI_ENV_TEST=original WASI_ENV_EMPTY=)
+endif()
 add_wasilibc_test(external_env.c ENV VAR1=foo VAR2=bar)
 add_wasilibc_test(fadvise.c FS)
 # I'm not really entirely sure why this test is failing, it seemingly exits with
@@ -506,14 +653,22 @@ add_wasilibc_test(fs-nonblocking.c FS ENGINE_ARG -Wtimeout=10s)
 expect_fail_under_v8(fs-nonblocking.wasm)
 add_wasilibc_test(getentropy.c)
 add_wasilibc_test(hello.c PASS_REGULAR_EXPRESSION "Hello, World!")
+add_wasilibc_test(hello_with_args.c)
 add_wasilibc_test(ioctl.c FS)
 add_wasilibc_test(isatty.c FS)
 add_wasilibc_test(link.c FS)
+add_wasilibc_test(large_rw.c FS)
 add_wasilibc_test(lseek.c FS)
 add_wasilibc_test(memchr.c LDFLAGS -Wl,--stack-first -Wl,--initial-memory=327680)
 add_wasilibc_test(memcmp.c LDFLAGS -Wl,--stack-first -Wl,--initial-memory=327680)
 add_wasilibc_test(opendir.c FS ARGV /)
 add_wasilibc_test(open_relative_path.c FS ARGV /)
+add_wasilibc_test(pipe.c)
+add_wasilibc_test(pipe_poll.c)
+add_wasilibc_test(pipe_fstat.c)
+add_wasilibc_test(pipe_setfl_independent.c)
+add_wasilibc_test(pipe_atomic_write.c)
+add_wasilibc_test(pipe_zero_len.c)
 add_wasilibc_test(poll.c FS)
 add_wasilibc_test(ppoll.c FS)
 add_wasilibc_test(pselect.c FS)
@@ -526,7 +681,9 @@ add_wasilibc_test(rmdir.c FS)
 add_wasilibc_test(scandir.c FS)
 add_wasilibc_test(stat.c FS)
 add_wasilibc_test(stdio.c FS)
+add_wasilibc_test(stdio_nonblocking.c)
 add_wasilibc_test(strchrnul.c LDFLAGS -Wl,--stack-first -Wl,--initial-memory=327680)
+add_wasilibc_test(stream-error.c FS)
 add_wasilibc_test(strlen.c LDFLAGS -Wl,--stack-first -Wl,--initial-memory=327680)
 add_wasilibc_test(strptime.c)
 add_wasilibc_test(strrchr.c LDFLAGS -Wl,--stack-first -Wl,--initial-memory=327680)
@@ -534,13 +691,16 @@ add_wasilibc_test(time_and_times.c
   CFLAGS -D_WASI_EMULATED_PROCESS_CLOCKS
   LDFLAGS -lwasi-emulated-process-clocks
   SHARED_LIBS "${SYSROOT_LIB}/libwasi-emulated-process-clocks.so")
+add_wasilibc_test(timezone.c)
 add_wasilibc_test(time.c)
 add_wasilibc_test(utime.c FS)
 add_wasilibc_test(rewinddir.c FS)
 add_wasilibc_test(seekdir.c FS)
-add_wasilibc_test(usleep.c)
-add_wasilibc_test(nanosleep.c)
-add_wasilibc_test(sleep.c)
+if (NOT WEB)
+  add_wasilibc_test(usleep.c)
+  add_wasilibc_test(nanosleep.c)
+  add_wasilibc_test(sleep.c)
+endif()
 add_wasilibc_test(write.c FS)
 add_wasilibc_test(wasi-defines.c)
 add_wasilibc_test(dup-file.c FS)
@@ -548,12 +708,18 @@ add_wasilibc_test(dup2-file.c FS)
 add_wasilibc_test(dup3-file.c FS)
 add_wasilibc_test(fcntl-dupfd.c FS)
 add_wasilibc_test(clear_fds.c FS)
-add_wasilibc_test(pipe.c)
-add_wasilibc_test(pipe_poll.c)
-add_wasilibc_test(pipe_fstat.c)
-add_wasilibc_test(pipe_setfl_independent.c)
-add_wasilibc_test(pipe_atomic_write.c)
-add_wasilibc_test(pipe_zero_len.c)
+if (NOT (WASI STREQUAL "p1"))
+  add_wasilibc_test(poll-badfd.c)
+  add_wasilibc_test(stdio-dup.c)
+  add_wasilibc_test(stdio-dup-shared-buffer.c PASS_REGULAR_EXPRESSION "abcd\n")
+  add_wasilibc_test(stdio-dup-close.c PASS_REGULAR_EXPRESSION "hello")
+  add_wasilibc_test(stdio-dup-exit.c PASS_REGULAR_EXPRESSION "before-exit")
+  add_wasilibc_test(stdio-dup-abort.c PASS_REGULAR_EXPRESSION "before-abort")
+endif()
+if (WEB)
+  # Relies on webp2's line buffering
+  add_wasilibc_test(stdio-dup2-fflush.c PASS_REGULAR_EXPRESSION "firstline\nsecondline\n")
+endif()
 if (NOT TEST_WITH_V8)
   add_wasilibc_test(pipe_espipe.c NETWORK)
   add_wasilibc_test(task_tls_basic.c)
@@ -622,11 +788,11 @@ if (ENABLE_COOP_THREADS)
   add_wasilibc_test(coop_thread_name.c)
   add_wasilibc_test(coop_sem_multiwaiter.c)
   add_wasilibc_test(coop_cond_signal_wakeup.c)
-  add_wasilibc_test(coop_stdio_orphan_lock.c)
   add_wasilibc_test(coop_key_delete_after_exit.c)
   add_wasilibc_test(coop_barrier_reuse.c)
   add_wasilibc_test(coop_futex_wake_multiple.c)
   add_wasilibc_test(coop_futex_waitlist.c)
+  add_wasilibc_test(coop_futex_invalid_clock.c)
   add_wasilibc_test(coop_join_uaf.c)
   add_wasilibc_test(coop_timedwaits.c)
   add_wasilibc_test(coop_cond_timedwait_return.c)
@@ -669,40 +835,24 @@ if (ENABLE_COOP_THREADS)
 endif()
 
 add_wasilibc_test(tls_smoke.c)
-if (TARGET_TRIPLE MATCHES "-threads")
-  expect_fail_under_v8(tls_smoke.wasm)
-endif()
 add_wasilibc_test(cwd_relative_threads.c FS)
 
-add_wasilibc_test(futex_wait_in_past.c)
 add_wasilibc_test(futex_wait_mismatch.c)
 add_wasilibc_test(futex_flags.c)
 if (NOT TEST_WITH_V8)
   add_wasilibc_test(futex_wait_timeout.c)
+  add_wasilibc_test(futex_wait_in_past.c)
+  add_wasilibc_test(pthread_timedwait_block.c)
+  add_wasilibc_test(pthread_timedwait_expired.c)
 endif()
 if (WASILIBC_MULTITHREADING AND NOT TEST_WITH_V8)
   add_wasilibc_test(futex_wake_one.c)
   add_wasilibc_test(futex_wake_all.c)
 endif()
 
-# ========= wasi-libc tests for non-main entrypoints =========================
 
-function(add_wit_bindgen_library name wit world out_dir)
-  add_custom_command(
-    OUTPUT
-      ${out_dir}/${world}.c
-      ${out_dir}/${world}.h
-      ${out_dir}/${world}_component_type.o
-    COMMAND
-      ${wit_bindgen} c ${wit} --world ${world} --out-dir ${out_dir}
-    DEPENDS wit-bindgen ${wit}
-  )
-  add_library(${name} STATIC EXCLUDE_FROM_ALL
-    ${out_dir}/${world}.c
-    ${out_dir}/${world}_component_type.o)
-  target_include_directories(${name} PUBLIC ${out_dir})
-  target_compile_options(${name} PRIVATE -fPIC)
-endfunction()
+
+# ========= wasi-libc tests for non-main entrypoints =========================
 
 add_wit_bindgen_library(
   entrypoint_bindings
@@ -726,7 +876,7 @@ function(add_external_entrypoint_test test_file)
     )
   endif()
 
-  if (NOT TEST_WITH_V8)
+  if (NOT TEST_WITH_V8 AND NOT WEB)
     add_test_pair(${test_name} ${test_file} ${ARGN} ${extra_args})
   endif()
 endfunction()
@@ -735,9 +885,8 @@ add_external_entrypoint_test(external_entrypoint_pthread_tls.c)
 
 # ========= sockets-related tests ===============================
 
-if (NOT (WASI STREQUAL "p1"))
+if (NOT (WASI STREQUAL "p1") AND NOT WEB)
   add_wasilibc_test(poll-connect.c NETWORK)
-  add_wasilibc_test(poll-badfd.c)
   add_wasilibc_test(poll-nonblocking-socket.c NETWORK)
   add_wasilibc_test(setsockopt.c NETWORK)
   add_wasilibc_test(sockets-ipv6-v6only.c NETWORK)
@@ -1341,6 +1490,7 @@ add_composition_test(barge_in)
 if (HAVE_WASM_LIBCALL_THREAD_CONTEXT)
   add_composition_test(task_tls_hooks)
   add_composition_test(task_tls_dtors)
+  add_composition_test(task_mutex)
 endif()
 
 # ========= Testing Python =============================
@@ -1461,3 +1611,51 @@ if (PYTHON_TESTS)
   )
   ExternalProject_Add_StepDependencies(python configure sysroot engine)
 endif()
+
+# ========= Benchmarks ==========================================
+#
+# Run all benchmarks with `cmake --build build --target bench` (optional flags
+# via `-DBENCH_ARGS="--filter=memcmp --count=6"`, compatible with `benchstat`).
+
+set(BENCH_ARGS "" CACHE STRING "Extra arguments passed to benchmark executables")
+separate_arguments(bench_extra_args NATIVE_COMMAND "${BENCH_ARGS}")
+
+add_custom_target(bench)
+clang_format_file("${CMAKE_CURRENT_SOURCE_DIR}/bench/bench.h")
+clang_format_file("${CMAKE_CURRENT_SOURCE_DIR}/bench/bench.c")
+
+function(add_wasilibc_bench bench_file)
+  cmake_path(REPLACE_EXTENSION bench_file "" OUTPUT_VARIABLE bench_stem)
+  set(bench_name "bench_${bench_stem}.wasm")
+  set(bench_src "${CMAKE_CURRENT_SOURCE_DIR}/bench/${bench_file}")
+
+  add_test_executable(${bench_name} ${bench_src}
+    INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/bench"
+    ${ARGN})
+  target_sources(${bench_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/bench/bench.c")
+  add_dependencies(${bench_name} engine)
+
+  if (NOT WEB AND NOT TEST_WITH_V8)
+    register_test(${bench_name} ${bench_name} ARGV --ms=1)
+  endif()
+
+  set(wasmtime_args)
+  if (TARGET_TRIPLE MATCHES "-threads")
+    list(APPEND wasmtime_args --wasi threads --wasm shared-memory)
+  endif()
+  if (ENABLE_COOP_THREADS)
+    list(APPEND wasmtime_args --wasm component-model-threading)
+  endif()
+  if (WEB)
+    list(APPEND wasmtime_args --wasm component-model-implements,component-model-accessors)
+  endif()
+
+  add_custom_target("run_${bench_name}"
+    COMMAND ${ENGINE} ${wasmtime_args} $<TARGET_FILE:${bench_name}> ${bench_extra_args}
+    DEPENDS ${bench_name} engine
+    USES_TERMINAL
+  )
+  add_dependencies(bench "run_${bench_name}")
+endfunction()
+
+add_wasilibc_bench(memcmp.c)

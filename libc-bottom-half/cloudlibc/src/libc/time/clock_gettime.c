@@ -4,6 +4,7 @@
 
 #include <common/clock.h>
 #include <common/time.h>
+#include <math.h>
 #include <wasi/api.h>
 #include <errno.h>
 #include <time.h>
@@ -21,10 +22,10 @@ int __clock_gettime(clockid_t clock_id, struct timespec *tp) {
   if (tp == NULL)
     return 0;
 
-  if (clock_id == CLOCK_MONOTONIC) {
+  if (clock_id->id == CLOCKID_MONOTONIC) {
     monotonic_clock_instant_t ns = monotonic_clock_now();
     *tp = instant_to_timespec(ns);
-  } else if (clock_id == CLOCK_REALTIME) {
+  } else if (clock_id->id == CLOCKID_REALTIME) {
     wasilibc_timestamp_t time_result;
     #ifdef __wasip2__
     wall_clock_now(&time_result);
@@ -35,6 +36,20 @@ int __clock_gettime(clockid_t clock_id, struct timespec *tp) {
   } else {
     errno = EINVAL;
     return -1; // wasip{2,3} only supports wall and monotonic clocks
+  }
+#elif defined(__webp2__)
+  if (tp == NULL) {
+    return 0;
+  }
+
+  if (clock_id->id == CLOCKID_MONOTONIC) {
+    *tp = instant_to_timespec(web_monotonic_clock_now());
+  } else if (clock_id->id == CLOCKID_REALTIME) {
+    wasilibc_timestamp_t now = web_wall_clock_now();
+    *tp = timestamp_to_timespec(&now);
+  } else {
+    errno = EINVAL;
+    return -1;
   }
 #else
 # error "Unsupported WASI version"

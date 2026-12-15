@@ -9,10 +9,9 @@
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_posix.h>
 
-// preopens.c only refers to chdir.o's relative-path resolvers
-// weakly. Pull them in even for programs that open files but never call
-// chdir. Section collection drops this pointer and the unused functions.
-__attribute__((__visibility__("hidden"))) int (*const __waffle_chdir_link)(const char *) = chdir;
+// The profile needs getcwd.o's resolver even when the program only calls
+// open. Section collection drops this pointer after archive selection.
+__attribute__((__visibility__("hidden"))) char *(*const __waffle_getcwd_link)(char *, size_t) = getcwd;
 
 // The Waffle profile's hooks (wasi/waffle_posix.h) over runtime_fs. See
 // docs/host-abi.md in the Waffle repository.

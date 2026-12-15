@@ -330,6 +330,7 @@ __tre_mem_new_impl
 __trylock
 __tsearch_balance
 __tzname
+__tzname_to_isdst
 __uflow
 __unlist_locked_file
 __unlock
@@ -341,7 +342,6 @@ __waffle_abort_link
 __waffle_at_quick_exit_lock
 __waffle_atexit_lock
 __waffle_chdir_hook
-__waffle_chdir_link
 __waffle_chmod
 __waffle_clock_nanosleep_hook
 __waffle_cwd_route_hook
@@ -368,6 +368,7 @@ __waffle_fork_thread_return
 __waffle_fork_try_exit
 __waffle_fs_hooks_link
 __waffle_getcwd_hook
+__waffle_getcwd_link
 __waffle_memfd_create_hook
 __waffle_mman_lock
 __waffle_mmap_shared_attach_hook
@@ -405,6 +406,7 @@ __waffle_truncate
 __waffle_tty_ioctl_hook
 __waffle_tty_open_peer_hook
 __waffle_tty_openpt_hook
+__waffle_tz_lock
 __waffle_umask_hook
 __waffle_uname_release_hook
 __wait
@@ -470,6 +472,7 @@ __wasilibc_environ
 __wasilibc_fd_renumber
 __wasilibc_find_abspath
 __wasilibc_find_abspath_owned
+__wasilibc_find_preopen
 __wasilibc_find_relpath
 __wasilibc_find_relpath_alloc
 __wasilibc_futex_wait
@@ -502,6 +505,8 @@ __wasilibc_pthread_self
 __wasilibc_register_preopened_fd
 __wasilibc_rename_newat
 __wasilibc_rename_oldat
+__wasilibc_report_error
+__wasilibc_report_errorf
 __wasilibc_reset_preopens
 __wasilibc_resolve_paths
 __wasilibc_rmdirat
@@ -509,7 +514,11 @@ __wasilibc_stat
 __wasilibc_tell
 __wasilibc_unlinkat
 __wasilibc_use_busy_futex
+__wasilibc_utf8_abort_current
+__wasilibc_utf8_reset
+__wasilibc_utf8_write
 __wasilibc_utimens
+__wasilibc_validate_utf8
 __wasm_call_dtors
 __wcscoll_l
 __wcsftime_l

@@ -1,4 +1,4 @@
-set(major 18)
+set(major 22)
 find_program(CLANG_FORMAT NAMES clang-format-${major} clang-format)
 
 if (CLANG_FORMAT)
@@ -21,7 +21,7 @@ set(formatted_sources)
 
 function(clang_format_file file)
   if (file MATCHES "__generated" OR
-      file MATCHES "wasip.\.c$" OR # Skip auto-generated files
+      file MATCHES "(wasip.|webp2)\.c$" OR # Skip auto-generated files
       file MATCHES "\.(s|S)$")     # Skip assembly files
     return()
   endif()
@@ -41,6 +41,10 @@ function(clang_format_file file)
 
   string(REPLACE "/" "_" source_target ${file})
   string(REPLACE ":" "_" source_target ${source_target})
+  # A source may be shared by several tests.
+  if (TARGET format-${source_target})
+    return()
+  endif()
   add_custom_target(format-${source_target}
     COMMAND ${CLANG_FORMAT} -i ${src})
   add_custom_target(format-check-${source_target}

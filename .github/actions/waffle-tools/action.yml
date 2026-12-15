@@ -22,7 +22,7 @@ runs:
           echo "WASMTIME_THREADS_SHA256=52eba06fe9f4364aa6164a4a3eafb2ca692ba9a756cbe8137b5574871f8cbfc8"
         } >> "$GITHUB_ENV"
 
-    - name: Cache LLVM 23.1.0 source
+    - name: Cache LLVM 23.1.6 source
       uses: actions/cache@v4
       with:
         path: ${{ env.LLVM_ARCHIVE }}

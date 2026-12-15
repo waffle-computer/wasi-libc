@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
 #include <wasi/libc.h>
 #include <wasi/waffle_posix.h>
@@ -32,6 +33,7 @@ extern hidden volatile int __locale_lock;
 extern hidden volatile int __waffle_atexit_lock;
 extern hidden volatile int __waffle_at_quick_exit_lock;
 extern hidden volatile int __waffle_random_lock;
+extern hidden volatile int __waffle_tz_lock;
 extern volatile int __wasilibc_cwd_lock;
 extern hidden volatile int __waffle_preopens_lock;
 extern hidden volatile int __waffle_mman_lock;
@@ -49,6 +51,7 @@ enum event_kind {
   EV_L_ATEXIT,
   EV_L_AT_QUICK_EXIT,
   EV_L_RANDOM,
+  EV_L_TZ,
   EV_L_CWD,
   EV_L_PREOPENS,
   EV_L_MMAN,
@@ -69,6 +72,7 @@ enum event_kind {
   EV_U_PREOPENS,
   EV_U_CWD,
   EV_U_RANDOM,
+  EV_U_TZ,
   EV_U_AT_QUICK_EXIT,
   EV_U_ATEXIT,
   EV_U_LOCALE,
@@ -126,6 +130,7 @@ static int word_event(volatile int *l, int unlock) {
   if (l == &__waffle_at_quick_exit_lock)
     return unlock ? EV_U_AT_QUICK_EXIT : EV_L_AT_QUICK_EXIT;
   if (l == &__waffle_random_lock) return unlock ? EV_U_RANDOM : EV_L_RANDOM;
+  if (l == &__waffle_tz_lock) return unlock ? EV_U_TZ : EV_L_TZ;
   if (l == &__wasilibc_cwd_lock) return unlock ? EV_U_CWD : EV_L_CWD;
   if (l == &__waffle_preopens_lock) return unlock ? EV_U_PREOPENS : EV_L_PREOPENS;
   if (l == &__waffle_mman_lock) return unlock ? EV_U_MMAN : EV_L_MMAN;
@@ -283,6 +288,7 @@ static void assert_all_words_zero(void) {
   require(__waffle_atexit_lock == 0);
   require(__waffle_at_quick_exit_lock == 0);
   require(__waffle_random_lock == 0);
+  require(__waffle_tz_lock == 0);
   require(__wasilibc_cwd_lock == 0);
   require(__waffle_preopens_lock == 0);
   require(__waffle_mman_lock == 0);
@@ -331,6 +337,7 @@ int32_t __waffle_rp_fork_resume(void) {
     __waffle_atexit_lock = INT_MIN + 3;
     __waffle_at_quick_exit_lock = INT_MIN + 3;
     __waffle_random_lock = INT_MIN + 3;
+    __waffle_tz_lock = INT_MIN + 3;
     __wasilibc_cwd_lock = INT_MIN + 3;
     __waffle_preopens_lock = INT_MIN + 3;
     __waffle_mman_lock = INT_MIN + 3;
@@ -378,13 +385,14 @@ static void dummy_sighandler(int sig) { (void)sig; }
 static void *noop_thread(void *arg) { return arg; }
 
 int main(void) {
-  // Touch every optional provider through its public API so all 16 internal
+  // Touch every optional provider through its public API so all internal
   // locks are linked and active.
   require(pthread_atfork(on_prepare, on_parent, on_child) == 0);
   require(atexit(dummy_atexit) == 0);
   require(at_quick_exit(dummy_quick_exit) == 0);
   setlogmask(LOG_UPTO(LOG_INFO));
   require(setlocale(LC_ALL, "C") != NULL);
+  tzset();
   srandom(12345u);
   (void)random();
 
@@ -426,16 +434,16 @@ int main(void) {
   require(pthread_create(&t1, NULL, noop_thread, (void *)0x77) == 0);
   require(libc.need_locks == 1 && libc.threads_minus_1 == 1);
 
-  // 3. Exact 16-lock acquisition order and strict reverse release order:
+  // 3. Exact lock acquisition order and strict reverse release order:
   //    (a) parent success
   static const int want_parent[] = {
       EV_PREPARE, EV_DEFER_ENTER,
       EV_L_FORK, EV_L_PTC, EV_L_OFL, EV_L_SYSLOG, EV_L_LOCALE, EV_L_ATEXIT,
-      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
+      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
       EV_L_SIGNAL, EV_L_KEY, EV_L_KILLLOCK, EV_L_TL, EV_L_MALLOC,
       EV_RESERVE, EV_SUSPEND, EV_RESUME,
       EV_U_MALLOC, EV_U_TL, EV_U_KILLLOCK, EV_U_KEY, EV_U_SIGNAL, EV_U_MMAN,
-      EV_U_PREOPENS, EV_U_CWD, EV_U_RANDOM, EV_U_AT_QUICK_EXIT, EV_U_ATEXIT,
+      EV_U_PREOPENS, EV_U_CWD, EV_U_TZ, EV_U_RANDOM, EV_U_AT_QUICK_EXIT, EV_U_ATEXIT,
       EV_U_LOCALE, EV_U_SYSLOG, EV_U_OFL, EV_U_PTC, EV_U_FORK,
       EV_DEFER_EXIT, EV_PARENT_CB,
   };
@@ -452,11 +460,11 @@ int main(void) {
   static const int want_refused[] = {
       EV_PREPARE, EV_DEFER_ENTER,
       EV_L_FORK, EV_L_PTC, EV_L_OFL, EV_L_SYSLOG, EV_L_LOCALE, EV_L_ATEXIT,
-      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
+      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
       EV_L_SIGNAL, EV_L_KEY, EV_L_KILLLOCK, EV_L_TL, EV_L_MALLOC,
       EV_RESERVE,
       EV_U_MALLOC, EV_U_TL, EV_U_KILLLOCK, EV_U_KEY, EV_U_SIGNAL, EV_U_MMAN,
-      EV_U_PREOPENS, EV_U_CWD, EV_U_RANDOM, EV_U_AT_QUICK_EXIT, EV_U_ATEXIT,
+      EV_U_PREOPENS, EV_U_CWD, EV_U_TZ, EV_U_RANDOM, EV_U_AT_QUICK_EXIT, EV_U_ATEXIT,
       EV_U_LOCALE, EV_U_SYSLOG, EV_U_OFL, EV_U_PTC, EV_U_FORK,
       EV_DEFER_EXIT, EV_PARENT_CB,
   };
@@ -541,7 +549,7 @@ int main(void) {
   static const int want_child[] = {
       EV_PREPARE, EV_DEFER_ENTER,
       EV_L_FORK, EV_L_PTC, EV_L_OFL, EV_L_SYSLOG, EV_L_LOCALE, EV_L_ATEXIT,
-      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
+      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
       EV_L_SIGNAL, EV_L_KEY, EV_L_KILLLOCK, EV_L_TL, EV_L_MALLOC,
       EV_RESERVE, EV_SUSPEND, EV_RESUME,
       EV_R_MALLOC, EV_R_TL, EV_R_KEY, EV_R_SIGNAL, EV_R_PTC, EV_R_FORK,
@@ -589,6 +597,12 @@ int main(void) {
   require(prestat_calls == 0);
   __wasilibc_populate_preopens();
   require(prestat_calls > 0);
+
+  // A child must be able to use the timezone inherited at the snapshot.
+  struct tm local;
+  time_t epoch = 0;
+  require(localtime_r(&epoch, &local) == &local);
+  require(local.tm_hour == 5 && local.tm_min == 30);
 
   // Exercise locale, random, syslog, ofl, and dlmalloc after child repair.
   require(setlocale(LC_ALL, NULL) != NULL);

@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-#include <wasi/api.h>
 #include <errno.h>
 #include <unistd.h>
+#include <wasi/api.h>
+#include <wasi/report-error.h>
 
 #ifndef __wasip1__
 #include <stddefer.h>
@@ -76,6 +77,9 @@ ssize_t pwrite(int fildes, const void *buf, size_t nbyte, off_t offset) {
     return -1;
   defer descriptor_table_entry_dec(entry);
 
+  if (nbyte > WASIP3_STREAM_MAX_LENGTH)
+    nbyte = WASIP3_STREAM_MAX_LENGTH;
+
   // Create a read/write stream, use `write-via-stream` to start writing,
   // then perform the write to see how much was accepted.
   filesystem_stream_u8_writer_t writer;
@@ -102,6 +106,13 @@ ssize_t pwrite(int fildes, const void *buf, size_t nbyte, off_t offset) {
     return -1;
   }
   return ret;
+#elif defined(__webp2__)
+  (void)fildes;
+  (void)buf;
+  (void)nbyte;
+  WASILIBC_LOG_UNSUPPORTED("pwrite");
+  errno = ENOSYS;
+  return -1;
 #else
 # error "Unsupported WASI version"
 #endif

@@ -97,7 +97,6 @@ struct tm *localtime_r (const time_t *__restrict, struct tm *__restrict);
 char *asctime_r (const struct tm *__restrict, char *__restrict);
 char *ctime_r (const time_t *, char *);
 
-/* Waffle's libc has no timezone tables: tzset keeps UTC. */
 void tzset (void);
 
 struct itimerspec {

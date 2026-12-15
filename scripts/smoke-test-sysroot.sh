@@ -6,7 +6,7 @@ set -euo pipefail
 
 readonly sysroot=${1:?Usage: smoke-test-sysroot.sh SYSROOT_DIR [TARGET]}
 readonly target=${2:-wasm32-wasip1}
-readonly sdk=${WASI_SDK_PATH:-/work/cache/wasi-sdk-34.0-x86_64-linux}
+readonly sdk=${WASI_SDK_PATH:-/work/cache/wasi-sdk-35.0-x86_64-linux}
 readonly clang="$sdk/bin/clang"
 readonly objdump="$sdk/bin/llvm-objdump"
 readonly libdir="$sysroot/lib/$target"
@@ -214,6 +214,11 @@ if ! printf '%s\n' "$stock_info" | grep -qx 'IMPORT=wasi_snapshot_preview1.fd_fd
   exit 1
 fi
 
+if grep -Eq '^FUNC=(getcwd|__wasilibc_absolutize):' <<< "$stock_info"; then
+  echo "FAIL: stock open pulled in the cwd resolver" >&2
+  exit 1
+fi
+
 # 2. The same open-only guest must link the live cwd resolver, even though
 # it calls neither chdir nor getcwd. No startup snapshot is involved.
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
@@ -355,6 +360,27 @@ if [[ -n "${WASMTIME:-}" ]]; then
   for guest in principal system-stock system-hooks; do
     "$WASMTIME" run "${system_flags[@]}" "$work/$guest.wasm"
   done
+fi
+
+# POSIX TZ offsets use the opposite sign from the local UTC offset.
+cat > "$work/timezone.c" <<'EOF'
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+int main(void) {
+  time_t epoch = 0;
+  struct tm local;
+  if (setenv("TZ", "UTC-5:30", 1)) return 1;
+  tzset();
+  if (localtime_r(&epoch, &local) != &local) return 1;
+  return local.tm_hour != 5 || local.tm_min != 30 || local.tm_isdst ||
+         timezone != -19800 || daylight || strcmp(tzname[0], "UTC");
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--max-memory=268435456 "$work/timezone.c" -o "$work/timezone.wasm"
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${system_flags[@]}" "$work/timezone.wasm"
 fi
 
 # 2b. FIFOs. mkfifo, mkfifoat, mknod and mknodat's FIFO case call the profile's one FIFO hook over
@@ -610,9 +636,8 @@ if [[ -n "${WASMTIME:-}" ]]; then
   fi
 fi
 
-# 2c. Empty pathnames name no file. Every path call resolved through the preopens fails ENOENT for
-#     "", with and without chdir.o, under a "/" preopen and a nested one; it never becomes the cwd
-#     or a preopen's root ("."). With WASMTIME set, the guests run.
+# 2c. Empty pathnames fail with ENOENT unless fstatat requests AT_EMPTY_PATH.
+#     Check both root and nested preopens, with and without chdir.
 cat > "$work/empty-path.c" <<'EOF'
 #include <dirent.h>
 #include <errno.h>
@@ -632,17 +657,29 @@ int main(void) {
   struct stat st;
   errno = 0;
 #ifdef WITH_CHDIR
-  // chdir links chdir.o, whose resolver joins relative paths to the cwd.
+  // chdir brings in the cwd resolver even on a stock link.
   if (chdir("/sub") != 0 && chdir("/") != 0) {
     puts("FAIL chdir");
     return 1;
   }
   expect_enoent("chdir", chdir(""));
+  struct stat cwd;
+  if (stat(".", &cwd) || fstatat(AT_FDCWD, "", &st, AT_EMPTY_PATH) ||
+      !S_ISDIR(st.st_mode) || st.st_dev != cwd.st_dev || st.st_ino != cwd.st_ino) {
+    puts("FAIL AT_EMPTY_PATH on cwd");
+    return 1;
+  }
 #endif
   expect_enoent("mkdir", mkdir("", 0755));
   expect_enoent("open", open("", O_RDONLY));
   expect_enoent("open O_CREAT", open("", O_WRONLY | O_CREAT, 0644));
   expect_enoent("stat", stat("", &st));
+  expect_enoent("fstatat AT_FDCWD", fstatat(AT_FDCWD, "", &st, 0));
+  expect_enoent("fstatat preopen", fstatat(3, "", &st, 0));
+  if (fstatat(3, "", &st, AT_EMPTY_PATH) || !S_ISDIR(st.st_mode)) {
+    puts("FAIL AT_EMPTY_PATH on preopen");
+    return 1;
+  }
   expect_enoent("lstat", lstat("", &st));
   expect_enoent("access", access("", F_OK));
   expect_enoent("unlink", unlink(""));
@@ -678,6 +715,32 @@ if [[ -n "${WASMTIME:-}" ]]; then
       fi
     done
   done
+fi
+
+# A direct call must select the allocating resolver without a chdir reference.
+cat > "$work/relpath.c" <<'EOF'
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wasi/libc-find-relpath.h>
+int main(void) {
+  const char *prefix;
+  char *relative = NULL;
+  size_t capacity = 0;
+  if (__wasilibc_find_relpath_alloc("file", &prefix, &relative, &capacity, 1) < 0)
+    return 1;
+  if (*prefix || strcmp(relative, "file")) return 1;
+  free(relative);
+  char small[1];
+  relative = small;
+  return __wasilibc_find_relpath("file", &prefix, &relative, sizeof small) != -1 ||
+         errno != ERANGE;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--max-memory=268435456 "$work/relpath.c" -o "$work/relpath.wasm"
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${empty_wasmtime[@]}" --dir "$work/empty-root::/" "$work/relpath.wasm"
 fi
 
 # 2d. The extended filestat names a FIFO. Preview 1 has no FIFO filetype, so the profile's stat

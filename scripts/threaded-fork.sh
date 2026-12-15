@@ -15,7 +15,7 @@ threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
   -Wl,--wrap=__pthread_mutex_lock,--wrap=__ofl_lock,--wrap=__timedwait,--wrap=malloc,--wrap=free \
   "$continuation_object" -o "$work/threaded-locks.wasm"
 
-# All 16 internal locks active: ordering, reverse unwind, nonblocking ofl/syslog,
+# All internal locks active: ordering, reverse unwind, nonblocking ofl/syslog,
 # zero copied waiters/wakes, preopens cold/populated/reset, cwd routes, need_locks.
 "$clang" "${threaded_flags[@]}" "${musl_internal_includes[@]}" \
   "$repo_root/scripts/threaded-fork-order.c" "$repo_root/scripts/threaded-fork-enter.s" \
@@ -27,6 +27,16 @@ threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
   -Wl,--wrap=malloc,--wrap=free \
   -Wl,--wrap=__wasi_fd_prestat_get \
   "$continuation_object" -lwasi-emulated-mman -o "$work/threaded-order.wasm"
+
+# Pause a real sibling in localtime_r until fork reaches the timezone lock.
+"$clang" --target="$target" --sysroot="$sysroot" -pthread -Oz -Wall -Werror \
+  -D_WAFFLE_CONTINUATION_FORK -Wl,--wrap=__lock \
+  -Wl,--import-memory,--export-memory,--shared-memory,--max-memory=33554432 \
+  "$repo_root/scripts/threaded-fork-tz.c" "$continuation_object" -o "$work/threaded-tz.wasm"
+if [[ -n "${WASMTIME_THREADS:-}" ]]; then
+  timeout 60 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
+    --env TZ=UTC-5:30 "$work/threaded-tz.wasm"
+fi
 
 # Recursion guard and setjmp/longjmp/siglongjmp unwind (caught inside prepare + escaping).
 "$clang" --target="$target" --sysroot="$sysroot" -pthread -Oz -Wall -Werror \
@@ -71,7 +81,7 @@ for mode in gc nogc; do
   for forbidden in \
     FUNC=syslog: FUNC=openlog: FUNC=setlocale: FUNC=__newlocale: \
     FUNC=atexit: FUNC=__cxa_atexit: FUNC=at_quick_exit: \
-    FUNC=random: FUNC=srandom: FUNC=getcwd: FUNC=chdir: \
+    FUNC=random: FUNC=srandom: FUNC=__tzset: FUNC=__secs_to_zone: FUNC=getcwd: FUNC=chdir: \
     FUNC=__wasilibc_populate_preopens: FUNC=mmap: FUNC=munmap: \
     FUNC=__sigaction: FUNC=__waffle_signal_atfork: EXPORT=0:__waffle_signal_dispatch \
     FUNC=pthread_key_create: FUNC=__pthread_key_atfork: \
@@ -138,7 +148,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
   check_thread_return prepare-exit QHPTJAB
   "${run_threaded[@]}" "$work/threaded-locks.wasm"
   mkdir -p "$work/order-root"
-  "${run_threaded[@]}" --dir "$work/order-root::/" "$work/threaded-order.wasm"
+  "${run_threaded[@]}" --env TZ=UTC-5:30 --dir "$work/order-root::/" "$work/threaded-order.wasm"
   "${run_threaded[@]}" "$work/threaded-guard.wasm"
   check_thread_return main "" 0 threaded-repair
   check_thread_return secondary "" 0 threaded-repair

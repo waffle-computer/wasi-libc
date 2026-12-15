@@ -66,7 +66,7 @@ fi
 
 llvm="$work/llvm"
 tar -xzf "$llvm_archive" -C "$llvm" --strip-components=1 "llvm-project-$llvm_revision"
-patches=("$repo"/patches/llvm/{llvm-pr-168449,llvm-pr-186054,llvm-undo-part-of-194317}.patch)
+patches=("$repo"/patches/llvm/{llvm-pr-168449,llvm-pr-186054,llvm-undo-part-of-194317,llvm-sysroot-pr-209282-and-pr-222747}.patch)
 GIT_CEILING_DIRECTORIES="$work" git -C "$llvm" apply "${patches[@]}"
 (cd "$llvm" && sha256sum --check <<'LICENSES'
 539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b  libcxx/LICENSE.TXT
@@ -75,7 +75,7 @@ b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d  libunwind/LICE
 LICENSES
 )
 
-# Follow WebAssembly/wasi-sdk@5a0bf653 define_libcxx_sub. Keep both variants
+# Follow WebAssembly/wasi-sdk@cd0673ee define_libcxx_sub. Keep both variants
 # static and install outside the C sysroot so neither build can see the other.
 resource_dir=$("$sdk/bin/clang" -print-resource-dir)
 build_variant() {

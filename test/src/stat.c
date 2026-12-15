@@ -2,6 +2,7 @@
 
 #include "test.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,26 @@ int main(void) {
   FILE *f;
   time_t t;
 
+  TEST(stat("", &st) == -1 && errno == ENOENT, "errno = %s\n", strerror(errno));
+  TEST(lstat("", &st) == -1 && errno == ENOENT, "errno = %s\n",
+       strerror(errno));
+  TEST(fstatat(AT_FDCWD, "", &st, 0) == -1 && errno == ENOENT, "errno = %s\n",
+       strerror(errno));
+  if (TEST(fstatat(AT_FDCWD, "", &st, AT_EMPTY_PATH) == 0, "errno = %s\n",
+           strerror(errno))) {
+    TEST(S_ISDIR(st.st_mode), "\n");
+  }
+  int dirfd = open(".", O_RDONLY);
+  if (TEST(dirfd >= 0, "errno = %s\n", strerror(errno))) {
+    TEST(fstatat(dirfd, "", &st, 0) == -1 && errno == ENOENT, "errno = %s\n",
+         strerror(errno));
+    if (TEST(fstatat(dirfd, "", &st, AT_EMPTY_PATH) == 0, "errno = %s\n",
+             strerror(errno))) {
+      TEST(S_ISDIR(st.st_mode), "\n");
+    }
+    close(dirfd);
+  }
+
   if (TEST(stat(".", &st) == 0, "errno = %s\n", strerror(errno))) {
     TEST(S_ISDIR(st.st_mode), "\n");
     TEST(st.st_nlink > 0, "%ju\n", (uintmax_t)st.st_nlink);
@@ -46,6 +67,26 @@ int main(void) {
       TEST(st.st_size == 5, "%jd vs 5\n", (intmax_t)st.st_size);
     }
     fclose(f);
+  }
+
+  const char *link_path = "temp_file_symlink";
+  if (TEST(symlink("temp_file", link_path) == 0, "errno = %s\n",
+           strerror(errno))) {
+    struct stat target_stat, followed_stat, link_stat;
+    if (TEST(stat("temp_file", &target_stat) == 0, "errno = %s\n",
+             strerror(errno))) {
+      if (TEST(stat(link_path, &followed_stat) == 0, "errno = %s\n",
+               strerror(errno))) {
+        TEST(followed_stat.st_ino == target_stat.st_ino, "%ju != %ju\n",
+             (uintmax_t)followed_stat.st_ino, (uintmax_t)target_stat.st_ino);
+      }
+      if (TEST(lstat(link_path, &link_stat) == 0, "errno = %s\n",
+               strerror(errno))) {
+        TEST(S_ISLNK(link_stat.st_mode), "mode = %jo\n",
+             (uintmax_t)link_stat.st_mode);
+      }
+    }
+    TEST(unlink(link_path) == 0, "errno = %s\n", strerror(errno));
   }
 
   return t_status;

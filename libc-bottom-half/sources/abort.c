@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <wasi/webp2_stdio.h>
 
 // Defined in waffle-abort.c. A Waffle command, which links waffle-process.o,
 // or a fork-profile binary, which links waffle-fork.o, gets abort's SIGABRT
@@ -8,6 +9,8 @@ extern void __waffle_abort(void) __attribute__((__weak__));
 
 void abort(void) {
   if (__waffle_abort) __waffle_abort();
-  // wasm has no other way to halt the program.
+#ifdef __webp2__
+  __wasilibc_webp2_flush_and_close_stdio(/*also_musl=*/true);
+#endif
   __builtin_trap();
 }
