@@ -121,6 +121,8 @@ while off < len(data):
                     read_u32()
             elif kind == 2:
                 flags = data[off]; off += 1
+                if flags & 2:
+                    print(f"SHARED={mod}.{name}")
                 read_u32()
                 if flags & 1:
                     read_u32()
@@ -2913,6 +2915,8 @@ if printf '%s\n' "$sleep_stock_info" | grep -q '^IMPORT=runtime_proc\.'; then
   echo "FAIL: stock WASI sleep guest unexpectedly imported runtime_proc.*" >&2
   exit 1
 fi
+
+(source "$repo_root/scripts/pthread-exit.sh")
 
 # 10. Threads target only: a pthread + sigaction guest imports wasi.thread-spawn, exports
 # wasi_thread_start, and serializes sigaction() with a real atomic lock (I11 on shared memory).

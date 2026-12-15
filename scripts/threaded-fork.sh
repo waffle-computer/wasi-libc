@@ -8,7 +8,7 @@ threaded_sources=("$repo_root/scripts/threaded-fork-return.c" "$repo_root/script
 threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
 "$clang" "${threaded_flags[@]}" -I "$repo_root/libc-bottom-half/headers/private" \
   -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
-  "${threaded_sources[@]}" "$libdir/waffle-process.o" \
+  -Wl,--wrap=__pthread_rwlock_rdlock "${threaded_sources[@]}" "$libdir/waffle-process.o" \
   "$continuation_object" -o "$work/threaded-return.wasm"
 "$clang" "${threaded_flags[@]}" "$repo_root/scripts/threaded-fork-locks.c" \
   -Wl,--wrap=pthread_rwlock_rdlock,--wrap=pthread_rwlock_wrlock,--wrap=pthread_rwlock_unlock \
@@ -82,8 +82,8 @@ for mode in gc nogc; do
       exit 1
     fi
   done
-  if [[ "$mode" == gc ]] && printf '%s\n' "$min_info" | grep -Fq 'IMPORT=wasi.thread-spawn:'; then
-    echo "FAIL: minimal threaded fork (gc) unexpectedly retained IMPORT=wasi.thread-spawn:" >&2
+  if printf '%s\n' "$min_info" | grep -Fq 'IMPORT=wasi.thread-spawn:'; then
+    echo "FAIL: minimal threaded fork ($mode) unexpectedly retained IMPORT=wasi.thread-spawn:" >&2
     exit 1
   fi
   for required in FUNC=__fork_lock: FUNC=__inhibit_ptc: FUNC=__malloc_atfork:; do
@@ -96,12 +96,12 @@ done
 
 # Confirm threaded links with pthread_create resolve __waffle_tl_atfork strongly.
 if ! inspect_wasm "$work/threaded-locks.wasm" | grep -Fq 'FUNC=__waffle_tl_atfork:'; then
-  echo "FAIL: threaded-locks.wasm missing strong __waffle_tl_atfork from pthread_create.c" >&2
+  echo "FAIL: threaded-locks.wasm missing strong __waffle_tl_atfork from pthread_exit_core.c" >&2
   exit 1
 fi
 
 if [[ -n "${WASMTIME:-}" ]]; then
-  run_threaded=(timeout 60 "$WASMTIME" run -W threads=y -W shared-memory=y)
+  run_threaded=(timeout 60 "$WASMTIME" run -W threads=y -W shared-memory=y -W exceptions=y)
   check_thread_return() {
     local scenario=$1 expected=$2 status=${3:-0} guest=${4:-threaded-return} rc=0
     "${run_threaded[@]}" "$work/$guest.wasm" "$scenario" > "$work/threaded-return.out" || rc=$?
@@ -122,10 +122,24 @@ if [[ -n "${WASMTIME:-}" ]]; then
   check_thread_return child CR
   check_thread_return exec CER
   check_thread_return explicit C 37
+  check_thread_return detached-exit TDTJAB 0 threaded-stock
+  check_thread_return detached-exit TDTJAB
+  check_thread_return detach-cleanup DTAB
+  check_thread_return detach-after TDAB
+  check_thread_return parent-exit PHTJAB
+  check_thread_return refused-exit PHTJAB
+  check_thread_return error-exit PHTJAB
+  check_thread_return child-exit CR
+  check_thread_return main-exit C
+  check_thread_return exec-exit CER
+  check_thread_return cleanup-fork HCR
+  check_thread_return child-recursive HC
+  check_thread_return tsd-fork HTCR
+  check_thread_return prepare-exit QHPTJAB
   "${run_threaded[@]}" "$work/threaded-locks.wasm"
   mkdir -p "$work/order-root"
   "${run_threaded[@]}" --dir "$work/order-root::/" "$work/threaded-order.wasm"
-  timeout 60 "$WASMTIME" run -W threads=y -W shared-memory=y -W exceptions=y "$work/threaded-guard.wasm"
+  "${run_threaded[@]}" "$work/threaded-guard.wasm"
   check_thread_return main "" 0 threaded-repair
   check_thread_return secondary "" 0 threaded-repair
   "${run_threaded[@]}" "$work/threaded-cold-heap.wasm" parent
