@@ -88,6 +88,7 @@
 #include <ftw.h>
 #include <getopt.h>
 #include <glob.h>
+#include <grp.h>
 #include <iconv.h>
 #include <ifaddrs.h>
 #include <inttypes.h>
@@ -101,6 +102,7 @@
 #include <memory.h>
 #include <monetary.h>
 #include <mqueue.h>
+#include <netdb.h>
 #include <netinet/icmp6.h>
 #include <netinet/igmp.h>
 #include <netinet/in.h>
@@ -112,12 +114,17 @@
 #include <netinet/udp.h>
 #include <netpacket/packet.h>
 #include <nl_types.h>
+#include <paths.h>
 #include <poll.h>
 #include <pthread.h>
+#include <pty.h>
+#include <pwd.h>
 #include <regex.h>
+#include <resolv.h>
 #include <sched.h>
 #include <search.h>
 #include <semaphore.h>
+#include <spawn.h>
 #include <stdalign.h>
 #include <stdbool.h>
 #include <stdc-predef.h>
@@ -146,6 +153,9 @@
 #include <sys/stropts.h>
 #include <sys/syscall.h>
 #include <sys/sysinfo.h>
+#include <sys/syslog.h>
+#include <sys/sysmacros.h>
+#include <sys/termios.h>
 #include <sys/time.h>
 #include <sys/timeb.h>
 #include <sys/timex.h>
@@ -154,9 +164,12 @@
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <syscall.h>
 #include <sysexits.h>
+#include <syslog.h>
 #include <tar.h>
+#include <termios.h>
 #include <tgmath.h>
 #include <threads.h>
 #include <time.h>
