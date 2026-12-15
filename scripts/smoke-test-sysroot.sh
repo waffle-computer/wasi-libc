@@ -2799,6 +2799,242 @@ if ! printf '%s\n' "$sig_info" | grep -Eq '^TAGS=[1-9]'; then
   echo "FAIL: sigsetjmp/siglongjmp guest missing Wasm exception tag" >&2
   exit 1
 fi
+if printf '%s\n' "$sig_info" | grep -q '^IMPORT=runtime_proc\.sigtimedwait:'; then
+  echo "FAIL: sigaction/sigsuspend guest unexpectedly imported runtime_proc.sigtimedwait" >&2
+  exit 1
+fi
+
+# 5b. Synchronous signal waits (sigtimedwait, sigwaitinfo, sigwait):
+#     - sigprocmask-only guest must NOT import runtime_proc.sigtimedwait;
+#     - sigtimedwait/sigwaitinfo/sigwait guest compiles with <signal.h> alone,
+#       imports runtime_proc.sigtimedwait:(i32,i32,i32,i32)->(i32), does NOT
+#       export __waffle_signal_dispatch or import claim_signal, and resolves
+#       __waffle_abort;
+#     - wrapped-import guest proves validation, siginfo_t mapping, and sigwait
+#       EINTR retry + errno preservation under Wasmtime.
+cat > "$work/sigprocmask-only.c" <<'EOF'
+#define _POSIX_C_SOURCE 200809L
+#include <signal.h>
+int main(void) {
+  sigset_t set, old;
+  sigemptyset(&set);
+  sigaddset(&set, SIGUSR1);
+  return sigprocmask(SIG_BLOCK, &set, &old);
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--gc-sections -Wl,--max-memory=268435456 \
+  "$work/sigprocmask-only.c" -o "$work/sigprocmask-only.wasm"
+sigmask_info=$(inspect_wasm "$work/sigprocmask-only.wasm")
+if ! printf '%s\n' "$sigmask_info" | grep -qx 'IMPORT=runtime_proc.signal_mask:(i32,i32,i32)->(i32)'; then
+  echo "FAIL: sigprocmask-only guest missing runtime_proc.signal_mask import" >&2
+  exit 1
+fi
+if printf '%s\n' "$sigmask_info" | grep -q '^IMPORT=runtime_proc\.sigtimedwait:'; then
+  echo "FAIL: sigprocmask-only guest unexpectedly imported runtime_proc.sigtimedwait" >&2
+  exit 1
+fi
+if printf '%s\n' "$sigmask_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+  echo "FAIL: sigprocmask-only guest unexpectedly exported __waffle_signal_dispatch" >&2
+  exit 1
+fi
+
+cat > "$work/sigtimedwait-used.c" <<'EOF'
+#define _POSIX_C_SOURCE 200809L
+#include <signal.h>
+#include <stdlib.h>
+int main(void) {
+  sigset_t set;
+  siginfo_t info;
+  struct timespec ts = {0, 1000};
+  int sig = 0;
+  sigemptyset(&set);
+  sigaddset(&set, SIGUSR1);
+  if (sigtimedwait(&set, &info, &ts) < 0) abort();
+  if (sigwaitinfo(&set, &info) < 0) abort();
+  return sigwait(&set, &sig);
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--gc-sections -Wl,--max-memory=268435456 \
+  "$work/sigtimedwait-used.c" -o "$work/sigtimedwait-used.wasm"
+sigwait_info=$(inspect_wasm "$work/sigtimedwait-used.wasm")
+if ! printf '%s\n' "$sigwait_info" | grep -qx 'IMPORT=runtime_proc.sigtimedwait:(i32,i32,i32,i32)->(i32)'; then
+  echo "FAIL: sigtimedwait/sigwaitinfo/sigwait guest missing runtime_proc.sigtimedwait:(i32,i32,i32,i32)->(i32)" >&2
+  exit 1
+fi
+if printf '%s\n' "$sigwait_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+  echo "FAIL: sigtimedwait guest unexpectedly exported __waffle_signal_dispatch" >&2
+  exit 1
+fi
+if printf '%s\n' "$sigwait_info" | grep -q '^IMPORT=runtime_proc\.claim_signal'; then
+  echo "FAIL: sigtimedwait guest unexpectedly imported runtime_proc.claim_signal" >&2
+  exit 1
+fi
+sigwait_abort_idx=$(printf '%s\n' "$sigwait_info" | sed -n 's/^FUNC=__waffle_abort://p')
+if [[ -z "$sigwait_abort_idx" ]]; then
+  echo "FAIL: sigtimedwait guest without waffle-process.o is missing __waffle_abort function" >&2
+  exit 1
+fi
+
+cat > "$work/sigtimedwait-behavior.c" <<'EOF'
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdint.h>
+#include <string.h>
+
+struct raw_siginfo {
+  int32_t code;
+  int32_t pid;
+  int32_t status;
+  uint32_t val_lo;
+  uint32_t val_hi;
+  int32_t overrun;
+};
+
+struct raw_timespec {
+  int64_t tv_sec;
+  int32_t tv_nsec;
+  int32_t pad;
+};
+
+static int host_calls;
+static uint64_t seen_set;
+static int seen_has_info;
+static int seen_has_timeout;
+static struct raw_timespec seen_timeout;
+static int32_t next_rc;
+static int32_t next_signo;
+static struct raw_siginfo next_info;
+static int eintr_retries;
+
+int32_t __wrap___waffle_runtime_sigtimedwait(
+    const uint64_t *set,
+    int32_t *out_signo,
+    struct raw_siginfo *out_info,
+    const struct raw_timespec *timeout) {
+  host_calls++;
+  seen_set = *set;
+  seen_has_info = out_info != NULL;
+  seen_has_timeout = timeout != NULL;
+  if (timeout) {
+    seen_timeout = *timeout;
+  }
+  if (eintr_retries > 0) {
+    eintr_retries--;
+    return -EINTR;
+  }
+  if (next_rc != 0) {
+    return next_rc;
+  }
+  *out_signo = next_signo;
+  if (out_info) {
+    *out_info = next_info;
+  }
+  return 0;
+}
+
+int main(void) {
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGUSR1);
+  sigaddset(&set, SIGUSR2);
+  const uint64_t expected_bits =
+      (UINT64_C(1) << (SIGUSR1 - 1)) | (UINT64_C(1) << (SIGUSR2 - 1));
+
+  siginfo_t info;
+  memset(&info, 0x5a, sizeof info);
+
+  errno = 0;
+  assert(sigtimedwait(NULL, &info, NULL) == -1 && errno == EFAULT);
+  assert(host_calls == 0);
+
+  struct timespec bad_ts[] = {{-1, 0}, {0, -1}, {0, 1000000000L}};
+  for (unsigned i = 0; i < sizeof bad_ts / sizeof bad_ts[0]; i++) {
+    errno = 0;
+    assert(sigtimedwait(&set, &info, &bad_ts[i]) == -1 && errno == EINVAL);
+    assert(host_calls == 0);
+  }
+
+  // Zero timeout with NULL info.
+  struct timespec zero_ts = {0, 0};
+  next_rc = 0;
+  next_signo = SIGUSR1;
+  assert(sigtimedwait(&set, NULL, &zero_ts) == SIGUSR1);
+  assert(host_calls == 1 && seen_set == expected_bits && !seen_has_info &&
+         seen_has_timeout && seen_timeout.tv_sec == 0 &&
+         seen_timeout.tv_nsec == 0 && seen_timeout.pad == 0);
+
+  // CLD_EXITED mapping with non-zero timeout.
+  struct timespec ts = {2, 500000000L};
+  next_signo = SIGCHLD;
+  next_info = (struct raw_siginfo){
+      .code = CLD_EXITED, .pid = 42, .status = 7, .val_lo = 0, .val_hi = 0, .overrun = 0};
+  assert(sigtimedwait(&set, &info, &ts) == SIGCHLD);
+  assert(seen_has_info && seen_has_timeout && seen_timeout.tv_sec == 2 &&
+         seen_timeout.tv_nsec == 500000000 && seen_timeout.pad == 0);
+  assert(info.si_signo == SIGCHLD && info.si_code == CLD_EXITED &&
+         info.si_pid == 42 && info.si_status == 7);
+
+  // SI_TIMER mapping.
+  next_signo = SIGALRM;
+  next_info = (struct raw_siginfo){
+      .code = SI_TIMER, .pid = 9, .status = 0, .val_lo = 1234, .val_hi = 0, .overrun = 3};
+  assert(sigtimedwait(&set, &info, NULL) == SIGALRM);
+  assert(seen_has_info && !seen_has_timeout);
+  assert(info.si_signo == SIGALRM && info.si_code == SI_TIMER &&
+         info.si_timerid == 9 && info.si_overrun == 3 && info.si_int == 1234);
+
+  // sigwaitinfo delegates with timeout == NULL and maps SI_QUEUE.
+  next_signo = SIGUSR2;
+  next_info = (struct raw_siginfo){
+      .code = SI_QUEUE, .pid = 55, .status = 0, .val_lo = 999, .val_hi = 0, .overrun = 0};
+  assert(sigwaitinfo(&set, &info) == SIGUSR2);
+  assert(seen_has_info && !seen_has_timeout);
+  assert(info.si_signo == SIGUSR2 && info.si_code == SI_QUEUE &&
+         info.si_pid == 55 && info.si_int == 999);
+
+  // Error return leaves caller's siginfo_t untouched.
+  memset(&info, 0x33, sizeof info);
+  next_rc = -EAGAIN;
+  errno = 0;
+  assert(sigtimedwait(&set, &info, &zero_ts) == -1 && errno == EAGAIN);
+  for (size_t i = 0; i < sizeof info; i++) {
+    assert(((const unsigned char *)&info)[i] == 0x33);
+  }
+
+  // sigwait validates pointers without modifying errno.
+  int sig = -1;
+  errno = ERANGE;
+  host_calls = 0;
+  assert(sigwait(NULL, &sig) == EINVAL && errno == ERANGE && host_calls == 0);
+  assert(sigwait(&set, NULL) == EINVAL && errno == ERANGE && host_calls == 0);
+
+  // sigwait retries on EINTR and preserves errno.
+  next_rc = 0;
+  next_signo = SIGUSR2;
+  eintr_retries = 2;
+  errno = ERANGE;
+  assert(sigwait(&set, &sig) == 0 && sig == SIGUSR2 && errno == ERANGE);
+  assert(host_calls == 3 && !seen_has_info && !seen_has_timeout);
+
+  // sigwait returns positive errno on non-EINTR failure without modifying errno.
+  next_rc = -ENOSYS;
+  sig = -1;
+  errno = ERANGE;
+  assert(sigwait(&set, &sig) == ENOSYS && sig == -1 && errno == ERANGE);
+  return 0;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -Wl,--gc-sections -Wl,--wrap=__waffle_runtime_sigtimedwait -Wl,--max-memory=268435456 \
+  "$work/sigtimedwait-behavior.c" -o "$work/sigtimedwait-behavior.wasm"
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y \
+    "$work/sigtimedwait-behavior.wasm"
+fi
 
 # 6. Process wait/waitpid/waitid/posix_spawn guest: exact waitid & release_start_status
 #    imports and zero retired runtime_proc.wait/wait_pid imports.

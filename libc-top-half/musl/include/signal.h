@@ -32,8 +32,10 @@ extern "C" {
 #define __NEED_size_t
 #define __NEED_pid_t
 #define __NEED_uid_t
+#define __NEED_struct_timespec
 #define __NEED_pthread_t
 #define __NEED_pthread_attr_t
+#define __NEED_time_t
 #define __NEED_clock_t
 #define __NEED_sigset_t
 
@@ -248,11 +250,11 @@ int sigpending(sigset_t *);
 /* Waffle's mask is per process; images that call these are single-threaded. */
 int pthread_sigmask(int, const sigset_t *__restrict, sigset_t *__restrict);
 int sigsuspend(const sigset_t *);
-
-#ifdef __wasilibc_unmodified_upstream /* WASI has no signals */
 int sigwait(const sigset_t *__restrict, int *__restrict);
 int sigwaitinfo(const sigset_t *__restrict, siginfo_t *__restrict);
 int sigtimedwait(const sigset_t *__restrict, siginfo_t *__restrict, const struct timespec *__restrict);
+
+#ifdef __wasilibc_unmodified_upstream /* WASI has no sigqueue */
 int sigqueue(pid_t, int, union sigval);
 #endif
 
@@ -339,7 +341,7 @@ typedef long sig_atomic_t;
 void (*signal(int, void (*)(int)))(int);
 int raise(int);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no sigtimedwait */
+#ifdef __wasilibc_unmodified_upstream /* WASI uses 64-bit time_t directly */
 #if _REDIR_TIME64
 #if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) \
  || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \

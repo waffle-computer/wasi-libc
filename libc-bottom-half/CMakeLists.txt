@@ -149,6 +149,7 @@ set(bottom_half_sources
   sources/waffle-abort.c
   sources/waffle-signal-dispatch.c
   sources/waffle-signal-ops.c
+  sources/waffle-signal-wait.c
   sources/waffle-signal.c
   sources/__cabi_realloc_wrapper.S
 )
@@ -256,7 +257,7 @@ set_source_files_properties(sources/wasip3.c PROPERTIES
   COMPILE_OPTIONS -fvisibility=hidden)
 set_source_files_properties(sources/webp2.c PROPERTIES
   COMPILE_OPTIONS -fvisibility=hidden)
-set_source_files_properties(sources/waffle-signal-ops.c PROPERTIES
+set_source_files_properties(sources/waffle-signal-ops.c sources/waffle-signal-wait.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
 set_source_files_properties(sources/waffle-fs-hooks.c sources/waffle-timers.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
