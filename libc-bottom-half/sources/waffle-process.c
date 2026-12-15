@@ -1,7 +1,7 @@
 // Waffle's POSIX process surface over the runtime_proc kernel imports.
 // Linking waffle-process.o replaces libc.a's stock WASI pipe, dup and
 // close-on-exec behaviour and adds getpid, getppid, gettid, kill, wait, waitpid,
-// waitid, posix_spawn and the exec family.
+// waitid, wait3, wait4, posix_spawn and the exec family.
 #define _GNU_SOURCE
 #include <wasi/api.h>
 #if !defined(__wasip1__)
@@ -937,3 +937,14 @@ int execvp(const char *file, char *const argv[]) {
 #include "../../libc-top-half/musl/src/process/execle.c"
 #include "../../libc-top-half/musl/src/process/execlp.c"
 #include "../../libc-top-half/musl/src/process/execv.c"
+
+pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage) {
+  pid_t rc = waitpid(pid, status, options);
+  if (rc > 0 && usage)
+    memset(usage, 0, sizeof *usage);
+  return rc;
+}
+
+pid_t wait3(int *status, int options, struct rusage *usage) {
+  return wait4(-1, status, options, usage);
+}

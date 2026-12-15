@@ -17,7 +17,7 @@ typedef enum {
 	P_PIDFD = 3
 } idtype_t;
 
-/* Waffle's waffle-process.o provides wait, waitpid and waitid. */
+/* Waffle's waffle-process.o provides wait, waitpid, waitid, wait3 and wait4. */
 pid_t wait (int *);
 pid_t waitpid (pid_t, int *, int );
 
@@ -28,9 +28,13 @@ pid_t waitpid (pid_t, int *, int );
 int waitid (idtype_t, id_t, siginfo_t *, int);
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* Waffle waits for one known child */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 #if defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
+#ifdef __wasilibc_unmodified_upstream
 #include <sys/resource.h>
+#else
+#include <__struct_rusage.h>
+#endif
 pid_t wait3 (int *, int, struct rusage *);
 pid_t wait4 (pid_t, int *, int, struct rusage *);
 #endif

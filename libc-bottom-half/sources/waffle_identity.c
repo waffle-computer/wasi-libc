@@ -114,3 +114,25 @@ struct passwd *getpwent(void) {
   enumerated = 1;
   return principal();
 }
+
+static int keep_identity(int allowed) {
+  if (allowed)
+    return 0;
+  errno = EPERM;
+  return -1;
+}
+
+int setuid(uid_t uid) { return keep_identity(uid == __WAFFLE_PRINCIPAL_UID); }
+int seteuid(uid_t uid) { return keep_identity(uid == __WAFFLE_PRINCIPAL_UID); }
+int setgid(gid_t gid) { return keep_identity(gid == __WAFFLE_PRINCIPAL_GID); }
+int setegid(gid_t gid) { return keep_identity(gid == __WAFFLE_PRINCIPAL_GID); }
+
+int setreuid(uid_t r, uid_t e) {
+  return keep_identity((r == (uid_t)-1 || r == __WAFFLE_PRINCIPAL_UID) &&
+                       (e == (uid_t)-1 || e == __WAFFLE_PRINCIPAL_UID));
+}
+
+int setregid(gid_t r, gid_t e) {
+  return keep_identity((r == (gid_t)-1 || r == __WAFFLE_PRINCIPAL_GID) &&
+                       (e == (gid_t)-1 || e == __WAFFLE_PRINCIPAL_GID));
+}
