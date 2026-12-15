@@ -16,6 +16,7 @@
 // that entry and returns ENOSYS if POLLPRI is the only event requested
 // across the entire call.
 #define POLLPRI 0x0200
+#define POLLRDHUP 0x0400
 
 #define POLLERR 0x1000
 #define POLLHUP 0x2000

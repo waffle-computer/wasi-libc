@@ -4,6 +4,8 @@
 // Waffle's POSIX file modes, ownership and umask. See docs/wasi-libc.md in the
 // Waffle repository.
 
+#include <__typedef_clockid_t.h>
+#include <__typedef_sigset_t.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <wasi/api.h>
@@ -50,12 +52,16 @@ typedef struct __waffle_filestat_ext {
 #define __WAFFLE_EVENTRWFLAGS_ERR ((__wasi_eventrwflags_t)0x0800)
 #define __WAFFLE_EVENTRWFLAGS_HUP ((__wasi_eventrwflags_t)0x1000)
 #define __WAFFLE_EVENTRWFLAGS_NVAL ((__wasi_eventrwflags_t)0x2000)
+#define __WAFFLE_EVENTRWFLAGS_RDHUP ((__wasi_eventrwflags_t)0x4000)
 #define __WAFFLE_EVENTRWFLAGS_REVENTS ((__wasi_eventrwflags_t)0x8000)
 // Waffle's poll_oneoff subscription to a descriptor's state alone, laid out as
 // FD_READ's: it fires only on an error, a hangup or a closed descriptor, as
 // Linux's poll watches a pollfd whose events are 0. Preview 1 defines tags 0
 // to 2, so a stock host refuses it with EINVAL.
 #define __WAFFLE_EVENTTYPE_FD_STATE ((__wasi_eventtype_t)3)
+// Waffle's poll_oneoff subscription to POLLRDHUP without POLLIN, laid out as
+// FD_READ's: it fires on peer half-close (POLLRDHUP) or unmaskable state bits.
+#define __WAFFLE_EVENTTYPE_FD_RDHUP ((__wasi_eventtype_t)4)
 
 // The Waffle profile's hooks. waffle-fs-hooks.c defines each over a
 // runtime_fs import; a plain link leaves them null and imports nothing new.
@@ -150,5 +156,33 @@ int __waffle_nocwd_mkfifoat(int dirfd, const char *path, mode_t mode);
 // truncate's route through the path-truncate hook: 0, or -1 with the host's
 // errno, which is final; 1 only when no hook is linked.
 int __waffle_truncate(const char *path, off_t length);
+
+struct itimerspec;
+
+struct __waffle_raw_timespec {
+  int64_t tv_sec;
+  int32_t tv_nsec;
+  int32_t _pad;
+};
+_Static_assert(sizeof(struct __waffle_raw_timespec) == 16,
+               "__waffle_raw_timespec must be 16 bytes");
+
+struct __waffle_raw_itimerspec {
+  struct __waffle_raw_timespec it_interval;
+  struct __waffle_raw_timespec it_value;
+};
+_Static_assert(sizeof(struct __waffle_raw_itimerspec) == 32,
+               "__waffle_raw_itimerspec must be 32 bytes");
+
+__attribute__((__visibility__("hidden"))) uint64_t
+__waffle_pack_sigset(const sigset_t *set);
+__attribute__((__visibility__("hidden"))) int
+__waffle_decode_clock_id(clockid_t clock_id, int32_t *out);
+__attribute__((__visibility__("hidden"))) void
+__waffle_pack_itimerspec(const struct itimerspec *src,
+                         struct __waffle_raw_itimerspec *dst);
+__attribute__((__visibility__("hidden"))) void
+__waffle_unpack_itimerspec(const struct __waffle_raw_itimerspec *src,
+                           struct itimerspec *dst);
 
 #endif

@@ -16,6 +16,12 @@ extern const struct __clockid _CLOCK_MONOTONIC;
 #define CLOCK_MONOTONIC (&_CLOCK_MONOTONIC)
 extern const struct __clockid _CLOCK_REALTIME;
 #define CLOCK_REALTIME (&_CLOCK_REALTIME)
+extern const struct __clockid _CLOCK_BOOTTIME;
+#define CLOCK_BOOTTIME (&_CLOCK_BOOTTIME)
+extern const struct __clockid _CLOCK_REALTIME_ALARM;
+#define CLOCK_REALTIME_ALARM (&_CLOCK_REALTIME_ALARM)
+extern const struct __clockid _CLOCK_BOOTTIME_ALARM;
+#define CLOCK_BOOTTIME_ALARM (&_CLOCK_BOOTTIME_ALARM)
 
 /*
  * TIME_UTC is the only standardized time base value.

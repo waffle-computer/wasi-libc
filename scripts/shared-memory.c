@@ -13,10 +13,13 @@
 #include <unistd.h>
 
 enum { PAGE = 65536, RW = PROT_READ | PROT_WRITE, FILE_FD = 42 };
-_Static_assert(MFD_CLOEXEC == 1 && MFD_ALLOW_SEALING == 2, "memfd flags");
+_Static_assert(MFD_CLOEXEC == 1 && MFD_ALLOW_SEALING == 2 &&
+                   MFD_HUGETLB == 4 && MFD_NOEXEC_SEAL == 8 && MFD_EXEC == 16,
+               "memfd flags");
 _Static_assert(F_ADD_SEALS == 1033 && F_GET_SEALS == 1034, "seal commands");
 _Static_assert(F_SEAL_SEAL == 1 && F_SEAL_SHRINK == 2 && F_SEAL_GROW == 4 &&
-                   F_SEAL_WRITE == 8 && F_SEAL_FUTURE_WRITE == 16,
+                   F_SEAL_WRITE == 8 && F_SEAL_FUTURE_WRITE == 16 &&
+                   F_SEAL_EXEC == 32,
                "seal bits");
 
 #define FAILS(call, result, error)                                             \
@@ -39,7 +42,7 @@ static void invalid_names(void) {
   name[250] = 0;
   FAILS(memfd_create(name, 0), -1, EINVAL);
   FAILS(memfd_create(NULL, 0), -1, EFAULT);
-  FAILS(memfd_create("pool", MFD_HUGETLB), -1, EINVAL);
+  FAILS(memfd_create("pool", 0x20U), -1, EINVAL);
   FAILS(fcntl(-1, F_GET_SEALS), -1, EBADF);
   FAILS(fcntl(-1, F_ADD_SEALS, F_SEAL_GROW), -1, EBADF);
 }
@@ -172,6 +175,8 @@ static void anonymous_maps(void) {
 #ifndef WITH_PROFILE
 static void stock_files(void) {
   FAILS(memfd_create("pool", MFD_CLOEXEC), -1, ENOSYS);
+  FAILS(memfd_create("pool", MFD_HUGETLB), -1, ENOSYS);
+  FAILS(memfd_create("pool", MFD_NOEXEC_SEAL), -1, ENOSYS);
   int fd = shm_open("///keymap", O_CREAT | O_EXCL | O_RDWR, 0600);
   assert(fd >= 0);
   assert(!shm_unlink("keymap"));

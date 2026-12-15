@@ -91,8 +91,11 @@ set(bottom_half_sources
   cloudlibc/src/libc/sys/uio/pwritev.c
   cloudlibc/src/libc/sys/uio/readv.c
   cloudlibc/src/libc/sys/uio/writev.c
+  cloudlibc/src/libc/time/CLOCK_BOOTTIME.c
+  cloudlibc/src/libc/time/CLOCK_BOOTTIME_ALARM.c
   cloudlibc/src/libc/time/CLOCK_MONOTONIC.c
   cloudlibc/src/libc/time/CLOCK_REALTIME.c
+  cloudlibc/src/libc/time/CLOCK_REALTIME_ALARM.c
   cloudlibc/src/libc/time/clock_getres.c
   cloudlibc/src/libc/time/clock_gettime.c
   cloudlibc/src/libc/time/clock_nanosleep.c
@@ -226,6 +229,10 @@ if (WASI STREQUAL "p1")
     sources/__waffle_locks_default.c
     sources/__waffle_sockets_default.c
     sources/flock.c
+    sources/waffle-epoll.c
+    sources/waffle-eventfd.c
+    sources/waffle-signalfd.c
+    sources/waffle-timerfd.c
     sources/waffle-timers.c
     sources/waffle_chown.c
     sources/waffle_group.c
@@ -260,8 +267,14 @@ set_source_files_properties(sources/webp2.c PROPERTIES
   COMPILE_OPTIONS -fvisibility=hidden)
 set_source_files_properties(sources/waffle-signal-ops.c sources/waffle-signal-wait.c PROPERTIES
   COMPILE_OPTIONS -ffunction-sections)
-set_source_files_properties(sources/waffle-fs-hooks.c sources/waffle-timers.c PROPERTIES
-  COMPILE_OPTIONS -ffunction-sections)
+set_source_files_properties(
+  sources/waffle-fs-hooks.c
+  sources/waffle-timers.c
+  sources/waffle-eventfd.c
+  sources/waffle-timerfd.c
+  sources/waffle-signalfd.c
+  sources/waffle-epoll.c
+  PROPERTIES COMPILE_OPTIONS -ffunction-sections)
 
 add_object_library(bottom-half ${bottom_half_sources})
 foreach(obj bottom-half-shared bottom-half-static)

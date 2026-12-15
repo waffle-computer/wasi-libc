@@ -15,6 +15,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#include <wasi/waffle_posix.h>
 
 #define RUNTIME_PROC(name)                                                     \
   __attribute__((import_module("runtime_proc"), import_name(name)))
@@ -37,20 +38,6 @@ struct waffle_raw_itimerval {
 _Static_assert(sizeof(struct waffle_raw_itimerval) == 32,
                "waffle_raw_itimerval must be 32 bytes");
 
-struct waffle_raw_timespec {
-  int64_t tv_sec;
-  int32_t tv_nsec;
-  int32_t _pad;
-};
-_Static_assert(sizeof(struct waffle_raw_timespec) == 16,
-               "waffle_raw_timespec must be 16 bytes");
-
-struct waffle_raw_itimerspec {
-  struct waffle_raw_timespec it_interval;
-  struct waffle_raw_timespec it_value;
-};
-_Static_assert(sizeof(struct waffle_raw_itimerspec) == 32,
-               "waffle_raw_itimerspec must be 32 bytes");
 _Static_assert(sizeof(union sigval) == 4,
                "wasm32 union sigval must be 4 bytes");
 
@@ -66,10 +53,11 @@ __waffle_rp_timer_create(int32_t clock_id, int32_t notify, int32_t signo,
                          int32_t *out_id);
 RUNTIME_PROC("timer_settime") extern int32_t
 __waffle_rp_timer_settime(int32_t timer_id, int32_t flags,
-                          const struct waffle_raw_itimerspec *new_val,
-                          struct waffle_raw_itimerspec *old_val);
+                          const struct __waffle_raw_itimerspec *new_val,
+                          struct __waffle_raw_itimerspec *old_val);
 RUNTIME_PROC("timer_gettime") extern int32_t
-__waffle_rp_timer_gettime(int32_t timer_id, struct waffle_raw_itimerspec *out);
+__waffle_rp_timer_gettime(int32_t timer_id,
+                          struct __waffle_raw_itimerspec *out);
 RUNTIME_PROC("timer_getoverrun") extern int32_t
 __waffle_rp_timer_getoverrun(int32_t timer_id);
 RUNTIME_PROC("timer_delete") extern int32_t
@@ -96,8 +84,9 @@ static void unpack_itimerval(const struct waffle_raw_itimerval *src,
   dst->it_value.tv_usec = (suseconds_t)src->it_value.tv_usec;
 }
 
-static void pack_itimerspec(const struct itimerspec *src,
-                            struct waffle_raw_itimerspec *dst) {
+__attribute__((__visibility__("hidden"))) void
+__waffle_pack_itimerspec(const struct itimerspec *src,
+                         struct __waffle_raw_itimerspec *dst) {
   dst->it_interval.tv_sec = (int64_t)src->it_interval.tv_sec;
   dst->it_interval.tv_nsec = (int32_t)src->it_interval.tv_nsec;
   dst->it_interval._pad = 0;
@@ -106,21 +95,35 @@ static void pack_itimerspec(const struct itimerspec *src,
   dst->it_value._pad = 0;
 }
 
-static void unpack_itimerspec(const struct waffle_raw_itimerspec *src,
-                              struct itimerspec *dst) {
+__attribute__((__visibility__("hidden"))) void
+__waffle_unpack_itimerspec(const struct __waffle_raw_itimerspec *src,
+                           struct itimerspec *dst) {
   dst->it_interval.tv_sec = (time_t)src->it_interval.tv_sec;
   dst->it_interval.tv_nsec = (long)src->it_interval.tv_nsec;
   dst->it_value.tv_sec = (time_t)src->it_value.tv_sec;
   dst->it_value.tv_nsec = (long)src->it_value.tv_nsec;
 }
 
-static int decode_clock_id(clockid_t clock_id, int32_t *out) {
+__attribute__((__visibility__("hidden"))) int
+__waffle_decode_clock_id(clockid_t clock_id, int32_t *out) {
   if (clock_id == CLOCK_REALTIME) {
-    *out = (int32_t)__WASI_CLOCKID_REALTIME;
+    *out = CLOCKID_REALTIME;
     return 0;
   }
   if (clock_id == CLOCK_MONOTONIC) {
-    *out = (int32_t)__WASI_CLOCKID_MONOTONIC;
+    *out = CLOCKID_MONOTONIC;
+    return 0;
+  }
+  if (clock_id == CLOCK_BOOTTIME) {
+    *out = CLOCKID_BOOTTIME;
+    return 0;
+  }
+  if (clock_id == CLOCK_REALTIME_ALARM) {
+    *out = CLOCKID_REALTIME_ALARM;
+    return 0;
+  }
+  if (clock_id == CLOCK_BOOTTIME_ALARM) {
+    *out = CLOCKID_BOOTTIME_ALARM;
     return 0;
   }
   errno = EINVAL;
@@ -224,7 +227,11 @@ int timer_create(clockid_t clock_id, struct sigevent *__restrict sevp,
     return -1;
   }
   int32_t raw_clock = 0;
-  if (decode_clock_id(clock_id, &raw_clock) < 0) return -1;
+  if (__waffle_decode_clock_id(clock_id, &raw_clock) < 0) return -1;
+  if (raw_clock != CLOCKID_REALTIME && raw_clock != CLOCKID_MONOTONIC) {
+    errno = EINVAL;
+    return -1;
+  }
   int32_t notify = 0;
   int32_t signo = 0;
   uint32_t sival_lo = 0;
@@ -248,13 +255,13 @@ int timer_settime(timer_t timerid, int flags,
   }
   int32_t raw_id = 0;
   if (decode_timer_id(timerid, &raw_id) < 0) return -1;
-  struct waffle_raw_itimerspec raw_new;
-  struct waffle_raw_itimerspec raw_old;
-  pack_itimerspec(value, &raw_new);
+  struct __waffle_raw_itimerspec raw_new;
+  struct __waffle_raw_itimerspec raw_old;
+  __waffle_pack_itimerspec(value, &raw_new);
   int32_t rc = __waffle_rp_timer_settime(raw_id, flags, &raw_new,
                                          ovalue ? &raw_old : NULL);
   if (rc < 0) return fail(rc);
-  if (ovalue != NULL) unpack_itimerspec(&raw_old, ovalue);
+  if (ovalue != NULL) __waffle_unpack_itimerspec(&raw_old, ovalue);
   return 0;
 }
 
@@ -265,10 +272,10 @@ int timer_gettime(timer_t timerid, struct itimerspec *value) {
   }
   int32_t raw_id = 0;
   if (decode_timer_id(timerid, &raw_id) < 0) return -1;
-  struct waffle_raw_itimerspec raw;
+  struct __waffle_raw_itimerspec raw;
   int32_t rc = __waffle_rp_timer_gettime(raw_id, &raw);
   if (rc < 0) return fail(rc);
-  unpack_itimerspec(&raw, value);
+  __waffle_unpack_itimerspec(&raw, value);
   return 0;
 }
 

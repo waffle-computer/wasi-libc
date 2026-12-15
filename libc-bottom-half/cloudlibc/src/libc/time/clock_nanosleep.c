@@ -38,16 +38,21 @@ int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *rqtp,
 #if defined(__wasip1__)
   if (clock_id == NULL)
     return EINVAL;
+  if (clock_id->id == CLOCKID_REALTIME_ALARM ||
+      clock_id->id == CLOCKID_BOOTTIME_ALARM)
+    return ENOTSUP;
+  int32_t sleep_clock =
+      clock_id->id == CLOCKID_BOOTTIME ? (int32_t)__WASI_CLOCKID_MONOTONIC
+                                       : (int32_t)clock_id->id;
   if (__waffle_clock_nanosleep_hook) {
-    int result = __waffle_clock_nanosleep_hook((int32_t)clock_id->id, flags,
-                                              rqtp, rmtp);
+    int result = __waffle_clock_nanosleep_hook(sleep_clock, flags, rqtp, rmtp);
     if (result != ENOSYS)
       return result;
   }
   // Prepare polling subscription.
   __wasi_subscription_t sub = {
       .u.tag = __WASI_EVENTTYPE_CLOCK,
-      .u.u.clock.id = clock_id->id,
+      .u.u.clock.id = (__wasi_clockid_t)sleep_clock,
       .u.u.clock.flags = flags,
   };
   if (!timespec_to_timestamp_clamp(rqtp, &sub.u.u.clock.timeout))
