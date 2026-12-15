@@ -28,7 +28,13 @@ static int publish_directory(int fd, const char *prefix, char *relative) {
   // A preopen root has relative name ".". The root prefix is empty.
   size_t abs_len = strlen(prefix);
   size_t rel_len = strcmp(relative, ".") == 0 ? 0 : strlen(relative);
-  size_t prefix_len = 1 + abs_len + (abs_len && rel_len);
+  size_t separators = 1 + (abs_len && rel_len);
+  if (abs_len >= SIZE_MAX - separators ||
+      rel_len >= SIZE_MAX - separators - abs_len) {
+    errno = ENOMEM;
+    return -1;
+  }
+  size_t prefix_len = separators + abs_len;
   char *next = realloc(relative, prefix_len + rel_len + 1);
   if (!next) {
     errno = ENOMEM;

@@ -3,7 +3,7 @@
 # the real two-thread races at lookup and publication.
 chdir_flags=(--target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -Wl,--gc-sections
   -I "$repo_root/libc-bottom-half/headers/private"
-  -Wl,--wrap=free,--wrap=fstatat,--wrap=__wasilibc_find_abspath_owned)
+  -Wl,--wrap=strdup,--wrap=realloc,--wrap=strlen,--wrap=free,--wrap=fstatat,--wrap=__wasilibc_find_abspath_owned)
 for variant in stock hooks; do
   variant_flags=()
   [[ "$variant" == hooks ]] && variant_flags=(-DWITH_HOOKS)
@@ -24,7 +24,7 @@ run_chdir_guest() {
   shift 4
   local mount=/
   [[ "$layout" == noroot ]] && mount=/sandbox
-  if ! "$engine" run "$@" --dir "$work/chdir-root::$mount" "$work/$guest.wasm" "$layout" "$phase" \
+  if ! timeout 120 "$engine" run "$@" --dir "$work/chdir-root::$mount" "$work/$guest.wasm" "$layout" "$phase" \
     > "$work/$guest.out" 2>&1; then
     echo "FAIL: the $guest guest failed ($layout $phase):" >&2
     cat "$work/$guest.out" >&2
@@ -48,6 +48,8 @@ if [[ "$target" == *-threads && -n "${WASMTIME_THREADS:-}" ]]; then
   for variant in stock hooks; do
     for layout in root noroot; do
       run_chdir_guest "$WASMTIME_THREADS" "chdir-race-$variant" "$layout" concurrent \
+        -S threads -W threads=y,shared-memory=y
+      run_chdir_guest "$WASMTIME_THREADS" "chdir-race-$variant" "$layout" reset \
         -S threads -W threads=y,shared-memory=y
       run_chdir_guest "$WASMTIME_THREADS" "chdir-race-$variant" "$layout" lookup \
         -S threads -W threads=y,shared-memory=y

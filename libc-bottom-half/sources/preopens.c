@@ -17,6 +17,8 @@
 #include <wasi/preopen_path.h>
 #ifdef __wasip1__
 #include <wasi/waffle_posix.h>
+// Only this caller can omit cwd handling in a stock open-only link.
+#pragma weak __wasilibc_absolutize
 #endif
 #include <wasi/report-error.h>
 
@@ -42,15 +44,18 @@ typedef struct {
 
 typedef __wasi_fd_t preopen_t;
 
+// Retire the descriptor but keep borrowed prefix strings valid until reset.
+#define RETIRED_FD ((__wasi_fd_t)-1)
+
 static void assert_preopen_valid(preopen_t fd) {
   (void)fd;
   assert(fd != AT_FDCWD);
-  assert(fd != -1);
+  assert(fd != RETIRED_FD);
 }
 
 #ifndef NDEBUG
 static void preopen_state_assert_open(const preopen_state_t *state) {
-  assert(state->fd != -1);
+  assert_preopen_valid(state->fd);
 }
 #endif
 
@@ -110,6 +115,14 @@ typedef struct preopen {
   preopen_state_t state;
 } preopen;
 
+static bool retired(const preopen *pre) {
+#ifdef __wasip1__
+  return pre->state.fd == RETIRED_FD;
+#else
+  return false;
+#endif
+}
+
 /// A simple growable array of `preopen`.
 static _Atomic _Bool preopens_populated = false;
 static preopen *preopens;
@@ -128,7 +141,8 @@ static void assert_invariants(void) {
   for (size_t i = 0; i < num_preopens; ++i) {
     const preopen *pre = &preopens[i];
     assert(pre->prefix != NULL);
-    preopen_state_assert_open(&pre->state);
+    if (!retired(pre))
+      preopen_state_assert_open(&pre->state);
 #ifdef __wasm__
     assert((uintptr_t)pre->prefix <
            (__uint128_t)__builtin_wasm_memory_size(0) * PAGESIZE);
@@ -231,6 +245,50 @@ static void lock_populated(void) {
 }
 
 #ifdef __wasip1__
+// Update all names registered for the descriptor while still holding the
+// lock across the host operation. A reset must never rediscover a closing fd.
+static void replace_locked(__wasi_fd_t fd, __wasi_fd_t replacement) {
+  for (size_t i = 0; i < num_preopens; ++i) {
+    if (preopens[i].state.fd == fd)
+      preopens[i].state.fd = replacement;
+  }
+}
+
+__wasi_errno_t __wasilibc_close_preopen_fd(int fd) {
+  if (fd < 0)
+    return __wasi_fd_close((__wasi_fd_t)fd);
+  lock_populated();
+  __wasi_errno_t err = __wasi_fd_close((__wasi_fd_t)fd);
+  if (!err || err == __WASI_ERRNO_BADF)
+    replace_locked(fd, RETIRED_FD);
+  STRONG_UNLOCK(lock);
+  return err;
+}
+
+__wasi_errno_t __wasilibc_renumber_preopen_fd(int fd, int newfd) {
+  if (fd < 0 || newfd < 0)
+    return __wasi_fd_renumber((__wasi_fd_t)fd, (__wasi_fd_t)newfd);
+  lock_populated();
+  __wasi_errno_t err = __wasi_fd_renumber((__wasi_fd_t)fd, (__wasi_fd_t)newfd);
+  if (!err && fd != newfd) {
+    replace_locked(newfd, RETIRED_FD);
+    replace_locked(fd, newfd);
+  }
+  STRONG_UNLOCK(lock);
+  return err;
+}
+
+int32_t __wasilibc_dup_exact_preopen_fd(int fd, int newfd, uint32_t mode,
+                                        __wasilibc_dup_fn dup_fn) {
+  // Dup keeps the target occupied, so a later scan can still pass it.
+  STRONG_LOCK(lock);
+  int32_t result = dup_fn(fd, newfd, mode);
+  if (result >= 0 && preopens_populated)
+    replace_locked(newfd, RETIRED_FD);
+  STRONG_UNLOCK(lock);
+  return result;
+}
+
 int __wasilibc_register_preopened_fd(int fd, const char *prefix) {
   if (fd < 0) {
     errno = EBADF;
@@ -253,6 +311,8 @@ static int match_locked(const char *path, const char **prefix,
   int fd = -1;
   for (size_t i = num_preopens; i > 0; --i) {
     const preopen *pre = &preopens[i - 1];
+    if (retired(pre))
+      continue;
     size_t len = strlen(pre->prefix);
     if (fd >= 0 && len <= match_len)
       continue;
@@ -317,20 +377,28 @@ int __wasilibc_resolve_paths(struct __wasilibc_path *first,
     return -1;
   }
 
+#ifdef __wasip1__
+  // Preserve the spelling of both operands. The kernel chooses the root
+  // for absolute names and the current directory for relative AT_FDCWD.
+  if (__waffle_cwd_route() == __WAFFLE_CWD_KERNEL) {
+    if (*first->name == '/')
+      first->fd = AT_FDCWD;
+    if (second && *second->name == '/')
+      second->fd = AT_FDCWD;
+    return 0;
+  }
+#endif
+
   struct __wasilibc_path *a = uses_cwd(first) ? first : NULL;
   struct __wasilibc_path *b = uses_cwd(second) ? second : NULL;
 #ifdef __wasip1__
-  // No name lookup or preopen discovery for a kernel-relative operand.
-  if ((a || b) && __waffle_cwd_route() == __WAFFLE_CWD_KERNEL)
-    a = b = NULL;
   if ((a || b) && __wasilibc_absolutize && __wasilibc_absolutize(a, b))
 #else
   if ((a || b) && __wasilibc_absolutize(a, b))
 #endif
     return -1;
 
-  // Absolute names ignore the supplied dirfd. Explicit relative dirfds and
-  // kernel-relative operands go through unchanged.
+  // Absolute names ignore the supplied dirfd. Keep explicit relative dirfds.
   if (*first->name == '/')
     a = first;
   if (second && *second->name == '/')
@@ -448,13 +516,12 @@ software:
 void __wasilibc_reset_preopens(void) {
   STRONG_LOCK(lock);
 
-  if (num_preopens) {
-    for (unsigned i = 0; i < num_preopens; ++i) {
-      free((void *)preopens[i].prefix);
+  for (size_t i = 0; i < num_preopens; ++i) {
+    free(preopens[i].prefix);
+    if (!retired(&preopens[i]))
       preopen_state_close(&preopens[i].state);
-    }
-    free(preopens);
   }
+  free(preopens);
 
   preopens_populated = false;
   preopens = NULL;

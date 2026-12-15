@@ -18,6 +18,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <wasi/preopen_path.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_process.h>
 #include "../../libc-top-half/musl/src/process/fdop.h"
@@ -123,6 +124,12 @@ int dup(int fd) {
   return descriptor_result(__waffle_rp_fd_dup(fd, 0, 0));
 }
 
+__attribute__((__weak__)) int32_t
+__wasilibc_dup_exact_preopen_fd(int fd, int newfd, uint32_t mode,
+                                 __wasilibc_dup_fn dup_fn) {
+  return dup_fn(fd, newfd, mode);
+}
+
 int __dup3(int fd, int newfd, int flags) {
   if ((flags & ~O_CLOEXEC) != 0 || fd == newfd) {
     errno = EINVAL;
@@ -133,7 +140,8 @@ int __dup3(int fd, int newfd, int flags) {
     return -1;
   }
   uint32_t mode = RP_DUP_EXACT | ((flags & O_CLOEXEC) != 0 ? RP_CLOEXEC : 0);
-  return descriptor_result(__waffle_rp_fd_dup(fd, newfd, mode));
+  return descriptor_result(
+      __wasilibc_dup_exact_preopen_fd(fd, newfd, mode, __waffle_rp_fd_dup));
 }
 
 int dup3(int fd, int newfd, int flags) { return __dup3(fd, newfd, flags); }
@@ -148,7 +156,8 @@ int dup2(int fd, int newfd) {
     int32_t result = __waffle_rp_fd_cloexec(fd, WAFFLE_CLOEXEC_QUERY);
     return result < 0 ? fail(result) : newfd;
   }
-  return descriptor_result(__waffle_rp_fd_dup(fd, newfd, RP_DUP_EXACT));
+  return descriptor_result(
+      __wasilibc_dup_exact_preopen_fd(fd, newfd, RP_DUP_EXACT, __waffle_rp_fd_dup));
 }
 
 int __waffle_fill_stdio(int fd) {

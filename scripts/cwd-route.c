@@ -13,7 +13,7 @@
 #include <wasi/waffle_posix.h>
 
 enum { ROOT = 10, MOUNT, NEWEST, EXPLICIT, NEXT };
-enum { INVALID_ROUTE = 2 };
+enum { INVALID_ROUTE = 2, BAD_DIRFD = 999 };
 static int route = __WAFFLE_CWD_PREOPENS;
 static int host_error, host_reads, publish, changes, fd_changes;
 static const char *host_name = "/mount/old";
@@ -97,6 +97,52 @@ uint32_t __wrap___waffle_runtime_fs_path_mkfifo(uint32_t fd, const char *path,
   return denial;
 }
 
+static int probes;
+
+__wasi_errno_t __wrap___wasi_fd_prestat_get(__wasi_fd_t fd,
+                                            __wasi_prestat_t *out) {
+  probes++;
+  return __WASI_ERRNO_BADF;
+}
+
+__wasi_errno_t __wrap___wasi_fd_fdstat_get(__wasi_fd_t fd,
+                                           __wasi_fdstat_t *out) {
+  if (fd != (__wasi_fd_t)AT_FDCWD)
+    return __WASI_ERRNO_BADF;
+  *out = (__wasi_fdstat_t){.fs_rights_inheriting = UINT64_MAX};
+  return 0;
+}
+
+static void absolute(uint32_t fd, const char *path, size_t len) {
+  assert(fd == (uint32_t)AT_FDCWD && len == strlen(path));
+  assert(!strcmp(path, "/abs") && ++calls == 1);
+}
+
+__wasi_errno_t __wrap___wasi_path_open(
+    __wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path,
+    __wasi_oflags_t oflags, __wasi_rights_t base, __wasi_rights_t inheriting,
+    __wasi_fdflags_t fdflags, __wasi_fd_t *opened) {
+  absolute(fd, path, strlen(path));
+  *opened = NEXT;
+  return 0;
+}
+
+uint32_t __wrap___waffle_runtime_fs_path_filestat_ext(
+    uint32_t fd, uint32_t flags, const char *path, uint32_t len,
+    __waffle_filestat_ext_t *out, uint32_t size) {
+  absolute(fd, path, len);
+  assert(size == sizeof(*out));
+  *out = (__waffle_filestat_ext_t){0};
+  return 0;
+}
+
+uint32_t __wrap___waffle_runtime_fs_path_truncate(
+    uint32_t fd, const char *path, uint32_t len, uint64_t size) {
+  absolute(fd, path, len);
+  assert(size == 9);
+  return 0;
+}
+
 static void mount(int fd, const char *prefix) {
   assert(__wasilibc_register_preopened_fd(fd, prefix) == 0);
 }
@@ -111,19 +157,55 @@ static void public_fd(void) {
   const char *prefix;
   assert(__wasilibc_find_relpath("a", &prefix, &rel, sizeof buf) == NEWEST);
   assert(!strcmp(prefix, "mount") && !strcmp(rel, "old/a"));
+  const char *name;
+  assert(__wasilibc_find_abspath("/mount/a", &prefix, &name) == NEWEST);
+  assert(!strcmp(prefix, "mount") && !strcmp(name, "a"));
+  size_t size = 0;
+  char *copy = NULL;
+  assert(__wasilibc_find_relpath_alloc("/mount/a", &prefix, &copy, &size, 1) ==
+         NEWEST);
+  assert(!strcmp(prefix, "mount") && !strcmp(copy, "a"));
+  free(copy);
   assert(__wasilibc_find_relpath("", &prefix, &rel, sizeof buf) == -1 &&
          errno == ENOENT);
 }
 
+static void kernel_absolute(void) {
+  struct stat st;
+  calls = 0;
+  assert(open("/abs", O_RDONLY) == NEXT && calls == 1);
+  calls = 0;
+  assert(openat(BAD_DIRFD, "/abs", O_RDONLY) == NEXT && calls == 1);
+  calls = 0;
+  assert(stat("/abs", &st) == 0 && calls == 1);
+  calls = 0;
+  assert(truncate("/abs", 9) == 0 && calls == 1);
+  expect(AT_FDCWD, "/abs", 0, NULL);
+  assert(mkfifo("/abs", 0600) == 0 && calls == 1);
+  expect(AT_FDCWD, "/a", AT_FDCWD, "/b");
+  assert(renameat(BAD_DIRFD, "/a", AT_FDCWD, "/b") == 0 && calls == 1);
+  expect(AT_FDCWD, "/a", EXPLICIT, "b");
+  assert(linkat(BAD_DIRFD, "/a", EXPLICIT, "b", 0) == 0 && calls == 1);
+  expect(EXPLICIT, "a", AT_FDCWD, "//b");
+  assert(renameat(EXPLICIT, "a", BAD_DIRFD, "//b") == 0 && calls == 1);
+  calls = 0;
+  assert(rename("/a", "") == -1 && errno == ENOENT && !calls);
+  assert(link("", "/b") == -1 && errno == ENOENT && !calls);
+}
+
 static void kernel(void) {
   route = __WAFFLE_CWD_KERNEL;
+  kernel_absolute();
   // There is no root. An error cannot cause a retry against the scoped fd.
   expect(AT_FDCWD, "./a", AT_FDCWD, "../b");
   denial = EBADF;
   assert(rename("./a", "../b") == -1 && errno == EBADF && calls == 1);
-  expect(AT_FDCWD, "./a", NEWEST, "b");
+  expect(AT_FDCWD, "./a", AT_FDCWD, "/mount/b");
   assert(link("./a", "/mount/b") == 0 && calls == 1);
-  assert(!host_reads);
+  assert(!host_reads && !probes);
+  mount(MOUNT, "/mount");
+  mount(NEWEST, "/mount");
+  assert(probes == 1);
   public_fd();
   mount(ROOT, "/");
   assert(chdir("new") == 0 && changes == 1);
@@ -264,15 +346,15 @@ static void publication(const char *operation, int error) {
 
 int main(int argc, char **argv) {
   assert(argc >= 2);
+  if (!strcmp(argv[1], "kernel")) {
+    kernel();
+    return 0;
+  }
   mount(MOUNT, "/mount");
   mount(NEWEST, "/mount");
   if (!strcmp(argv[1], "invalid")) {
     route = INVALID_ROUTE;
     return chdir("/mount/new");
-  }
-  if (!strcmp(argv[1], "kernel")) {
-    kernel();
-    return 0;
   }
   if (!strcmp(argv[1], "preopens")) {
     public_fd();

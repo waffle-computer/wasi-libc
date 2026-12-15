@@ -47,6 +47,51 @@ fi
 printf 'int main(void) { return 0; }\n' > "$work/main.c"
 failed=0
 
+# Check normal section collection too. A path-free program must not even
+# extract the table, including when the process object brings in getcwd.
+cat > "$work/descriptors.c" <<'EOF'
+#include <fcntl.h>
+#include <unistd.h>
+#include <wasi/libc.h>
+int main(void) {
+#ifdef USE_PATH
+  int fd = open("/a", O_RDONLY);
+#else
+  int fd = 3;
+#endif
+  return dup2(fd, 4) + __wasilibc_fd_renumber(fd, 5) + close(4);
+}
+EOF
+cat > "$work/open.c" <<'EOF'
+#include <fcntl.h>
+int main(void) { return open("/a", O_RDONLY); }
+EOF
+guest=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wl,--fatal-warnings)
+"${guest[@]}" "$work/open.c" -o "$work/open.wasm"
+# Stock open cannot have even the module name for the profile's fd_dup.
+if LC_ALL=C grep -aFq runtime_proc "$work/open.wasm"; then
+  echo "FAIL: stock open imported runtime_proc" >&2
+  exit 1
+fi
+for variant in stock process; do
+  profile=()
+  if [[ "$variant" == process ]]; then profile=("$libdir/waffle-process.o"); fi
+  "${guest[@]}" "$work/descriptors.c" "${profile[@]}" -Wl,--why-extract="$work/why" \
+    -o "$work/descriptors.wasm"
+  if grep -F 'libc.a(preopens.c.obj)' "$work/why"; then
+    echo "FAIL: path-free $variant link pulled in preopens" >&2
+    exit 1
+  fi
+done
+"${guest[@]}" -DUSE_PATH "$work/descriptors.c" "$libdir/waffle-process.o" \
+  -Wl,-Map,"$work/paths.map" -o "$work/paths.wasm"
+for op in close renumber dup_exact; do
+  if ! grep -Fq "libc.a(preopens.c.obj):(__wasilibc_${op}_preopen_fd)" "$work/paths.map"; then
+    echo "FAIL: path-using link omitted the strong $op hook" >&2
+    exit 1
+  fi
+done
+
 for archive in "$libdir"/*.a; do
   # Only the opt-in naming library depends on the process profile for gettid.
   dependencies=()

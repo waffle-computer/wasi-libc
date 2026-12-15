@@ -1,4 +1,6 @@
+#include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,11 +36,54 @@ static void check(const char *what, int ok) {
 static const char *table_prefix;
 static char *owned_prefix;
 static int table_frees, owned_frees;
-static int reset_pending;
+static int reset_pending, track_prefix;
+
+enum fault { OK, PREFIX, RELATIVE, PUBLISH, OVERFLOW, PREFIX_OVERFLOW };
+static enum fault fault;
+static char *tracked_relative;
+static int relative_frees;
+static int injected;
+
+char *__real_strdup(const char *);
+char *__wrap_strdup(const char *name) {
+  if (fault != PREFIX)
+    return __real_strdup(name);
+  injected++;
+  errno = ENOMEM;
+  return NULL;
+}
+
+size_t __real_strlen(const char *);
+size_t __wrap_strlen(const char *name) {
+  if (fault >= OVERFLOW && name == owned_prefix) {
+    injected++;
+    return fault == OVERFLOW ? SIZE_MAX - 3 : SIZE_MAX - 1;
+  }
+  return __real_strlen(name);
+}
+
+void *__real_realloc(void *, size_t);
+void *__wrap_realloc(void *ptr, size_t len) {
+  if ((fault == RELATIVE && !ptr) || (fault == PUBLISH && ptr)) {
+    injected++;
+    errno = ENOMEM;
+    return NULL;
+  }
+  // An overflow must fail before reaching the publishing realloc.
+  assert(fault < OVERFLOW || !ptr);
+  void *next = __real_realloc(ptr, len);
+  if (fault != OK)
+    tracked_relative = next;
+  return next;
+}
 
 void __wrap_free(void *ptr) {
   if (!ptr)
     return;
+  if (ptr == tracked_relative) {
+    relative_frees++;
+    return;
+  }
   if (ptr == initial_cwd) {
     __atomic_add_fetch(&freed_initial, 1, __ATOMIC_SEQ_CST);
     return;
@@ -53,6 +98,7 @@ void __wrap_free(void *ptr) {
     return;
   }
   if (in_chdir && ptr == expect_freed) {
+    memset(ptr, '!', strlen(ptr));
     __atomic_add_fetch(&freed_count, 1, __ATOMIC_SEQ_CST);
     return;
   }
@@ -63,7 +109,7 @@ int __real___wasilibc_find_abspath_owned(const char *, char **, const char **);
 int __wrap___wasilibc_find_abspath_owned(const char *path, char **prefix,
                                          const char **relative) {
   int fd = __real___wasilibc_find_abspath_owned(path, prefix, relative);
-  if (reset_pending && fd >= 0)
+  if ((reset_pending || track_prefix || fault != OK) && fd >= 0)
     owned_prefix = *prefix;
   return fd;
 }
@@ -103,6 +149,20 @@ static int tracked_chdir(const char *path) {
   int ret = chdir(path);
   in_chdir = 0;
   return ret;
+}
+
+static void allocation_failures(const char *path, const char *want) {
+  for (fault = PREFIX; fault <= PREFIX_OVERFLOW; ++fault) {
+    injected = relative_frees = owned_frees = 0;
+    assert(chdir(path) < 0 && errno == ENOMEM && injected == 1);
+    assert(owned_frees == (fault != PREFIX));
+    assert(relative_frees == (fault >= PUBLISH));
+    __real_free(owned_prefix);
+    __real_free(tracked_relative);
+    owned_prefix = tracked_relative = NULL;
+    expect_cwd("failed allocation preserves cwd", want);
+  }
+  fault = OK;
 }
 
 static void check_replacement(void) {
@@ -176,10 +236,11 @@ static void reset_during_change(const char *path, int error, const char *want) {
 // Thread A stops right after the unlock that published its cwd, before chdir decides whether
 // to free the cwd it replaced. That is the window two first calls used to race in.
 void __wrap___unlock(volatile int *lock) {
+  int published = stop_at == AFTER_PUBLISH && lock == &__wasilibc_cwd_lock &&
+                  __wasilibc_cwd != initial_cwd;
   __real___unlock(lock);
-  if (stop_at != AFTER_PUBLISH || lock != &__wasilibc_cwd_lock || __wasilibc_cwd == initial_cwd)
-    return;
-  pause_changer();
+  if (published)
+    pause_changer();
 }
 
 struct change {
@@ -197,6 +258,53 @@ static void *first_changer(void *arg) {
     return NULL;
   }
   return (void *)(long)ok;
+}
+
+// The worker has validated its directory but has not published it yet.
+// Close the mount and poison the table prefix on reset.
+// Readers can see either complete cwd while the worker resumes.
+static void reset_race(const char *first, const char *second) {
+  enum { ROOT = 3, ROUNDS = 32 };
+  assert(!sem_init(&paused, 0, 0));
+  assert(!sem_init(&resume, 0, 0));
+  for (int i = 0; i < ROUNDS; ++i) {
+    assert(chdir(first) == 0);
+    int fd = openat(ROOT, ".", O_RDONLY | O_DIRECTORY);
+    assert(fd > ROOT && !__wasilibc_register_preopened_fd(fd, "/alias"));
+    struct change change = {"/alias/d/e", AFTER_LOOKUP};
+    const char *relative;
+    assert(__wasilibc_find_abspath(change.target, &table_prefix, &relative) == fd);
+    expect_freed = __wasilibc_cwd;
+    table_frees = owned_frees = freed_count = 0;
+    track_prefix = 1;
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, first_changer, &change));
+    assert(!sem_wait(&paused));
+    assert(owned_prefix && owned_prefix != table_prefix);
+    assert(close(fd) == 0 && !table_frees);
+    __wasilibc_reset_preopens();
+    assert(table_frees == 1 && !owned_frees);
+    expect_cwd("before publication", first);
+    assert(!sem_post(&resume));
+    char buf[64];
+    assert(getcwd(buf, sizeof buf) == buf);
+    assert(!strcmp(buf, first) || !strcmp(buf, change.target));
+    void *ok;
+    assert(!pthread_join(thread, &ok) && ok);
+    track_prefix = 0;
+    assert(owned_frees == 1 && table_frees == 1);
+    __real_free(owned_prefix);
+    __real_free((void *)table_prefix);
+    table_prefix = owned_prefix = NULL;
+    check_replacement();
+    expect_cwd("after publication", change.target);
+    expect_freed = __wasilibc_cwd;
+    freed_count = 0;
+    assert(!tracked_chdir(second));
+    check_replacement();
+  }
+  assert(!sem_destroy(&paused));
+  assert(!sem_destroy(&resume));
 }
 
 // The main thread finishes while the other call is paused. The last call to
@@ -245,6 +353,10 @@ static int run_phase(const char *phase, const char *first, const char *second) {
     return 0;
   }
 #ifdef WITH_RACE
+  if (strcmp(phase, "reset") == 0) {
+    reset_race(first, second);
+    return 0;
+  }
   if (strcmp(phase, "concurrent") == 0) {
     concurrent(first, first, AFTER_PUBLISH);
     return 0;
@@ -260,7 +372,7 @@ static int run_phase(const char *phase, const char *first, const char *second) {
 
 int main(int argc, char **argv) {
   if (argc != 3) {
-    puts("usage: chdir-ownership root|noroot sequential|concurrent|lookup");
+    puts("usage: chdir-ownership root|noroot sequential|concurrent|lookup|reset");
     return 2;
   }
   int scoped = strcmp(argv[1], "noroot") == 0;
@@ -285,6 +397,7 @@ int main(int argc, char **argv) {
     check("missing directory", chdir("missing") == -1 && errno == ENOENT);
     check("plain file", chdir("file") == -1 && errno == ENOTDIR);
     expect_cwd("failed changes preserve cwd", root);
+    allocation_failures(first, root);
     reset_during_change(first, 0, first);
     reset_during_change(scoped ? "/sandbox/missing" : "/missing", ENOENT, first);
     reset_during_change(scoped ? "/sandbox/file" : "/file", ENOTDIR, first);
