@@ -4099,6 +4099,22 @@ int main(void) {
   assert(last_poll_nsubs == 1 && last_poll_tags[0] == 4);
   assert(pfd.revents == POLLRDHUP);
 
+  struct timespec res = {0};
+  assert(clock_getres(CLOCK_BOOTTIME, &res) == 0);
+  assert(clock_getres(CLOCK_BOOTTIME, NULL) == 0);
+  struct timespec now = {0};
+  assert(clock_gettime(CLOCK_BOOTTIME, &now) == 0);
+
+  struct timespec zero = {0, 0};
+  last_poll_nsubs = 0;
+  assert(clock_nanosleep(CLOCK_BOOTTIME, 0, &zero, NULL) == 0);
+  assert(last_poll_nsubs == 1 && last_poll_tags[0] == __WASI_EVENTTYPE_CLOCK);
+  assert(clock_nanosleep(CLOCK_BOOTTIME, TIMER_ABSTIME, &zero, NULL) == 0);
+  last_poll_nsubs = 0;
+  assert(clock_nanosleep(CLOCK_REALTIME_ALARM, 0, &zero, NULL) == ENOTSUP);
+  assert(clock_nanosleep(CLOCK_BOOTTIME_ALARM, 0, &zero, NULL) == ENOTSUP);
+  assert(last_poll_nsubs == 0);
+
   return 0;
 }
 EOF
@@ -4118,6 +4134,67 @@ EOF
 if [[ -n "${WASMTIME:-}" ]]; then
   "$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y \
     "$work/linux-events-behavior.wasm"
+fi
+
+# Verify unwrapped clock_getres(CLOCK_BOOTTIME, NULL) leaves address 0 intact and
+# clock_nanosleep(CLOCK_BOOTTIME, ...) succeeds directly under real WASI (no wraps).
+cat > "$work/boottime-clock-direct.c" <<'EOF'
+#define _GNU_SOURCE
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <time.h>
+
+int main(void) {
+  volatile uint8_t *zero_page = (volatile uint8_t *)(uintptr_t)0;
+  uint8_t saved[16];
+  for (int i = 0; i < 16; i++) {
+    saved[i] = zero_page[i];
+    zero_page[i] = 0x5a;
+  }
+  assert(clock_getres(CLOCK_BOOTTIME, NULL) == 0);
+  int untouched = 1;
+  for (int i = 0; i < 16; i++) {
+    if (zero_page[i] != 0x5a) untouched = 0;
+    zero_page[i] = saved[i];
+  }
+  assert(untouched);
+  struct timespec zero = {0, 0};
+  assert(clock_nanosleep(CLOCK_BOOTTIME, 0, &zero, NULL) == 0);
+  assert(clock_nanosleep(CLOCK_BOOTTIME, TIMER_ABSTIME, &zero, NULL) == 0);
+  assert(clock_nanosleep(CLOCK_REALTIME_ALARM, 0, &zero, NULL) == ENOTSUP);
+  assert(clock_nanosleep(CLOCK_BOOTTIME_ALARM, 0, &zero, NULL) == ENOTSUP);
+  return 0;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+  "$work/boottime-clock-direct.c" -o "$work/boottime-clock-direct.wasm"
+if LC_ALL=C grep -aFq runtime_proc "$work/boottime-clock-direct.wasm"; then
+  echo "FAIL: boottime-clock-direct imported runtime_proc" >&2
+  exit 1
+fi
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${shell_wasmtime[@]}" "$work/boottime-clock-direct.wasm"
+fi
+
+# Verify isolated --gc-sections import hygiene for signalfd (must not pull sigtimedwait).
+cat > "$work/signalfd-only-imports.c" <<'EOF'
+#define _GNU_SOURCE
+#include <signal.h>
+#include <sys/signalfd.h>
+int main(void) {
+  sigset_t set;
+  sigemptyset(&set);
+  return signalfd(-1, &set, 0);
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+  "$work/signalfd-only-imports.c" -o "$work/signalfd-only-imports.wasm"
+if LC_ALL=C grep -aFq sigtimedwait "$work/signalfd-only-imports.wasm"; then
+  echo "FAIL: signalfd-only binary pulled runtime_proc.sigtimedwait" >&2
+  exit 1
 fi
 
 # 12. Link closure: archives and opt-in objects resolve on their own, and headers declare only

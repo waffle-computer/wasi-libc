@@ -26,7 +26,8 @@ int clock_getres(clockid_t clock_id, struct timespec *res) {
     errno = error;
     return -1;
   }
-  *res = timestamp_to_timespec(ts);
+  if (res != NULL)
+    *res = timestamp_to_timespec(ts);
 #elif defined(__wasip2__) || defined(__wasip3__) || defined(__webp2__)
   if (res != NULL) {
     if (clock_id == CLOCK_REALTIME) {
