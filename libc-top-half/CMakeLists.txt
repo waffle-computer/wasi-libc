@@ -179,9 +179,11 @@ if (TARGET_TRIPLE STREQUAL "wasm32-wasip1" OR TARGET_TRIPLE STREQUAL "wasm32-was
   add_sysroot_header(musl/include/sys/sysmacros.h sys/sysmacros.h)
 endif()
 
-# Waffle: <resolv.h> declares the res_* and dn_* calls in waffle-sockets.o.
+# Waffle: <resolv.h> declares the res_* and dn_* calls in waffle-sockets.o,
+# and <sys/reboot.h> declares reboot(2) in waffle-process.o.
 if (WASI STREQUAL "p1")
   add_sysroot_header(musl/include/resolv.h resolv.h)
+  add_sysroot_header(musl/include/sys/reboot.h sys/reboot.h)
 endif()
 
 # =============================================================================

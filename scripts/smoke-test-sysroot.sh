@@ -3673,6 +3673,190 @@ EOF
   fi
 done
 
+# 10e. PID 1 boot syscalls: sync(2), reboot(2), and kill(-1, sig).
+#      - Stock sync() compiles with <unistd.h>, imports zero runtime_*, and runs cleanly.
+#      - Profile consumer calling sync(), reboot(), and kill(-1, SIGTERM/0) imports exact
+#        runtime_fs.sync, runtime_proc.reboot, and runtime_proc.kill.
+#      - Unused profile links omit runtime_fs.sync and runtime_proc.reboot.
+#      - Wrapped-import guest proves argument forwarding, signal validation, errno mapping,
+#        kill(-1, 0) routing to runtime_proc.kill (never probe_process), and borrowed
+#        fork-child EPERM rejection under Wasmtime.
+cat > "$work/sync-stock.c" <<'EOF'
+#include <unistd.h>
+int main(void) {
+  sync();
+  return 0;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+  "$work/sync-stock.c" -o "$work/sync-stock.wasm"
+sync_stock_info=$(inspect_wasm "$work/sync-stock.wasm")
+if printf '%s\n' "$sync_stock_info" | grep -Eq '^IMPORT=runtime_'; then
+  echo "FAIL: stock sync() guest unexpectedly imported runtime_*" >&2
+  exit 1
+fi
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${shell_wasmtime[@]}" "$work/sync-stock.wasm"
+fi
+
+cat > "$work/pid1-syscalls-imports.c" <<'EOF'
+#include <signal.h>
+#include <sys/reboot.h>
+#include <unistd.h>
+int main(void) {
+  sync();
+  if (reboot(RB_POWER_OFF) < 0) return 1;
+  if (reboot(RB_AUTOBOOT) < 0) return 2;
+  if (reboot(RB_HALT_SYSTEM) < 0) return 3;
+  if (kill(-1, SIGTERM) < 0) return 4;
+  if (kill(-1, 0) < 0) return 5;
+  return 0;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+  "$work/pid1-syscalls-imports.c" "$libdir/waffle-process.o" -o "$work/pid1-syscalls-imports.wasm"
+pid1_imports_info=$(inspect_wasm "$work/pid1-syscalls-imports.wasm")
+for expected_import in \
+  'IMPORT=runtime_fs.sync:()->(i32)' \
+  'IMPORT=runtime_proc.reboot:(i32)->(i32)' \
+  'IMPORT=runtime_proc.kill:(i32,i32)->(i32)'; do
+  if ! grep -Fxq "$expected_import" <<< "$pid1_imports_info"; then
+    echo "FAIL: pid1 syscalls guest missing $expected_import" >&2
+    printf '%s\n' "$pid1_imports_info" >&2
+    exit 1
+  fi
+done
+if grep -Eq '^IMPORT=(runtime_fs\.sync|runtime_proc\.reboot):' <<< "$profile_info"; then
+  echo "FAIL: unused profile guest retained runtime_fs.sync or runtime_proc.reboot" >&2
+  exit 1
+fi
+
+cat > "$work/pid1-syscalls-behavior.c" <<'EOF'
+#include <assert.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdint.h>
+#include <sys/reboot.h>
+#include <unistd.h>
+
+static int fake_fork_child;
+static int sync_calls;
+static int reboot_calls;
+static int32_t last_reboot_cmd;
+static int32_t next_reboot_rc;
+static int kill_calls;
+static int32_t last_kill_pid;
+static int32_t last_kill_sig;
+static int32_t next_kill_rc;
+static int probe_calls;
+
+int __waffle_fork_is_child(void) { return fake_fork_child; }
+
+uint32_t __wrap___waffle_runtime_fs_sync(void) {
+  sync_calls++;
+  return 0;
+}
+
+int32_t __wrap___waffle_rp_reboot(int32_t cmd) {
+  reboot_calls++;
+  last_reboot_cmd = cmd;
+  return next_reboot_rc;
+}
+
+int32_t __wrap___waffle_rp_kill(int32_t pid, int32_t sig) {
+  kill_calls++;
+  last_kill_pid = pid;
+  last_kill_sig = sig;
+  return next_kill_rc;
+}
+
+int32_t __wrap___waffle_rp_probe_process(int32_t pid) {
+  (void)pid;
+  probe_calls++;
+  return 0;
+}
+
+int32_t __wrap___waffle_rp_process_id(void) { return 42; }
+
+int main(void) {
+  sync();
+  assert(sync_calls == 1);
+
+  next_reboot_rc = 0;
+  assert(reboot(RB_POWER_OFF) == 0);
+  assert(reboot_calls == 1 && last_reboot_cmd == (int32_t)RB_POWER_OFF);
+  assert(reboot(RB_AUTOBOOT) == 0);
+  assert(reboot_calls == 2 && last_reboot_cmd == (int32_t)RB_AUTOBOOT);
+  assert(reboot(RB_HALT_SYSTEM) == 0);
+  assert(reboot_calls == 3 && last_reboot_cmd == (int32_t)RB_HALT_SYSTEM);
+
+  next_reboot_rc = -EINVAL;
+  errno = 0;
+  assert(reboot(0) == -1 && errno == EINVAL);
+  assert(reboot_calls == 4 && last_reboot_cmd == 0);
+
+  next_reboot_rc = -EBUSY;
+  errno = 0;
+  assert(reboot(RB_POWER_OFF) == -1 && errno == EBUSY);
+  assert(reboot_calls == 5);
+
+  fake_fork_child = 1;
+  errno = 0;
+  assert(reboot(RB_POWER_OFF) == -1 && errno == EPERM);
+  assert(reboot_calls == 5);
+  fake_fork_child = 0;
+
+  int bad_sigs[] = {-1, 32, 33, _NSIG, _NSIG + 10};
+  for (unsigned i = 0; i < sizeof bad_sigs / sizeof bad_sigs[0]; i++) {
+    errno = 0;
+    assert(kill(-1, bad_sigs[i]) == -1 && errno == EINVAL);
+    assert(kill_calls == 0 && probe_calls == 0);
+  }
+
+  next_kill_rc = 0;
+  assert(kill(-1, 0) == 0);
+  assert(kill_calls == 1 && probe_calls == 0 &&
+         last_kill_pid == -1 && last_kill_sig == 0);
+
+  assert(kill(-1, SIGTERM) == 0);
+  assert(kill_calls == 2 && probe_calls == 0 &&
+         last_kill_pid == -1 && last_kill_sig == SIGTERM);
+
+  next_kill_rc = -ENOSYS;
+  errno = 0;
+  assert(kill(-1, SIGTERM) == -1 && errno == ENOSYS);
+  assert(kill_calls == 3 && probe_calls == 0);
+
+  next_kill_rc = -ESRCH;
+  errno = 0;
+  assert(kill(-1, 0) == -1 && errno == ESRCH);
+  assert(kill_calls == 4 && probe_calls == 0);
+
+  fake_fork_child = 1;
+  errno = 0;
+  assert(kill(-1, SIGTERM) == -1 && errno == EPERM);
+  assert(kill_calls == 4);
+  fake_fork_child = 0;
+
+  return 0;
+}
+EOF
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+  -Wl,--wrap=__waffle_runtime_fs_sync \
+  -Wl,--wrap=__waffle_rp_reboot \
+  -Wl,--wrap=__waffle_rp_kill \
+  -Wl,--wrap=__waffle_rp_probe_process \
+  -Wl,--wrap=__waffle_rp_process_id \
+  "$work/pid1-syscalls-behavior.c" "$libdir/waffle-process.o" \
+  -o "$work/pid1-syscalls-behavior.wasm"
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y \
+    "$work/pid1-syscalls-behavior.wasm"
+fi
+
 # 11. Link closure: archives and opt-in objects resolve on their own, and headers declare only
 #     functions the sysroot defines.
 bash "$(dirname "${BASH_SOURCE[0]}")/check-sysroot-closure.sh" "$sysroot" "$target"

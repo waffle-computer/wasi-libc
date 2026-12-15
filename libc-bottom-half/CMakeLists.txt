@@ -172,6 +172,7 @@ if (WASI STREQUAL "p1")
     sources/waffle_identity.c
     sources/waffle_mkfifo.c
     sources/waffle_modes.c
+    sources/waffle_sync.c
     sources/waffle-tty.c
     sources/waffle-tty-hooks.c
   )

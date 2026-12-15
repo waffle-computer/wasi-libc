@@ -91,6 +91,9 @@ __waffle_runtime_fs_mmap_shared_attach(uint32_t fd, void *addr, uint32_t length,
 __attribute__((import_module("runtime_fs"), import_name("mmap_shared_detach"))) extern uint32_t
 __waffle_runtime_fs_mmap_shared_detach(uint32_t id);
 
+__attribute__((import_module("runtime_fs"), import_name("sync"))) extern uint32_t
+__waffle_runtime_fs_sync(void);
+
 _Static_assert(sizeof(__waffle_filestat_ext_t) == 96, "runtime_fs extended filestat is 96 bytes");
 
 __wasi_eventtype_t __waffle_poll_fd_state_hook(void) { return __WAFFLE_EVENTTYPE_FD_STATE; }
@@ -196,6 +199,10 @@ __wasi_errno_t __waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_
 
 __wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id) {
   return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared_detach(id);
+}
+
+__wasi_errno_t __waffle_sync_hook(void) {
+  return (__wasi_errno_t)__waffle_runtime_fs_sync();
 }
 
 // Keep the signal dependency after the filesystem imports. Pulling pause's

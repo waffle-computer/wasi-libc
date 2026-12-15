@@ -224,9 +224,13 @@ int setregid(gid_t, gid_t);
 int lockf(int, int, off_t);
 #endif
 long gethostid(void);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no nice, sync, or setpgrp */
+#ifdef __wasilibc_unmodified_upstream /* WASI has no nice or setpgrp */
 int nice(int);
+#endif
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 void sync(void);
+#endif
+#ifdef __wasilibc_unmodified_upstream /* WASI has no nice or setpgrp */
 pid_t setpgrp(void);
 #endif
 char *crypt(const char *, const char *);
