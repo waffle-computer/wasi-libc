@@ -1,14 +1,17 @@
 // pthread_kill, raise on a secondary thread and the reserved signals 32 to 34.
 //
-// "reserved" runs on both targets: signal sets, sigaction and raise refuse
-// 32 to 34 before reaching the host. On the threads target, -DRECORD_HOOKS
-// defines the hooks waffle-process.o and sigaction provide, so a stock engine
-// checks which thread number and signal reach runtime_proc.thread_kill and
-// that the kill-lock section is signal-critical. Without them, "stock"
-// checks that libc.a alone fails with ENOSYS.
+// "reserved" runs on both targets: signal sets refuse and never hold 32 to
+// 34, and on wasm32-wasip1 sigaction and raise refuse them before reaching
+// the host. On the threads target "stock" checks that libc.a alone fails
+// with ENOSYS, and with -DRECORD_HOOKS, which defines the hooks
+// waffle-process.o and sigaction provide, "hooks" checks which thread number
+// and signal reach runtime_proc.thread_kill and that the kill-lock section is
+// signal-critical. Wasmtime's wasi-threads mode cannot stub host imports, so
+// the threads guests import nothing from runtime_proc.
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef _REENTRANT
 #include <pthread.h>
@@ -21,6 +24,7 @@
 #define OUT_OF_RANGE 65
 #define BAD_NUMBER (-1)
 #define MAIN_LOCAL 1
+#define RAISE_MAIN_THREAD (-1)
 #define EXIT_WAIT_TRIES 10000000
 
 static void fail(const char *what) {
@@ -33,6 +37,16 @@ static void expect(int condition, const char *what) {
   if (!condition) fail(what);
 }
 
+#ifndef _REENTRANT
+static void reserved_calls(int sig) {
+  errno = 0;
+  expect(sigaction(sig, NULL, NULL) == -1 && errno == EINVAL,
+         "sigaction took a reserved signal");
+  errno = 0;
+  expect(raise(sig) == -1 && errno == EINVAL, "raise took a reserved signal");
+}
+#endif
+
 static void reserved(void) {
   sigset_t set;
   sigfillset(&set);
@@ -42,24 +56,20 @@ static void reserved(void) {
     expect(sigaddset(&set, sig) == -1 && errno == EINVAL, "sigaddset took a reserved signal");
     errno = 0;
     expect(sigdelset(&set, sig) == -1 && errno == EINVAL, "sigdelset took a reserved signal");
-    errno = 0;
-    expect(sigaction(sig, NULL, NULL) == -1 && errno == EINVAL,
-           "sigaction took a reserved signal");
-    errno = 0;
-    expect(raise(sig) == -1 && errno == EINVAL, "raise took a reserved signal");
+#ifndef _REENTRANT
+    reserved_calls(sig);
+#endif
   }
   expect(sigismember(&set, FIRST_REALTIME) == 1, "sigfillset lacks SIGRTMIN");
   expect(sigaddset(&set, FIRST_REALTIME) == 0, "sigaddset refused SIGRTMIN");
   expect(SIGRTMIN == FIRST_REALTIME, "SIGRTMIN is not 35");
 }
 
-#ifdef _REENTRANT
+#ifdef RECORD_HOOKS
 static pthread_t initial;
 static _Thread_local int deferred;
 static int calls, last_local, last_signal, reply, locked_calls;
-static int sibling_local;
 
-#ifdef RECORD_HOOKS
 void __waffle_signal_defer_enter(void) {
   if (deferred++) fail("nested defer");
 }
@@ -76,9 +86,10 @@ int __waffle_thread_kill_hook(int local, int sig) {
   last_signal = sig;
   return reply;
 }
-#endif
 
-// A continuation fork child names its leader the image's main thread.
+// raise sends through this after checking the signal. A continuation fork
+// child names its leader the image's main thread.
+__attribute__((__visibility__("hidden"))) int __waffle_raise_on_thread(int sig);
 __attribute__((__visibility__("hidden"))) void __waffle_pthread_kill_atfork(pthread_t self);
 
 static void reset(void) {
@@ -94,18 +105,23 @@ static void expect_sent(int local, int sig, const char *what) {
   }
 }
 
-static void *raise_on_self(void *arg) {
+static void *idle(void *arg) { return arg; }
+
+static void *secondary(void *arg) {
   (void)arg;
   reset();
-  expect(raise(SIGUSR1) == 0, "raise on a secondary");
-  sibling_local = last_local;
-  expect(sibling_local != MAIN_LOCAL, "a secondary raised as the main thread");
-  expect_sent(sibling_local, SIGUSR1, "raise on a secondary");
+  expect(__waffle_raise_on_thread(SIGUSR1) == 0, "raise on a secondary");
+  int local = last_local;
+  expect(local != MAIN_LOCAL, "a secondary raised as the main thread");
+  expect_sent(local, SIGUSR1, "raise on a secondary");
+
+  reset();
+  expect(pthread_kill(pthread_self(), SIGUSR2) == 0, "pthread_kill to self");
+  expect_sent(local, SIGUSR2, "pthread_kill to self");
 
   reset();
   reply = -EAGAIN;
-  errno = 0;
-  expect(raise(SIGUSR2) == -1 && errno == EAGAIN, "raise lost the host error");
+  expect(__waffle_raise_on_thread(SIGUSR2) == EAGAIN, "raise lost the host error");
 
   reset();
   expect(pthread_kill(initial, 0) == 0, "pthread_kill to the main thread");
@@ -116,20 +132,28 @@ static void *raise_on_self(void *arg) {
   reset();
   expect(pthread_kill(pthread_self(), SIGUSR1) == 0, "pthread_kill to a fork leader");
   expect_sent(MAIN_LOCAL, SIGUSR1, "pthread_kill to a fork leader");
+  reset();
+  expect(__waffle_raise_on_thread(SIGUSR1) == RAISE_MAIN_THREAD && calls == 0,
+         "a fork leader raised as a secondary");
   __waffle_pthread_kill_atfork(NULL);
   return NULL;
 }
-
-static void *idle(void *arg) { return arg; }
 
 static void hooks(void) {
   initial = pthread_self();
   reset();
   expect(pthread_kill(initial, 0) == 0, "signal 0 to self");
   expect_sent(MAIN_LOCAL, 0, "signal 0 to self");
+  reset();
+  expect(__waffle_raise_on_thread(SIGUSR1) == RAISE_MAIN_THREAD && calls == 0,
+         "the main thread raised as a secondary");
 
+  // Waffle numbers spawned threads from 2, keeping 1 for the main thread.
+  // Wasmtime numbers them from 1, so use up that number first.
   pthread_t sibling;
-  expect(pthread_create(&sibling, NULL, raise_on_self, NULL) == 0, "pthread_create");
+  expect(pthread_create(&sibling, NULL, idle, NULL) == 0, "pthread_create");
+  expect(pthread_join(sibling, NULL) == 0, "pthread_join");
+  expect(pthread_create(&sibling, NULL, secondary, NULL) == 0, "pthread_create");
   expect(pthread_join(sibling, NULL) == 0, "pthread_join");
 
   int invalid[] = {BAD_NUMBER, RESERVED_FIRST, RESERVED_FIRST + 1, RESERVED_LAST, OUT_OF_RANGE};
@@ -157,7 +181,7 @@ static void hooks(void) {
   expect(status == 0 && calls == 0, "pthread_kill to an exited thread");
   expect(pthread_join(gone, NULL) == 0, "pthread_join");
 }
-
+#elif defined(_REENTRANT)
 static void stock(void) {
   pthread_t self = pthread_self();
   expect(pthread_kill(self, 0) == ENOSYS, "stock pthread_kill is not ENOSYS");
@@ -169,13 +193,12 @@ int main(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "";
   if (!strcmp(mode, "reserved")) {
     reserved();
-#ifdef _REENTRANT
-  } else if (!strcmp(mode, "stock")) {
-    stock();
 #ifdef RECORD_HOOKS
   } else if (!strcmp(mode, "hooks")) {
     hooks();
-#endif
+#elif defined(_REENTRANT)
+  } else if (!strcmp(mode, "stock")) {
+    stock();
 #endif
   } else {
     fail("unknown mode");

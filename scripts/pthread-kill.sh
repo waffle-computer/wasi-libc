@@ -9,17 +9,20 @@ check_pthread_kill() {
   local engine=() info
   local thread_kill='IMPORT=runtime_proc.thread_kill:(i32,i32)->(i32)'
   if [[ $target == *-threads ]]; then
-    cc+=(-pthread -Wl,--shared-memory -Wl,--import-memory -Wl,--max-memory=268435456)
+    cc+=(-pthread -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=268435456)
     if [[ -n ${WASMTIME_THREADS:-} ]]; then
-      engine=("$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y,unknown-imports-trap=y)
+      engine=("$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y)
     fi
   elif [[ -n ${WASMTIME:-} ]]; then
     engine=("$WASMTIME" run -W unknown-imports-trap=y)
   fi
 
   "${cc[@]}" "$src" -o "$work/kill-stock.wasm"
-  if grep -Fq 'IMPORT=runtime_proc.thread_kill:' <<< "$(inspect_wasm "$work/kill-stock.wasm")"; then
-    echo "FAIL: libc.a alone imported runtime_proc.thread_kill" >&2
+  info=$(inspect_wasm "$work/kill-stock.wasm")
+  if grep -Fq 'IMPORT=runtime_proc.thread_kill:' <<< "$info" ||
+      { [[ $target == *-threads ]] && grep -q '^IMPORT=runtime_proc\.' <<< "$info"; }; then
+    echo "FAIL: libc.a alone imported runtime_proc for pthread_kill:" >&2
+    grep '^IMPORT=runtime_proc\.' <<< "$info" >&2
     exit 1
   fi
   if (( ${#engine[@]} )); then
@@ -45,13 +48,19 @@ C
   fi
 
   "${cc[@]}" "$src" "$process" -o "$work/kill-profile.wasm"
-  if ! grep -Fxq "$thread_kill" <<< "$(inspect_wasm "$work/kill-profile.wasm")"; then
-    echo "FAIL: the profile link is missing $thread_kill" >&2
-    exit 1
-  fi
+  "${cc[@]}" -x c - -x none "$process" -o "$work/raise-profile.wasm" <<'C'
+#include <signal.h>
+int main(void) { return raise(SIGWINCH); }
+C
+  for info in kill-profile raise-profile; do
+    if ! grep -Fxq "$thread_kill" <<< "$(inspect_wasm "$work/$info.wasm")"; then
+      echo "FAIL: the $info link is missing $thread_kill" >&2
+      exit 1
+    fi
+  done
 
   # Threads and signal masks alone keep no thread_kill import.
-  "${cc[@]}" -x c - "$process" -o "$work/kill-unused.wasm" <<'C'
+  "${cc[@]}" -x c - -x none "$process" -o "$work/kill-unused.wasm" <<'C'
 #include <pthread.h>
 #include <signal.h>
 static void *run(void *arg) { return arg; }
