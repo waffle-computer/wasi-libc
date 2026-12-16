@@ -17,10 +17,8 @@
 // 3. runtime_proc.fork_resume() returns 0 in the child, or the child's PID or
 //    -errno in the parent.
 
-// <unistd.h> and <pty.h> declare fork(), daemon() and forkpty() only in the
-// continuation profile; the declarations are checked against the definitions
-// in this object. musl's daemon() and pipe2() need _GNU_SOURCE.
-#define _GNU_SOURCE
+// <unistd.h> declares fork() only in the continuation profile; the declaration
+// is checked against the definition below.
 #define _WAFFLE_CONTINUATION_FORK
 #include <wasi/api.h>
 #if !defined(__wasip1__)
@@ -284,9 +282,3 @@ pid_t fork(void) {
 }
 
 pid_t vfork(void) { return fork(); }
-
-// musl's forkpty() and daemon() call fork(), so they are built into this object
-// rather than libc.a. They reach waitpid() and setsid() in waffle-process.o
-// weakly, so the object still links without it.
-#include "../../libc-top-half/musl/src/misc/forkpty.c"
-#include "../../libc-top-half/musl/src/legacy/daemon.c"

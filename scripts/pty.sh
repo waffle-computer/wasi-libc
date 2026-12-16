@@ -3,8 +3,10 @@
 #   TIOCGPTLCK's int pointer to the TTY hook;
 # - ttyname_r is musl's: it reads /proc/self/fd/N and checks that the name it found is the same
 #   file as the descriptor;
-# - forkpty and daemon are declared only with -D_WAFFLE_CONTINUATION_FORK and defined only in
-#   waffle-continuation-fork.o, which links with or without waffle-process.o.
+# - forkpty and daemon are declared only with -D_WAFFLE_CONTINUATION_FORK. They are libc.a members
+#   that reach fork, setsid and waitpid weakly: the continuation profile links the real calls, a
+#   stock link fails with ENOSYS before any side effect, and a fork() program that never calls them
+#   extracts neither them nor what they call.
 check_pty() {
   local compile=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror)
   local cc=("${compile[@]}" -Wl,--fatal-warnings -Wl,--max-memory=268435456)
@@ -52,40 +54,51 @@ int main(int argc, char **argv) {
   return open_child(&master, 0, 0, 0) < 0;
 }
 EOF
-  local fork_cc=("${cc[@]}" "${threads[@]}" -D_WAFFLE_CONTINUATION_FORK "$work/pty-fork.c"
-    "$libdir/waffle-continuation-fork.o")
-  "${fork_cc[@]}" "$libdir/waffle-process.o" -o "$work/pty-fork-process.wasm"
-  "${fork_cc[@]}" -o "$work/pty-fork-alone.wasm"
-  local process_info alone_info
+  local fork_cc=("${cc[@]}" "${threads[@]}" -D_WAFFLE_CONTINUATION_FORK "$work/pty-fork.c")
+  "${fork_cc[@]}" "$libdir/waffle-process.o" "$libdir/waffle-continuation-fork.o" \
+    -o "$work/pty-fork-process.wasm"
+  local process_info
   process_info=$(inspect_wasm "$work/pty-fork-process.wasm")
-  alone_info=$(inspect_wasm "$work/pty-fork-alone.wasm")
   local import
-  for import in 'runtime_proc.setsid:()->(i32)' 'runtime_proc.waitid:'; do
+  for import in 'runtime_proc.setsid:()->(i32)' 'runtime_proc.waitid:' \
+    'runtime_proc.fork_reserve:()->(i32)'; do
     if ! grep -Fq "IMPORT=$import" <<< "$process_info"; then
-      echo "FAIL: forkpty and daemon with waffle-process.o do not import $import" >&2
-      exit 1
-    fi
-    if grep -Fq "IMPORT=$import" <<< "$alone_info"; then
-      echo "FAIL: forkpty and daemon without waffle-process.o import $import" >&2
+      echo "FAIL: forkpty and daemon in the continuation profile do not import $import" >&2
       exit 1
     fi
   done
 
-  printf 'char forkpty(void);\nchar daemon(void);\nint main(void) { return forkpty() + daemon(); }\n' \
-    > "$work/pty-probe.c"
-  local probe_cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 "${threads[@]}"
-    -Wl,--max-memory=268435456 "$work/pty-probe.c")
-  # A probe's own signatures differ from the definitions; wasm-ld only warns about that.
-  "${probe_cc[@]}" "$libdir/waffle-continuation-fork.o" -o "$work/pty-probe.wasm" \
-    2> "$work/pty-probe.err"
-  if "${probe_cc[@]}" -o "$work/pty-probe-stock.wasm" 2> "$work/pty-probe-stock.err"; then
-    echo "FAIL: a stock link resolves forkpty or daemon without waffle-continuation-fork.o" >&2
+  # A stock link gets the libc.a members, which fail with ENOSYS before any side effect.
+  "${fork_cc[@]}" -o "$work/pty-fork-stock.wasm"
+  if grep -E '^IMPORT=(runtime_proc\.(fork_|tty_|setsid|waitid)|wafflify\.)' \
+    <<< "$(inspect_wasm "$work/pty-fork-stock.wasm")"; then
+    echo "FAIL: stock forkpty and daemon import a fork, terminal or session call" >&2
     exit 1
   fi
-  for name in forkpty daemon; do
-    if ! grep -q "undefined symbol: $name\$" "$work/pty-probe-stock.err"; then
-      echo "FAIL: the stock $name probe failed for another reason:" >&2
-      cat "$work/pty-probe-stock.err" >&2
+  "${cc[@]}" "$repo_root/scripts/pty-stock.c" -o "$work/pty-stock.wasm"
+  if [[ -n ${WASMTIME:-} ]]; then
+    mkdir "$work/pty-stock-dir"
+    # pthread_sigmask's runtime_proc.signal_mask import must never be reached.
+    if ! "${engine[@]}" -W unknown-imports-trap=y --dir "$work/pty-stock-dir::/work" \
+      "$work/pty-stock.wasm" > "$work/pty-stock.out"; then
+      cat "$work/pty-stock.out" >&2
+      echo "FAIL: the stock forkpty and daemon guest failed" >&2
+      exit 1
+    fi
+    diff -u <(echo 'pty stock ok') "$work/pty-stock.out"
+  fi
+
+  # Linking the continuation object without calling them extracts neither, nor what they call.
+  printf '#include <stdlib.h>\n#include <unistd.h>\nint main(int argc, char **argv) {\n  (void)argv;\n  if (argc > 2) abort();\n  return fork() < 0;\n}\n' \
+    > "$work/pty-plain-fork.c"
+  local gc
+  for gc in gc-sections no-gc-sections; do
+    "${cc[@]}" "${threads[@]}" -D_WAFFLE_CONTINUATION_FORK "-Wl,--$gc" "$work/pty-plain-fork.c" \
+      "$libdir/waffle-continuation-fork.o" "-Wl,--why-extract=$work/pty-plain-$gc.why" \
+      -o "$work/pty-plain-$gc.wasm"
+    if grep -E '\((forkpty|daemon|waffle-tty|waffle-signal-ops|waffle-abort)\.c\.obj\)' \
+      "$work/pty-plain-$gc.why"; then
+      echo "FAIL: a fork() program ($gc) extracted forkpty, daemon or what they call" >&2
       exit 1
     fi
   done

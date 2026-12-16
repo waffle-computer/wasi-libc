@@ -1,18 +1,25 @@
 #define _GNU_SOURCE
+#ifndef __wasilibc_unmodified_upstream
+/* Waffle: <unistd.h> declares daemon and fork only in the continuation fork
+ * profile. */
+#define _WAFFLE_CONTINUATION_FORK
+#endif
 #include <fcntl.h>
 #include <unistd.h>
 #ifndef __wasilibc_unmodified_upstream
 #include <errno.h>
 
-/* Waffle: setsid is in waffle-process.o, which waffle-continuation-fork.o
- * reaches weakly, as login_tty does. */
+/* Waffle: fork is in waffle-continuation-fork.o and setsid in
+ * waffle-process.o, so libc.a reaches both weakly, as login_tty reaches
+ * setsid, and links without them. */
+__attribute__((__weak__)) pid_t fork(void);
 __attribute__((__weak__)) pid_t setsid(void);
 #endif
 
 int daemon(int nochdir, int noclose)
 {
 #ifndef __wasilibc_unmodified_upstream
-	if (!setsid) {
+	if (!fork || !setsid) {
 		errno = ENOSYS;
 		return -1;
 	}

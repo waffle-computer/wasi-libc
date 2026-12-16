@@ -553,6 +553,15 @@ if (WASI STREQUAL "p1")
     musl/src/unistd/ttyname_r.c
   )
 
+  # forkpty and daemon fork, so <pty.h> and <unistd.h> declare them only in
+  # the continuation fork profile. They reach fork, setsid and waitpid weakly
+  # and fail with ENOSYS without waffle-continuation-fork.o and
+  # waffle-process.o, so libc.a still links on its own.
+  list(APPEND top_half_sources
+    musl/src/legacy/daemon.c
+    musl/src/misc/forkpty.c
+  )
+
   # pthread_atfork's registry. waffle-continuation-fork.o's fork() runs the
   # handlers; a program without it registers handlers that never run, as on
   # any system where it never forks.
