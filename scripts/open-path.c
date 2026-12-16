@@ -11,8 +11,14 @@
 
 #define PREOPEN_FD 3
 #define CREATE_MODE 0644
+#define WAFFLE_OFLAGS_NOCTTY 16
+#define WAFFLE_OFLAGS_WRITE 32
 #define WAFFLE_OFLAGS_CLOEXEC 64
 #define WAFFLE_OFLAGS_PATH 128
+// Preview 1's oflags sit this far up in a libc open flag, and Waffle's private
+// oflags right above them, where an undefined open flag bit would land.
+#define OFLAGS_SHIFT 12
+#define UNDEFINED_FDFLAG 0x20
 #define DATA_RIGHTS                                                            \
   (__WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_WRITE | __WASI_RIGHTS_FD_READDIR | \
    __WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_ALLOCATE |                     \
@@ -80,6 +86,16 @@ static void expect_path_only(const char *what, int ret, const char *path,
   errno = 0;
 }
 
+static void expect_einval(const char *what, int ret) {
+  if (ret != -1 || errno != EINVAL || seen.calls != 0) {
+    printf("FAIL %s: ret %d errno %d calls %d oflags %#x\n", what, ret, errno, seen.calls,
+           (unsigned)seen.oflags);
+    failures++;
+  }
+  memset(&seen, 0, sizeof seen);
+  errno = 0;
+}
+
 int main(void) {
   const __wasi_lookupflags_t follow = __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW;
   const __wasi_oflags_t path_only = WAFFLE_OFLAGS_PATH;
@@ -97,7 +113,8 @@ int main(void) {
   expect_path_only("O_EXEC|O_DIRECTORY", open("/w/dir", O_EXEC | O_DIRECTORY), "dir", follow,
                    path_only | directory);
   // Linux drops everything but O_DIRECTORY, O_NOFOLLOW and O_CLOEXEC before its
-  // O_CREAT|O_DIRECTORY check, and never reads a mode for a path-only open.
+  // O_CREAT|O_DIRECTORY check. open reads the mode for O_CREAT, but a path-only
+  // open passes 0 to the host.
   expect_path_only("O_PATH|O_CREAT|O_DIRECTORY",
                    open("/w/dir", O_PATH | O_CREAT | O_DIRECTORY, CREATE_MODE), "dir", follow,
                    path_only | directory);
@@ -114,6 +131,22 @@ int main(void) {
   expect_path_only("nocwd openat O_PATH",
                    __wasilibc_nocwd_openat_nomode(PREOPEN_FD, "dir", O_PATH | O_DIRECTORY),
                    "dir", follow, path_only | directory);
+
+  // An undefined flag bit must not forge a private oflag at the host.
+  expect_einval("forged O_PATH oflag",
+                open("/w/f", O_WRONLY | O_CREAT | (WAFFLE_OFLAGS_PATH << OFLAGS_SHIFT),
+                     CREATE_MODE));
+  expect_einval("forged NOCTTY oflag", open("/w/f", O_RDONLY | (WAFFLE_OFLAGS_NOCTTY << OFLAGS_SHIFT)));
+  expect_einval("forged WRITE oflag", open("/w/f", O_RDONLY | (WAFFLE_OFLAGS_WRITE << OFLAGS_SHIFT)));
+  expect_einval("forged CLOEXEC oflag",
+                open("/w/f", O_RDONLY | (WAFFLE_OFLAGS_CLOEXEC << OFLAGS_SHIFT)));
+  expect_einval("undefined fdflag", open("/w/f", O_RDONLY | UNDEFINED_FDFLAG));
+  expect_einval("openat forged O_PATH oflag",
+                openat(PREOPEN_FD, "f", O_RDONLY | (WAFFLE_OFLAGS_PATH << OFLAGS_SHIFT)));
+  // A path-only open drops undefined bits with the rest, as Linux does.
+  expect_path_only("O_PATH with an undefined bit",
+                   open("/w/f", O_PATH | (WAFFLE_OFLAGS_WRITE << OFLAGS_SHIFT) | UNDEFINED_FDFLAG),
+                   "f", follow, path_only);
 
   puts(failures ? "FAIL open path" : "open path ok");
   return failures != 0;

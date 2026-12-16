@@ -2,7 +2,8 @@
 # Waffle hook with the O_PATH oflag and only O_DIRECTORY, O_NOFOLLOW and O_CLOEXEC kept. Without
 # the profile it is a Preview 1 open without data rights. <sys/resource.h> declares the resource
 # limit types and constants without the process-clock emulation, which getrusage still needs, and
-# <dirent.h> leaves opendirat to the program.
+# <dirent.h> and libc.a leave opendirat to the program. An undefined open flag bit fails with EINVAL
+# rather than reaching the host as a Preview 1 or Waffle oflag.
 check_open_path() {
   local compile=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror)
   local cc=("${compile[@]}" -Wl,--fatal-warnings)
@@ -62,6 +63,37 @@ static DIR *opendirat(int dirfd, const char *name) {
   return fd < 0 ? 0 : fdopendir(fd);
 }
 DIR *probe(void) { return opendirat(AT_FDCWD, "."); }
+C
+  # A program's own opendirat, procps-ng's two-argument one or gnulib's four-argument one, links
+  # beside the *at functions, so libc must not pull its own definition in with them.
+  "${cc[@]}" -x c - -o "$work/opendirat-own.wasm" <<'C'
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+DIR *opendirat(int dirfd, const char *name) {
+  int fd = openat(dirfd, name, O_RDONLY | O_DIRECTORY);
+  return fd < 0 ? 0 : fdopendir(fd);
+}
+int main(void) {
+  struct stat st;
+  DIR *dir = opendirat(AT_FDCWD, "/");
+  return dir == 0 || fstatat(AT_FDCWD, "/", &st, 0) != 0;
+}
+C
+  "${cc[@]}" -x c - -o "$work/opendirat-gnulib.wasm" <<'C'
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+DIR *opendirat(int dirfd, const char *name, int extra_flags, int *pnew_fd) {
+  int fd = openat(dirfd, name, O_RDONLY | O_DIRECTORY | extra_flags);
+  DIR *dir = fd < 0 ? 0 : fdopendir(fd);
+  *pnew_fd = fd;
+  return dir;
+}
+int main(void) {
+  int fd;
+  return opendirat(AT_FDCWD, "/", O_CLOEXEC, &fd) == 0;
+}
 C
 }
 

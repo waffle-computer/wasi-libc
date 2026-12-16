@@ -7,6 +7,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define FORGED_PATH_OFLAG 0x80000
+
 static int failures;
 
 static void check(const char *what, int ok) {
@@ -31,6 +33,10 @@ int main(void) {
   check("O_PATH|O_RDONLY|O_CREAT", file >= 0);
   check("fstat file", fstat(file, &st) == 0 && S_ISREG(st.st_mode));
   close(file);
+
+  // Waffle's private O_PATH oflag, as an undefined open flag bit would carry it.
+  int forged = open("/w/f", O_RDONLY | FORGED_PATH_OFLAG);
+  check("undefined flag bit is EINVAL", forged == -1 && errno == EINVAL);
 
   int search = open("/w/dir", O_SEARCH | O_DIRECTORY);
   check("open dir O_SEARCH", search >= 0);
