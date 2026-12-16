@@ -44,6 +44,29 @@ static int openat_p1(int fd, const char *path, int oflag, bool with_mode,
 #define PATH_ONLY_OFLAGS (O_PATH | O_EXEC)
 #define PATH_ONLY_KEPT (O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
 
+// The flags Preview 1 defines. Its oflags sit 12 bits up in a libc open flag,
+// and Waffle's private path_open_mode bits sit right above them, so only these
+// may reach the host.
+#define PREVIEW1_FDFLAGS                                                       \
+  (__WASI_FDFLAGS_APPEND | __WASI_FDFLAGS_DSYNC | __WASI_FDFLAGS_NONBLOCK |    \
+   __WASI_FDFLAGS_RSYNC | __WASI_FDFLAGS_SYNC)
+#define PREVIEW1_OFLAGS                                                        \
+  (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_DIRECTORY | __WASI_OFLAGS_EXCL |        \
+   __WASI_OFLAGS_TRUNC)
+#define PREVIEW1_OFLAGS_SHIFT 12
+#define WAFFLE_PRIVATE_OFLAGS                                                  \
+  (__WAFFLE_OFLAGS_NOCTTY | __WAFFLE_OFLAGS_WRITE | __WAFFLE_OFLAGS_CLOEXEC |  \
+   __WAFFLE_OFLAGS_PATH)
+static_assert((PREVIEW1_OFLAGS & WAFFLE_PRIVATE_OFLAGS) == 0,
+              "Waffle's private oflags overlap Preview 1's");
+
+// Every flag libc defines. Linux ignores unknown open flags, but here they
+// would reach the host as Preview 1 or Waffle bits, so they fail with EINVAL.
+#define KNOWN_OPEN_FLAGS                                                       \
+  (PREVIEW1_FDFLAGS | (PREVIEW1_OFLAGS << PREVIEW1_OFLAGS_SHIFT) |             \
+   O_NOFOLLOW | O_EXEC | O_RDONLY | O_SEARCH | O_WRONLY | O_CLOEXEC |          \
+   O_NOCTTY)
+
 // Add the rights an access mode grants to `max`. Linux's O_RDONLY is 0, and
 // code written for it passes no access mode bits at all for a read-only open,
 // so access mode 0 is O_RDONLY.
@@ -85,6 +108,10 @@ static int openat_p1(int fd, const char *path, int oflag, bool with_mode,
     with_mode = false;
     mode = 0;
   }
+  if ((oflag & ~KNOWN_OPEN_FLAGS) != 0) {
+    errno = EINVAL;
+    return -1;
+  }
 #else
 int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
 #endif
@@ -116,11 +143,12 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
     lookup_flags |= __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW;
 
   // Open file with appropriate rights.
-  __wasi_fdflags_t fs_flags = oflag & 0xfff;
+  __wasi_fdflags_t fs_flags = oflag & PREVIEW1_FDFLAGS;
   __wasi_rights_t fs_rights_base = max & fsb_cur.fs_rights_inheriting;
   __wasi_rights_t fs_rights_inheriting = fsb_cur.fs_rights_inheriting;
   __wasi_fd_t newfd;
-  __wasi_oflags_t base_oflags = (__wasi_oflags_t)((oflag >> 12) & 0xfff);
+  __wasi_oflags_t base_oflags =
+      (__wasi_oflags_t)((oflag >> PREVIEW1_OFLAGS_SHIFT) & PREVIEW1_OFLAGS);
   // A sibling can spawn before another import sets FD_CLOEXEC. Request
   // the flag at installation, including on a read-only open.
   bool cloexec = (oflag & O_CLOEXEC) != 0;
