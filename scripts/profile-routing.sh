@@ -10,7 +10,8 @@ fi
   -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
   -Wl,--wrap=__waffle_runtime_fs_chdir,--wrap=__waffle_runtime_fs_fchdir \
   -Wl,--wrap=__waffle_runtime_fs_path_mkfifo,--wrap=fstatat,--wrap=realloc \
-  -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_fdstat_get,--wrap=__wasi_path_open \
+  -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_fdstat_get \
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_path_open \
   -Wl,--wrap=__waffle_runtime_fs_path_filestat_ext,--wrap=__waffle_runtime_fs_path_truncate \
   -Wl,--wrap=__wasi_path_rename,--wrap=__wasi_path_link \
   "$libdir/waffle-process.o" -o "$work/cwd-route.wasm"
@@ -21,10 +22,11 @@ fi
 "${routing_cc[@]}" "$repo_root/scripts/preopen-scan.c" \
   -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_prestat_dir_name,--wrap=__wasi_fd_fdstat_get \
   -o "$work/preopen-scan.wasm"
-"${routing_cc[@]}" "$repo_root/scripts/process-fallbacks.c" -Wl,--wrap=__wasi_poll_oneoff \
+"${routing_cc[@]}" "$repo_root/scripts/process-fallbacks.c" \
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_poll_oneoff \
   -o "$work/stock-poll.wasm"
 "${routing_cc[@]}" "$repo_root/scripts/process-fallbacks.c" -DWITH_PROFILE \
-  -Wl,--wrap=__wasi_poll_oneoff,--wrap=__waffle_rp_clock_nanosleep \
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_poll_oneoff,--wrap=__waffle_rp_clock_nanosleep \
   -Wl,--wrap=__waffle_rp_fd_dup,--wrap=__waffle_rp_fd_cloexec \
   "$libdir/waffle-process.o" -o "$work/process-fallbacks.wasm"
 
