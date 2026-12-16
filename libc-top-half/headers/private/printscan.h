@@ -17,6 +17,15 @@
 
 #elif defined(__wasilibc_printscan_no_long_double)
 
+#if defined(__wasip1__)
+// Preview 1 reports a long double conversion in a link without
+// -lc-printscan-long-double and aborts (sources/printscan_long_double.c).
+// Other targets keep upstream's EINVAL.
+#define __wasilibc_printscan_long_double_aborts 1
+__attribute__((__cold__, __noreturn__)) void
+__wasilibc_long_double_not_supported(void);
+#endif
+
 typedef double long_double;
 #undef LDBL_TRUE_MIN
 #define LDBL_TRUE_MIN DBL_DENORM_MIN
