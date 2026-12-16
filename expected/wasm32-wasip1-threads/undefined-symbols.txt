@@ -123,6 +123,7 @@ __waffle_rp_spawn
 __waffle_rp_start_status
 __waffle_rp_thread_id
 __waffle_rp_thread_id_of
+__waffle_rp_thread_kill
 __waffle_rp_timer_create
 __waffle_rp_timer_delete
 __waffle_rp_timer_getoverrun

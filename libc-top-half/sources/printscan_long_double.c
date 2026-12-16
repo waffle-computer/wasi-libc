@@ -15,7 +15,9 @@
 // stdio, which could re-enter the stream that is failing, nor through write(),
 // a name a strict ISO C program may define for itself. errno is left alone.
 // Neither the write nor abort() takes a stdio lock, so holding the caller's
-// does not matter: abort() raises SIGABRT without running a handler, or traps.
+// does not matter. In a Waffle link, abort() (waffle-abort.c) first raises
+// SIGABRT through RP_SIGNAL_RAISE, so an installed handler runs, and only then
+// ends the process through RP_SIGNAL_ABORT. A stock WASI link traps.
 __attribute__((__cold__, __noreturn__)) void
 __wasilibc_long_double_not_supported(void) {
   static const char message[] = LONG_DOUBLE_MESSAGE;

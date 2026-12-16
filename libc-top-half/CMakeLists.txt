@@ -495,7 +495,7 @@ list(REMOVE_ITEM globbed_sources
 
 list(APPEND top_half_sources ${globbed_sources})
 
-# musl's signal sets, adapted to reserve only signals 32 and 33, and the calls built on Waffle's
+# musl's signal sets, which reserve signals 32 to 34, and the calls built on Waffle's
 # sigaction and sigprocmask, unchanged from musl. SIGRTMIN and SIGRTMAX are musl's 35 and 64.
 # syscall fails every number with ENOSYS.
 list(APPEND top_half_sources
@@ -642,6 +642,8 @@ if (TARGET_TRIPLE MATCHES "wasip1-threads")
     musl/src/thread/wasi-threads/pthread_exit.c
     musl/src/thread/wasi-threads/pthread_exit_unwind.s
     musl/src/thread/wasi-threads/pthread_join.c
+    # Waffle: over runtime_proc.thread_kill in waffle-process.o; ENOSYS without it.
+    musl/src/thread/wasi-threads/pthread_kill.c
     musl/src/thread/wasi-threads/wasi_thread_start.s
     # Waffle: C11 thrd_exit needs the thread exit only this target has.
     musl/src/thread/common/thrd_exit.c
@@ -673,8 +675,9 @@ else()
   )
 endif()
 
-# These musl callers share the profile hooks declared by the bottom half.
+# These musl callers share the profile hooks and reserved signals declared by the bottom half.
 set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
+  musl/src/thread/wasi-threads/pthread_kill.c
   PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../libc-bottom-half/headers/private")
 
 add_object_library(top-half ${top_half_sources})

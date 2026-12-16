@@ -22,6 +22,7 @@
 #include <wasi/preopen_path.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_process.h>
+#include <wasi/waffle_reserved_signals.h>
 #include "../../libc-top-half/musl/src/process/fdop.h"
 
 #define RUNTIME_PROC(name)                                                     \
@@ -39,6 +40,8 @@ RUNTIME_PROC("thread_id") extern int32_t __waffle_rp_thread_id(void);
 #ifdef _REENTRANT
 RUNTIME_PROC("thread_id_of") extern int32_t
     __waffle_rp_thread_id_of(int32_t local);
+RUNTIME_PROC("thread_kill") extern int32_t
+    __waffle_rp_thread_kill(int32_t local, int32_t signal);
 #endif
 RUNTIME_PROC("parent_process_id") extern int32_t
     __waffle_rp_parent_process_id(void);
@@ -206,6 +209,13 @@ pid_t gettid(void) { return __waffle_rp_thread_id(); }
 int __waffle_thread_id_of_hook(int local) {
   return __waffle_rp_thread_id_of(local);
 }
+
+// Sends a signal to one thread of this process by its local thread number,
+// or checks it exists for signal 0. Returns 0 or a negative errno. libc.a's
+// pthread_kill and a secondary thread's raise reach it weakly.
+int __waffle_thread_kill_hook(int local, int sig) {
+  return __waffle_rp_thread_kill(local, sig);
+}
 #endif
 
 static int kill_group_dispatch(int32_t pgid, int sig) {
@@ -216,6 +226,9 @@ static int kill_group_dispatch(int32_t pgid, int sig) {
   // caller inside runtime_proc.kill_group before returning.
   return 0;
 }
+
+// Defined in waffle-signal-ops.c: raise() without thread routing.
+__attribute__((__visibility__("hidden"))) int __waffle_raise_main(int sig);
 
 static int valid_kill_signal(int sig) {
   return sig == 0 || (sig >= 1 && sig < _NSIG && (sig < 32 || sig > 33));
@@ -233,7 +246,8 @@ int kill(pid_t pid, int sig) {
     }
     if (sig == 0)
       return 0;
-    return raise(sig);
+    // The child's only thread runs as its main image.
+    return __waffle_raise_main(sig);
   }
   if (pid == 0)
     return kill_group_dispatch(0, sig);
@@ -685,12 +699,6 @@ static char *current_process_cwd(int *oom) {
   }
 }
 
-static uint64_t sigset_low_bits(const sigset_t *set) {
-  uint64_t bits = 0;
-  memcpy(&bits, set, sizeof bits);
-  return bits;
-}
-
 static void reap_failed_spawn(int32_t child) {
   for (;;) {
     struct waffle_waitid_result raw;
@@ -764,12 +772,12 @@ static int spawn_with_cwd(pid_t *restrict pid, const char *restrict path,
   }
   if (attrp && (attrp->__flags & POSIX_SPAWN_SETSIGMASK) != 0) {
     json_append_lit(&buf, ",\"signalMask\":\"");
-    json_append_u64(&buf, sigset_low_bits(&attrp->__mask));
+    json_append_u64(&buf, __waffle_application_sigset(&attrp->__mask));
     json_append_char(&buf, '"');
   }
   if (attrp && (attrp->__flags & POSIX_SPAWN_SETSIGDEF) != 0) {
     json_append_lit(&buf, ",\"signalDefault\":\"");
-    json_append_u64(&buf, sigset_low_bits(&attrp->__def));
+    json_append_u64(&buf, __waffle_application_sigset(&attrp->__def));
     json_append_char(&buf, '"');
   }
   json_append_char(&buf, '}');

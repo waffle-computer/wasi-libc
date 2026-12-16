@@ -1,5 +1,7 @@
 # Sourced by smoke-test-sysroot.sh. SIGRTMIN, SIGRTMAX and syscall need no host import and run
-# on a stock engine. sigqueue links from libc.a alone and imports only runtime_proc.sigqueue.
+# on a stock engine. sigqueue links from libc.a alone and imports runtime_proc.sigqueue, plus the
+# runtime_proc.signal that keep_abort_linked() retains through waffle-abort.o; it never imports
+# claim_signal, kill or sigtimedwait.
 # The raw siginfo record is the one runtime_proc.claim_signal and sigtimedwait fill.
 check_rt_signals() {
   local compile=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror)

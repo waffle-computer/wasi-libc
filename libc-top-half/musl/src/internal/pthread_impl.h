@@ -174,8 +174,14 @@ static inline pthread_t __pthread_self() {
 #endif
 
 #define SIGTIMER 32
+#ifdef __wasilibc_unmodified_upstream
 #define SIGCANCEL 33
 #define SIGSYNCCALL 34
+#else
+/* Waffle's kernel refuses 33 and accepts 34, and the __synccall users that
+ * need SIGSYNCCALL are not built. Signals 32 to 34 stay reserved. */
+#define SIGCANCEL 34
+#endif
 
 #define SIGALL_SET ((sigset_t *)(const unsigned long long [2]){ -1,-1 })
 #define SIGPT_SET \

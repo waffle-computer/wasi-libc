@@ -12,6 +12,7 @@
 #include <string.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_posix.h>
+#include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
 
 #define WAFFLE_IMPORT(name) \
@@ -49,11 +50,11 @@ static int32_t check_fork_landing(int32_t rc) {
   return rc;
 }
 
+// The wait set of sigtimedwait, sigwaitinfo and sigwait, and the masks of
+// epoll_pwait and signalfd. Reserved signals never reach the host.
 __attribute__((__visibility__("hidden"))) uint64_t
 __waffle_pack_sigset(const sigset_t *set) {
-  uint64_t bits;
-  memcpy(&bits, set, sizeof bits);
-  return bits;
+  return __waffle_application_sigset(set);
 }
 
 static int pack_timeout(const struct timespec *timeout,

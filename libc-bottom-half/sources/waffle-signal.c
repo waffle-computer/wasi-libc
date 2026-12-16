@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <wasi/waffle_fork.h>
+#include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
 #include <wasi/waffle_signal_modes.h>
 
@@ -98,16 +99,6 @@ static int fail(int result) {
   return -1;
 }
 
-static int valid_signal(int sig) {
-  return sig >= 1 && sig < _NSIG && (sig < 32 || sig > 33);
-}
-
-static uint64_t low_bits(const sigset_t *set) {
-  uint64_t bits;
-  memcpy(&bits, set, sizeof bits);
-  return bits;
-}
-
 static int kernel_mode(void (*handler)(int)) {
   if (handler == SIG_DFL) return RP_SIGNAL_DEFAULT;
   if (handler == SIG_IGN) return RP_SIGNAL_IGNORE;
@@ -148,8 +139,8 @@ __waffle_signal_dispatch_impl(void) {
     return RP_DISPATCH_NONE;
   }
 
-  uint64_t block = low_bits(&local_act.sa_mask);
-  if (!(local_act.sa_flags & SA_NODEFER)) block |= UINT64_C(1) << (sig - 1);
+  uint64_t block = __waffle_application_sigset(&local_act.sa_mask);
+  if (!(local_act.sa_flags & SA_NODEFER)) block |= WAFFLE_SIGSET_BIT(sig);
   uint64_t old_mask = 0;
   int mask_rc = __waffle_runtime_signal_mask(SIG_BLOCK | RP_SIGMASK_NO_DISPATCH,
                                              &block, &old_mask);
@@ -210,7 +201,13 @@ static int query_old_action_locked(int sig, struct sigaction *out) {
   return 0;
 }
 
-static int apply_sigaction_locked(int sig, const struct sigaction *sa) {
+// The recorded action keeps no reserved signal in sa_mask, so a later query
+// returns the mask the kernel applies.
+static int apply_sigaction_locked(int sig, const struct sigaction *requested) {
+  struct sigaction normalized = *requested;
+  __waffle_store_application_sigset(
+      &normalized.sa_mask, __waffle_application_sigset(&requested->sa_mask));
+  const struct sigaction *sa = &normalized;
   struct sigaction prev_act = actions[sig];
   uint8_t prev_set = action_set[sig];
   int mode = kernel_mode(sa->sa_handler);
@@ -241,7 +238,8 @@ int __sigaction(int sig, const struct sigaction *restrict sa,
   (void)*(int32_t (*const volatile *)(void))&__waffle_signal_dispatch_anchor;
   (void)*(void (*const volatile *)(void))&__waffle_signal_abort_link;
 
-  if (!valid_signal(sig) || (sa && (sig == SIGKILL || sig == SIGSTOP))) {
+  if (!__waffle_application_signal(sig) ||
+      (sa && (sig == SIGKILL || sig == SIGSTOP))) {
     errno = EINVAL;
     return -1;
   }
