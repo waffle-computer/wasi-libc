@@ -1,6 +1,7 @@
 // One long double conversion per mode, in the printf and scanf families. Linked
 // with -lc-printscan-long-double it prints the converted values; without it,
-// libc writes its diagnostic to stderr and aborts before printing anything.
+// libc writes its diagnostic to stderr and aborts at the conversion. No mode
+// prints anything before its conversion.
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>

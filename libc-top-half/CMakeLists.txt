@@ -401,6 +401,7 @@ set(top_half_sources
   musl/src/unistd/gethostname.c
   musl/src/unistd/posix_close.c
   sources/arc4random.c
+  sources/printscan_long_double.c
 )
 
 set(MUSL_PRINTSCAN_SOURCES

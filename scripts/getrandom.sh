@@ -4,8 +4,9 @@
 # - <stdlib.h> declares arc4random, arc4random_buf and arc4random_uniform under _GNU_SOURCE,
 #   _BSD_SOURCE or the default feature set and hides them in strict C99, as glibc does;
 # - getrandom accepts GRND_NONBLOCK, GRND_RANDOM and GRND_INSECURE, fails unknown flags and
-#   GRND_RANDOM | GRND_INSECURE with EINVAL, and returns at most 33554431 bytes per call. With
-#   WASMTIME set, the guest runs.
+#   GRND_RANDOM | GRND_INSECURE with EINVAL, returns 0 for an empty request without passing the
+#   buffer to the host, fails a null buffer with EFAULT, and returns at most 33554431 bytes per
+#   call. With WASMTIME set, the guest runs.
 check_getrandom() {
   local compile=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror)
   local cc=("${compile[@]}" -Wl,--fatal-warnings -Wl,--max-memory=268435456)

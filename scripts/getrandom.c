@@ -20,14 +20,16 @@
 static int failed;
 
 static void check(int ok, const char *what) {
-  if (ok) return;
+  if (ok)
+    return;
   fprintf(stderr, "FAIL: %s (errno %d)\n", what, errno);
   failed = 1;
 }
 
 static int any_nonzero(const unsigned char *bytes, size_t len) {
   for (size_t i = 0; i < len; i++) {
-    if (bytes[i] != 0) return 1;
+    if (bytes[i] != 0)
+      return 1;
   }
   return 0;
 }
@@ -44,11 +46,23 @@ static void check_rejected(unsigned flags, const char *what) {
   check(getrandom(&byte, 1, flags) == -1 && errno == EINVAL, what);
 }
 
+// An empty request succeeds without passing the buffer to the host, which
+// rejects an address past the end of memory; a null buffer fails.
+static void check_buffer(void) {
+  void *past_memory = (void *)UINTPTR_MAX;
+  errno = 0;
+  check(getrandom(past_memory, 0, 0) == 0, "an empty request reads no buffer");
+  errno = 0;
+  check(getrandom(NULL, SAMPLE_BYTES, 0) == -1 && errno == EFAULT,
+        "a null buffer fails with EFAULT");
+}
+
 static void check_large(void) {
   size_t len = MAX_BYTES + 1;
   unsigned char *bytes = calloc(len, 1);
   check(bytes != NULL, "allocate a request past the cap");
-  if (bytes == NULL) return;
+  if (bytes == NULL)
+    return;
   check(getrandom(bytes, len, 0) == (ssize_t)MAX_BYTES,
         "a request past the cap returns the cap");
   check(bytes[MAX_BYTES] == 0, "getrandom wrote past the cap");
@@ -79,9 +93,11 @@ int main(void) {
   check_rejected(UNKNOWN_FLAG, "an unknown flag fails with EINVAL");
   check_rejected(GRND_RANDOM | GRND_INSECURE,
                  "GRND_RANDOM | GRND_INSECURE fails with EINVAL");
+  check_buffer();
   check_large();
   check_arc4random();
-  if (failed) return 1;
+  if (failed)
+    return 1;
   puts("getrandom ok");
   return 0;
 }

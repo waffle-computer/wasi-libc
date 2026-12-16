@@ -313,9 +313,15 @@ int vfscanf(FILE *restrict f, const char *restrict fmt, va_list ap)
 		case 'e': case 'E':
 		case 'f': case 'F':
 		case 'g': case 'G':
-#if defined(__wasilibc_printscan_no_long_double)
+#if defined(__wasilibc_printscan_long_double_aborts)
 			/* `%Lf` needs long double support */
 			if (size == SIZE_L) __wasilibc_long_double_not_supported();
+#elif defined(__wasilibc_printscan_no_long_double)
+			/* `%Lf` needs long double support */
+			if (size == SIZE_L) {
+				errno = EINVAL;
+				goto fmt_fail;
+			}
 #endif
 			y = __floatscan(f, size, 0);
 			if (!shcnt(f)) goto match_fail;

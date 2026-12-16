@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stddef.h>
 #include <sys/random.h>
 #include <wasi/api.h>
 #include <wasi/libc.h>
@@ -20,6 +21,16 @@ ssize_t getrandom(void *buffer, size_t len, unsigned flags) {
   if ((flags & ~GETRANDOM_KNOWN_FLAGS) != 0 ||
       (flags & GETRANDOM_CONFLICTING_FLAGS) == GETRANDOM_CONFLICTING_FLAGS) {
     errno = EINVAL;
+    return -1;
+  }
+  // As on Linux: an empty request succeeds without touching the buffer, and a
+  // null one fails. Address 0 is ordinary linear memory, so the host would
+  // otherwise fill it.
+  if (len == 0) {
+    return 0;
+  }
+  if (buffer == NULL) {
+    errno = EFAULT;
     return -1;
   }
   if (len > GETRANDOM_MAX_BYTES) {
