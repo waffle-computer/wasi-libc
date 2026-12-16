@@ -41,6 +41,9 @@ typedef struct __waffle_filestat_ext {
 #define __WAFFLE_OFLAGS_WRITE 32u
 // Install the descriptor with FD_CLOEXEC in the same operation as open.
 #define __WAFFLE_OFLAGS_CLOEXEC 64u
+// Open a path-only descriptor (Linux's O_PATH): the host resolves the name and
+// opens no driver. It ignores every other private bit except close-on-exec.
+#define __WAFFLE_OFLAGS_PATH 128u
 
 // Waffle's poll_oneoff reports each descriptor's state as Linux's poll computes
 // it, in an fd event's eventrwflags above Preview 1's HANGUP bit. REVENTS marks
