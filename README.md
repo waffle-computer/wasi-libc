@@ -31,6 +31,10 @@ Sockets and name resolution are opt-in: link `lib/<target>/waffle-sockets.o` to 
 
 `pthread_atfork` is in `libc.a` for both targets; only the continuation `fork()` runs its handlers.
 
+`forkpty()` and `daemon()` are musl's, declared only with `-D_WAFFLE_CONTINUATION_FORK` (`daemon` also needs `_GNU_SOURCE` or `_BSD_SOURCE`) and defined in `libc.a`. As `login_tty` does with `setsid`, they reach `fork()`, `setsid()` and `waitpid()` through weak references, so `libc.a` links on its own and a program that never calls them extracts nothing. With `waffle-continuation-fork.o` and `waffle-process.o` they work. Without `fork()` or `setsid()`, `daemon()` fails with `ENOSYS`, and without `fork()` or `waitpid()`, `forkpty()` does, both before opening, redirecting or forking anything, so a raw link probe that declares them itself finds them in any link. `daemon()` follows glibc and the BSDs: it forks once, and the child calls `setsid()`, then changes to `/` and points stdio at `/dev/null`. musl forks a second time after `setsid()`, but a threaded fork child cannot fork again, and both targets share one implementation. Nothing in the caller changes before the fork succeeds. The daemon is a session leader without a controlling terminal.
+
+`ttyname_r()` is musl's: it reads the link `/proc/self/fd/N` and checks that the name has the descriptor's device and inode, so it needs a procfs whose descriptor links name terminals, as Waffle's do. `<sys/ioctl.h>` has Linux's `_IO`, `_IOR`, `_IOW` and `_IOWR` encoders and `TIOCGPTLCK`.
+
 `tmpfile()` is musl's: it creates `/tmp/tmpfile_XXXXXX` with `O_EXCL`, unlinks the name and returns the open stream. It needs a `/tmp` that keeps unlinked open files readable, as Waffle's tmpfs does. `tmpnam` stays undefined.
 
 `<threads.h>` is complete on both targets: musl's `call_once`, `mtx_*`, `cnd_*`, `thrd_*` and `tss_*` wrap the pthread implementation. As with pthreads, `thrd_create` returns `thrd_error` on `wasm32-wasip1`, and `thrd_exit` is declared only on `wasm32-wasip1-threads`, beside `pthread_exit`.

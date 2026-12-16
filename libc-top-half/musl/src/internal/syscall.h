@@ -420,4 +420,14 @@ hidden void __procfdname(char __buf[static 15+3*sizeof(int)], unsigned);
 hidden void *__vdsosym(const char *, const char *);
 
 #endif
+#else
+/* Waffle: musl's /proc/self/fd naming, for ttyname_r, without the raw syscalls. */
+#ifndef _INTERNAL_SYSCALL_H
+#define _INTERNAL_SYSCALL_H
+
+#include <features.h>
+
+hidden void __procfdname(char __buf[static 15+3*sizeof(int)], unsigned);
+
+#endif
 #endif

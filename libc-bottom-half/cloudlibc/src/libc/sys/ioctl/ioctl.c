@@ -181,7 +181,8 @@ int ioctl(int fildes, int request, ...) {
     case TIOCSPGRP:
     case TIOCGSID:
     case TIOCGPTN:
-    case TIOCSPTLCK: {
+    case TIOCSPTLCK:
+    case TIOCGPTLCK: {
       va_list ap;
       va_start(ap, request);
       void *ptr = va_arg(ap, void *);

@@ -1,10 +1,24 @@
+#ifndef __wasilibc_unmodified_upstream
+/* Waffle: <pty.h> and <unistd.h> declare forkpty and fork only in the
+ * continuation fork profile. */
+#define _WAFFLE_CONTINUATION_FORK
+#endif
 #include <pty.h>
+#ifdef __wasilibc_unmodified_upstream /* <pty.h> declares login_tty */
 #include <utmp.h>
+#endif
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <pthread.h>
+
+#ifndef __wasilibc_unmodified_upstream
+/* Waffle: fork is in waffle-continuation-fork.o and waitpid in
+ * waffle-process.o, so libc.a reaches both weakly and links without them. */
+__attribute__((__weak__)) pid_t fork(void);
+__attribute__((__weak__)) pid_t waitpid(pid_t, int *, int);
+#endif
 
 int forkpty(int *pm, char *name, const struct termios *tio, const struct winsize *ws)
 {
@@ -12,6 +26,12 @@ int forkpty(int *pm, char *name, const struct termios *tio, const struct winsize
 	pid_t pid=-1;
 	sigset_t set, oldset;
 
+#ifndef __wasilibc_unmodified_upstream
+	if (!fork || !waitpid) {
+		errno = ENOSYS;
+		return -1;
+	}
+#endif
 	if (openpty(&m, &s, name, tio, ws) < 0) return -1;
 
 	sigfillset(&set);
