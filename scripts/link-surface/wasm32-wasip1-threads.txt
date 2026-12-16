@@ -81,12 +81,10 @@ pthread_attr_setscope -
 pthread_getaffinity_np -
 pthread_getattr_default_np -
 pthread_getconcurrency -
-pthread_getname_np libwaffle-pthread-names.a
 pthread_mutexattr_getprioceiling -
 pthread_mutexattr_setprioceiling -
 pthread_setaffinity_np -
 pthread_setattr_default_np -
-pthread_setname_np libwaffle-pthread-names.a
 putpwent -
 reboot waffle-process.o
 recvmmsg -
@@ -106,7 +104,6 @@ setpgid waffle-process.o
 setsid waffle-process.o
 siglongjmp libsetjmp.a
 sigsetjmp -
-sysinfo -
 system -
 times libwasi-emulated-process-clocks.a
 tmpnam -
