@@ -130,6 +130,7 @@ set(bottom_half_sources
   sources/__wasilibc_unlinkat.c
   sources/abort.c
   sources/at_fdcwd.c
+  sources/at_fdcwd_opendirat.c
   sources/chdir.c
   sources/complex-builtins.c
   sources/dup.c
