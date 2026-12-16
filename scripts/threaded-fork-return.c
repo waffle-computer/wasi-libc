@@ -107,6 +107,9 @@ int32_t __wrap___waffle_runtime_fs_cwd_route(void) {
   return __WAFFLE_CWD_PREOPENS;
 }
 
+// A secondary thread's exit announcement; Wasmtime has no runtime_proc.
+int32_t __wrap___waffle_rp_thread_exit(void) { return 0; }
+
 uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t capacity,
                                            uint32_t *used) {
   static const char cwd[] = "/work";

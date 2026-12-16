@@ -7,7 +7,7 @@ threaded_sources=("$repo_root/scripts/threaded-fork-return.c" "$repo_root/script
 "$clang" "${threaded_flags[@]}" "${threaded_sources[@]}" -o "$work/threaded-stock.wasm"
 threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
 "$clang" "${threaded_flags[@]}" -I "$repo_root/libc-bottom-half/headers/private" \
-  -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
+  -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd,--wrap=__waffle_rp_thread_exit \
   -Wl,--wrap=__pthread_rwlock_rdlock "${threaded_sources[@]}" "$libdir/waffle-process.o" \
   "$continuation_object" -o "$work/threaded-return.wasm"
 "$clang" "${threaded_flags[@]}" "$repo_root/scripts/threaded-fork-locks.c" \
@@ -50,6 +50,7 @@ fi
 # warm heap growth, and execve JSON/cwd allocation.
 "$clang" "${threaded_flags[@]}" "${musl_internal_includes[@]}" \
   -Wl,--wrap=free,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
+  -Wl,--wrap=__waffle_rp_thread_exit \
   "$repo_root/scripts/threaded-fork-repair.c" "$repo_root/scripts/threaded-fork-enter.s" \
   "$libdir/waffle-process.o" "$continuation_object" -o "$work/threaded-repair.wasm"
 
