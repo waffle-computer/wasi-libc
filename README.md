@@ -43,6 +43,8 @@ A `main(int argc, char *argv[])` in a static archive is linked, as on Linux. A c
 
 `<sys/random.h>` declares `getrandom` and Linux's `GRND_NONBLOCK`, `GRND_RANDOM` and `GRND_INSECURE`, beside `getentropy`. All three flags read the host's `random_get`, which never blocks. Any other bit, or `GRND_RANDOM` with `GRND_INSECURE`, fails with `EINVAL`. One call returns at most 33554431 bytes, the limit getrandom(2) documents for the urandom source, so a larger request returns that many and the caller asks again. `<stdlib.h>` declares `arc4random`, `arc4random_buf` and `arc4random_uniform` with `_GNU_SOURCE`, `_BSD_SOURCE` or the default feature set, as glibc does; strict `-std=c99` hides them.
 
+The default `printf` and `scanf` families have no long double conversions. A `%Lf`, `%Le`, `%Lg` or `%La` in a printf-family format, or a `%Lf` in a scanf-family one, writes `long double conversions (%L) need -lc-printscan-long-double in the link` to stderr with `write(2)` and calls `abort()`, before printing anything. Link `-lc-printscan-long-double` to format and scan them; it adds about 5 KB to a program that calls `printf`.
+
 ---
 
 `wasi-libc` is a libc for WebAssembly programs built on top of WASI system
