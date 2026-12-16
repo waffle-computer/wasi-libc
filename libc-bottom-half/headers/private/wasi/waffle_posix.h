@@ -98,6 +98,20 @@ __waffle_umask_hook(uint32_t mask, uint32_t *previous);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_nprocessors_hook(uint32_t *count);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_uname_release_hook(char *buf, uint32_t capacity);
+
+// Filesystem and system statistics. The host writes musl's wasm32 struct
+// statfs and the first __WAFFLE_SYSINFO_RECORD_SIZE bytes of struct sysinfo,
+// Linux's 32-bit record, and writes nothing on an error. ENOSYS is final: the
+// callers have no Preview 1 fallback.
+#define __WAFFLE_SYSINFO_RECORD_SIZE 64u
+struct statfs;
+struct sysinfo;
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_fd_statfs_hook(__wasi_fd_t fd, struct statfs *out);
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_path_statfs_hook(__wasi_fd_t fd, __wasi_lookupflags_t flags,
+                          const char *path, struct statfs *out);
+__WAFFLE_HOOK extern __wasi_errno_t __waffle_sysinfo_hook(struct sysinfo *out);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_path_open_hook(
     __wasi_fd_t fd, __wasi_lookupflags_t dirflags, const char *path,
     __wasi_oflags_t oflags, __wasi_rights_t fs_rights_base,

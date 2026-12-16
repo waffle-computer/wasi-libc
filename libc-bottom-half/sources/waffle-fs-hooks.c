@@ -3,7 +3,10 @@
 #error "waffle-fs-hooks.c is only built for WASI preview 1"
 #endif
 #include <stdint.h>
+#include <stddef.h>
 #include <string.h>
+#include <sys/statfs.h>
+#include <sys/sysinfo.h>
 #include <unistd.h>
 // This object defines the profile hooks, so it declares them strong.
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
@@ -21,6 +24,16 @@ __waffle_runtime_fs_nprocessors(uint32_t *count);
 
 __attribute__((import_module("runtime_fs"), import_name("uname_release"))) extern uint32_t
 __waffle_runtime_fs_uname_release(char *buf, uint32_t capacity);
+
+__attribute__((import_module("runtime_fs"), import_name("fd_statfs"))) extern uint32_t
+__waffle_runtime_fs_fd_statfs(uint32_t fd, struct statfs *out, uint32_t out_len);
+
+__attribute__((import_module("runtime_fs"), import_name("path_statfs"))) extern uint32_t
+__waffle_runtime_fs_path_statfs(uint32_t fd, uint32_t flags, const char *path,
+                                uint32_t path_len, struct statfs *out, uint32_t out_len);
+
+__attribute__((import_module("runtime_fs"), import_name("sysinfo"))) extern uint32_t
+__waffle_runtime_fs_sysinfo(struct sysinfo *out, uint32_t out_len);
 
 __attribute__((import_module("runtime_fs"), import_name("umask"))) extern uint32_t
 __waffle_runtime_fs_umask(uint32_t mask, uint32_t *previous);
@@ -96,6 +109,20 @@ __waffle_runtime_fs_sync(void);
 
 _Static_assert(sizeof(__waffle_filestat_ext_t) == 96, "runtime_fs extended filestat is 96 bytes");
 
+// The host's statfs record is musl's wasm32 struct statfs.
+_Static_assert(sizeof(struct statfs) == 88, "runtime_fs statfs record is 88 bytes");
+_Static_assert(offsetof(struct statfs, f_blocks) == 8, "f_blocks offset");
+_Static_assert(offsetof(struct statfs, f_fsid) == 48, "f_fsid offset");
+_Static_assert(offsetof(struct statfs, f_namelen) == 56, "f_namelen offset");
+_Static_assert(offsetof(struct statfs, f_flags) == 64, "f_flags offset");
+// The host's sysinfo record is Linux's 32-bit struct sysinfo, which musl's
+// struct begins with; musl adds reserved bytes after mem_unit.
+_Static_assert(offsetof(struct sysinfo, totalram) == 16, "totalram offset");
+_Static_assert(offsetof(struct sysinfo, procs) == 40, "procs offset");
+_Static_assert(offsetof(struct sysinfo, mem_unit) == 52, "mem_unit offset");
+_Static_assert(sizeof(struct sysinfo) >= __WAFFLE_SYSINFO_RECORD_SIZE,
+               "struct sysinfo holds the runtime_fs record");
+
 __wasi_eventtype_t __waffle_poll_fd_state_hook(void) { return __WAFFLE_EVENTTYPE_FD_STATE; }
 
 __wasi_errno_t __waffle_umask_hook(uint32_t mask, uint32_t *previous) {
@@ -108,6 +135,20 @@ __wasi_errno_t __waffle_nprocessors_hook(uint32_t *count) {
 
 __wasi_errno_t __waffle_uname_release_hook(char *buf, uint32_t capacity) {
   return (__wasi_errno_t)__waffle_runtime_fs_uname_release(buf, capacity);
+}
+
+__wasi_errno_t __waffle_fd_statfs_hook(__wasi_fd_t fd, struct statfs *out) {
+  return (__wasi_errno_t)__waffle_runtime_fs_fd_statfs(fd, out, (uint32_t)sizeof(*out));
+}
+
+__wasi_errno_t __waffle_path_statfs_hook(__wasi_fd_t fd, __wasi_lookupflags_t flags,
+                                         const char *path, struct statfs *out) {
+  return (__wasi_errno_t)__waffle_runtime_fs_path_statfs(
+      fd, flags, path, (uint32_t)strlen(path), out, (uint32_t)sizeof(*out));
+}
+
+__wasi_errno_t __waffle_sysinfo_hook(struct sysinfo *out) {
+  return (__wasi_errno_t)__waffle_runtime_fs_sysinfo(out, __WAFFLE_SYSINFO_RECORD_SIZE);
 }
 
 __wasi_errno_t __waffle_path_open_hook(__wasi_fd_t fd, __wasi_lookupflags_t dirflags,
