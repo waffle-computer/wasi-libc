@@ -11,6 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <wasi/waffle_fork.h>
+#include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_signal_modes.h>
 
 #define WAFFLE_IMPORT(name) \
@@ -44,30 +45,20 @@ static int check_fork_landing(int rc) {
   return rc;
 }
 
-static int valid_signal(int sig) {
-  return sig >= 1 && sig < _NSIG && (sig < 32 || sig > 33);
-}
-
-static uint64_t low_bits(const sigset_t *set) {
-  uint64_t bits;
-  memcpy(&bits, set, sizeof bits);
-  return bits;
-}
-
-static void store_bits(sigset_t *set, uint64_t bits) {
-  memset(set, 0, sizeof *set);
-  memcpy(set, &bits, sizeof bits);
-}
+#ifdef _REENTRANT
+// Defined with pthread_kill, so raise links it on the threads target.
+__attribute__((__visibility__("hidden"))) int __waffle_raise_on_thread(int sig);
+#endif
 
 int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
   keep_abort_linked();
   if (set && how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK) return EINVAL;
-  uint64_t bits = set ? low_bits(set) : 0;
+  uint64_t bits = set ? __waffle_application_sigset(set) : 0;
   uint64_t previous = 0;
   // The host dispatches any newly unblocked handled signals before returning.
   int result = check_fork_landing(__waffle_runtime_signal_mask(how, set ? &bits : 0, &previous));
   if (result < 0) return -result;
-  if (old) store_bits(old, previous);
+  if (old) __waffle_store_application_sigset(old, previous);
   return 0;
 }
 
@@ -79,16 +70,24 @@ int sigpending(sigset_t *set) {
   uint64_t bits = 0;
   int result = __waffle_runtime_signal_pending(&bits);
   if (result < 0) return fail(result);
-  store_bits(set, bits);
+  __waffle_store_application_sigset(set, bits);
   return 0;
 }
 
 int raise(int sig) {
   keep_abort_linked();
-  if (!valid_signal(sig)) {
+  if (!__waffle_application_signal(sig)) {
     errno = EINVAL;
     return -1;
   }
+#ifdef _REENTRANT
+  int thread_result = __waffle_raise_on_thread(sig);
+  if (thread_result != WAFFLE_RAISE_MAIN_THREAD) {
+    if (thread_result == 0) return 0;
+    errno = thread_result;
+    return -1;
+  }
+#endif
   // A terminating default ends the process inside the call; a handled signal
   // is dispatched synchronously by the host before returning.
   int result = check_fork_landing(__waffle_runtime_signal(sig, RP_SIGNAL_RAISE));
@@ -109,7 +108,7 @@ int sigsuspend(const sigset_t *mask) {
     errno = EFAULT;
     return -1;
   }
-  uint64_t bits = low_bits(mask);
+  uint64_t bits = __waffle_application_sigset(mask);
   int result = check_fork_landing(__waffle_runtime_sigsuspend(&bits, (uint32_t)sizeof bits));
   return fail(result < 0 ? result : -EINTR);
 }
@@ -125,6 +124,7 @@ void __waffle_sigsetjmp_save(unsigned long *fl, unsigned long *ss,
   if (savemask == 0) return;
   uint64_t current = 0;
   if (__waffle_runtime_signal_mask(SIG_SETMASK, 0, &current) < 0) return;
+  current &= ~WAFFLE_RESERVED_SIGNAL_BITS;
   memset(ss, 0, (size_t)ss_size);
   memcpy(ss, &current, sizeof current);
   *fl = 1ul;
@@ -135,6 +135,7 @@ int __waffle_sigsetjmp_restore(const unsigned long *fl, const unsigned long *ss,
   if (rc != 0 && *fl != 0) {
     uint64_t saved = 0;
     memcpy(&saved, ss, sizeof saved);
+    saved &= ~WAFFLE_RESERVED_SIGNAL_BITS;
     check_fork_landing(__waffle_runtime_signal_mask(SIG_SETMASK, &saved, 0));
   }
   return rc;

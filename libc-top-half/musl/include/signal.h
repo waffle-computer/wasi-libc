@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include <features.h>
+#include <wasi/version.h>
 
 #if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) \
  || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
@@ -245,7 +246,6 @@ int sigismember(const sigset_t *, int);
 int sigprocmask(int, const sigset_t *__restrict, sigset_t *__restrict);
 int sigaction(int, const struct sigaction *__restrict, struct sigaction *__restrict);
 int sigpending(sigset_t *);
-/* Waffle's mask is per process; images that call these are single-threaded. */
 int pthread_sigmask(int, const sigset_t *__restrict, sigset_t *__restrict);
 int sigsuspend(const sigset_t *);
 int sigwait(const sigset_t *__restrict, int *__restrict);
@@ -256,6 +256,9 @@ int sigqueue(pid_t, int, union sigval);
 
 #ifdef __wasilibc_unmodified_upstream /* WASI has no threads yet */
 int pthread_sigmask(int, const sigset_t *__restrict, sigset_t *__restrict);
+int pthread_kill(pthread_t, int);
+#elif defined(__wasi_pthread_exit__)
+/* Waffle: wasm32-wasip1-threads only. */
 int pthread_kill(pthread_t, int);
 #endif
 
