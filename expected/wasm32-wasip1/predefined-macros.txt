@@ -35,8 +35,16 @@
 #define ADJ_TIMECONST 0x0020
 #define AF_INET PF_INET
 #define AF_INET6 PF_INET6
-#define AF_UNIX 3
+#define AF_LOCAL PF_LOCAL
+#define AF_UNIX PF_UNIX
 #define AF_UNSPEC PF_UNSPEC
+#define AI_ADDRCONFIG 0x20
+#define AI_ALL 0x10
+#define AI_CANONNAME 0x02
+#define AI_NUMERICHOST 0x04
+#define AI_NUMERICSERV 0x400
+#define AI_PASSIVE 0x01
+#define AI_V4MAPPED 0x08
 #define ALT_DIGITS 0x2002F
 #define AM_STR 0x20026
 #define ANYMARK 0x01
@@ -67,6 +75,37 @@
 #define AUTH_WHO_MASK 1
 #define AUTH_WHO_SERVER 1
 #define AYT 246
+#define B0 0000000
+#define B1000000 0010010
+#define B110 0000003
+#define B115200 0010002
+#define B1152000 0010011
+#define B1200 0000011
+#define B134 0000004
+#define B150 0000005
+#define B1500000 0010012
+#define B1800 0000012
+#define B19200 0000016
+#define B200 0000006
+#define B2000000 0010013
+#define B230400 0010003
+#define B2400 0000013
+#define B2500000 0010014
+#define B300 0000007
+#define B3000000 0010015
+#define B3500000 0010016
+#define B38400 0000017
+#define B4000000 0010017
+#define B460800 0010004
+#define B4800 0000014
+#define B50 0000001
+#define B500000 0010005
+#define B57600 0010001
+#define B576000 0010006
+#define B600 0000010
+#define B75 0000002
+#define B921600 0010007
+#define B9600 0000015
 #define BIG_ENDIAN __BIG_ENDIAN
 #define BITSPERBYTE CHAR_BIT
 #define BLKTYPE '4'
@@ -76,9 +115,20 @@
 #define BLK_ERRORS 0x20
 #define BLK_RESTART 0x10
 #define BREAK 243
+#define BRKINT 0000002
+#define BS0 0000000
+#define BS1 0020000
+#define BSDLY 0020000
 #define BUFSIZ 1024
+#define BUS_ADRALN 1
+#define BUS_ADRERR 2
+#define BUS_MCEERR_AO 5
+#define BUS_MCEERR_AR 4
+#define BUS_OBJERR 3
 #define BYTE_ORDER __BYTE_ORDER
 #define CANBSIZ 255
+#define CBAUD 0010017
+#define CBAUDEX 0010000
 #define CBRK CEOL
 #define CDISCARD CTRL('o')
 #define CDSUSP CTRL('y')
@@ -93,12 +143,23 @@
 #define CHAR_MAX 127
 #define CHAR_MIN (-128)
 #define CHRTYPE '3'
+#define CIBAUD 002003600000
 #define CINTR CTRL('c')
 #define CKILL CTRL('u')
+#define CLD_CONTINUED 6
+#define CLD_DUMPED 3
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_STOPPED 5
+#define CLD_TRAPPED 4
 #define CLNEXT CTRL('v')
+#define CLOCAL 0004000
 #define CLOCKS_PER_SEC ((clock_t)1000000000)
+#define CLOCK_BOOTTIME (&_CLOCK_BOOTTIME)
+#define CLOCK_BOOTTIME_ALARM (&_CLOCK_BOOTTIME_ALARM)
 #define CLOCK_MONOTONIC (&_CLOCK_MONOTONIC)
 #define CLOCK_REALTIME (&_CLOCK_REALTIME)
+#define CLOCK_REALTIME_ALARM (&_CLOCK_REALTIME_ALARM)
 #define CMIN 1
 #define CMPLX(x,y) __CMPLX(x, y, double)
 #define CMPLXF(x,y) __CMPLX(x, y, float)
@@ -109,18 +170,32 @@
 #define CMSG_LEN(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (len))
 #define CMSG_NXTHDR(msg,cmsg) __wasilibc_cmsg_nxthdr((msg), (cmsg))
 #define CMSG_SPACE(len) CMSG_LEN(CMSG_ALIGN(len))
+#define CMSPAR 010000000000
 #define CODESET 14
 #define COLL_WEIGHTS_MAX 2
 #define COMPLETE 2
 #define CONTINUE 3
 #define CONTTYPE '7'
 #define CQUIT 034
+#define CR0 0000000
+#define CR1 0001000
+#define CR2 0002000
+#define CR3 0003000
+#define CRDLY 0003000
+#define CREAD 0000200
 #define CREPRINT CTRL('r')
 #define CRNCYSTR 0x4000F
 #define CRPRNT CREPRINT
+#define CRTSCTS 020000000000
+#define CS5 0000000
+#define CS6 0000020
+#define CS7 0000040
+#define CS8 0000060
+#define CSIZE 0000060
 #define CSTART CTRL('q')
 #define CSTATUS '\0'
 #define CSTOP CTRL('s')
+#define CSTOPB 0000100
 #define CSUSP CTRL('z')
 #define CTIME 0
 #define CTRL(x) ((x)&037)
@@ -199,6 +274,24 @@
 #define EADDRNOTAVAIL 4
 #define EAFNOSUPPORT 5
 #define EAGAIN 6
+#define EAI_ADDRFAMILY -9
+#define EAI_AGAIN -3
+#define EAI_ALLDONE -103
+#define EAI_BADFLAGS -1
+#define EAI_CANCELED -101
+#define EAI_FAIL -4
+#define EAI_FAMILY -6
+#define EAI_IDN_ENCODE -105
+#define EAI_INPROGRESS -100
+#define EAI_INTR -104
+#define EAI_MEMORY -10
+#define EAI_NODATA -5
+#define EAI_NONAME -2
+#define EAI_NOTCANCELED -102
+#define EAI_OVERFLOW -12
+#define EAI_SERVICE -8
+#define EAI_SOCKTYPE -7
+#define EAI_SYSTEM -11
 #define EALREADY 7
 #define EBADF 8
 #define EBADID 5
@@ -208,6 +301,13 @@
 #define EC 247
 #define ECANCELED 11
 #define ECHILD 12
+#define ECHO 0000010
+#define ECHOCTL 0001000
+#define ECHOE 0000020
+#define ECHOK 0000040
+#define ECHOKE 0004000
+#define ECHONL 0000100
+#define ECHOPRT 0002000
 #define ECONNABORTED 13
 #define ECONNREFUSED 14
 #define ECONNRESET 15
@@ -291,7 +391,31 @@
 #define EOVERFLOW 61
 #define EOWNERDEAD 62
 #define EPERM 63
+#define EPIOCGPARAMS _IOR(EPOLL_IOC_TYPE, 0x02, struct epoll_params)
+#define EPIOCSPARAMS _IOW(EPOLL_IOC_TYPE, 0x01, struct epoll_params)
 #define EPIPE 64
+#define EPOLLERR 0x008
+#define EPOLLET (1U<<31)
+#define EPOLLEXCLUSIVE (1U<<28)
+#define EPOLLHUP 0x010
+#define EPOLLIN 0x001
+#define EPOLLMSG 0x400
+#define EPOLLNVAL 0x020
+#define EPOLLONESHOT (1U<<30)
+#define EPOLLOUT 0x004
+#define EPOLLPRI 0x002
+#define EPOLLRDBAND 0x080
+#define EPOLLRDHUP 0x2000
+#define EPOLLRDNORM 0x040
+#define EPOLLWAKEUP (1U<<29)
+#define EPOLLWRBAND 0x200
+#define EPOLLWRNORM 0x100
+#define EPOLL_CLOEXEC O_CLOEXEC
+#define EPOLL_CTL_ADD 1
+#define EPOLL_CTL_DEL 2
+#define EPOLL_CTL_MOD 3
+#define EPOLL_IOC_TYPE 0x8A
+#define EPOLL_NONBLOCK O_NONBLOCK
 #define EPROTO 65
 #define EPROTONOSUPPORT 66
 #define EPROTOTYPE 67
@@ -312,6 +436,9 @@
 #define EXDEV 75
 #define EXIT_FAILURE 1
 #define EXIT_SUCCESS 0
+#define EXTA 0000016
+#define EXTB 0000017
+#define EXTPROC 0200000
 #define EX_CANTCREAT 73
 #define EX_CONFIG 78
 #define EX_DATAERR 65
@@ -340,6 +467,9 @@
 #define FE_ALL_EXCEPT 0
 #define FE_DFL_ENV ((const fenv_t *) -1)
 #define FE_TONEAREST 0
+#define FF0 0000000
+#define FF1 0100000
+#define FFDLY 0100000
 #define FIFOTYPE '6'
 #define FILENAME_MAX 4096
 #define FILESIZEBITS 64
@@ -362,6 +492,7 @@
 #define FLT_ROUNDS (__builtin_flt_rounds())
 #define FLT_TRUE_MIN 1.40129846432481707092e-45F
 #define FLUSHBAND 0x04
+#define FLUSHO 0010000
 #define FLUSHR 0x01
 #define FLUSHRW 0x03
 #define FLUSHW 0x02
@@ -381,6 +512,14 @@
 #define FORM_C 3
 #define FORM_N 1
 #define FORM_T 2
+#define FPE_FLTDIV 3
+#define FPE_FLTINV 7
+#define FPE_FLTOVF 4
+#define FPE_FLTRES 6
+#define FPE_FLTSUB 8
+#define FPE_FLTUND 5
+#define FPE_INTDIV 1
+#define FPE_INTOVF 2
 #define FP_ILOGB0 FP_ILOGBNAN
 #define FP_ILOGBNAN (-1-0x7fffffff)
 #define FP_INFINITE 1
@@ -436,14 +575,22 @@
 #define FTW_PHYS 1
 #define FTW_SL 5
 #define FTW_SLN 7
+#define F_ADD_SEALS 1033
 #define F_DUPFD (5)
 #define F_DUPFD_CLOEXEC (6)
 #define F_GETFD (1)
 #define F_GETFL (3)
 #define F_GETLK (7)
+#define F_GET_SEALS 1034
 #define F_LOCK 1
 #define F_OK (0)
 #define F_RDLCK (0)
+#define F_SEAL_EXEC 0x0020
+#define F_SEAL_FUTURE_WRITE 0x0010
+#define F_SEAL_GROW 0x0004
+#define F_SEAL_SEAL 0x0001
+#define F_SEAL_SHRINK 0x0002
+#define F_SEAL_WRITE 0x0008
 #define F_SETFD (2)
 #define F_SETFL (4)
 #define F_SETLK (8)
@@ -473,12 +620,15 @@
 #define HIBITL MINLONG
 #define HIBITS MINSHORT
 #define HOST_NAME_MAX 255
+#define HOST_NOT_FOUND 1
 #define HUGE 3.40282346638528859812e+38F
 #define HUGE_VAL ((double)INFINITY)
 #define HUGE_VALF INFINITY
 #define HUGE_VALL ((long double)INFINITY)
+#define HUPCL 0002000
 #define I _Complex_I
 #define IAC 255
+#define ICANON 0000002
 #define ICMP6_DST_UNREACH 1
 #define ICMP6_DST_UNREACH_ADDR 3
 #define ICMP6_DST_UNREACH_ADMIN 1
@@ -596,6 +746,8 @@
 #define ICMP_UNREACH_SRCFAIL 5
 #define ICMP_UNREACH_TOSHOST 12
 #define ICMP_UNREACH_TOSNET 11
+#define ICRNL 0000400
+#define IEXTEN 0100000
 #define IFTODT(x) (__wasilibc_iftodt(x))
 #define IGMP_AWAKENING_MEMBER 5
 #define IGMP_DELAYING_MEMBER 1
@@ -620,6 +772,18 @@
 #define IGMP_V2_MEMBERSHIP_REPORT 0x16
 #define IGMP_v1_ROUTER 1
 #define IGMP_v2_ROUTER 2
+#define IGNBRK 0000001
+#define IGNCR 0000200
+#define IGNPAR 0000004
+#define ILL_BADSTK 8
+#define ILL_COPROC 7
+#define ILL_ILLADR 3
+#define ILL_ILLOPC 1
+#define ILL_ILLOPN 2
+#define ILL_ILLTRP 4
+#define ILL_PRVOPC 5
+#define ILL_PRVREG 6
+#define IMAXBEL 0020000
 #define IN6ADDRSZ NS_IN6ADDRSZ
 #define IN6ADDR_ANY_INIT {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}
 #define IN6ADDR_LOOPBACK_INIT {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}}
@@ -651,6 +815,8 @@
 #define INET6_ADDRSTRLEN 46
 #define INET_ADDRSTRLEN 16
 #define INFINITY 1e5000f
+#define INLCR 0000100
+#define INPCK 0000020
 #define INT16SZ NS_INT16SZ
 #define INT16_C(c) c
 #define INT16_MAX (0x7fff)
@@ -960,6 +1126,16 @@
 #define IP_UNICAST_IF 50
 #define IP_XFRM_POLICY 17
 #define IQUERY ns_o_iquery
+#define ISIG 0000001
+#define ISTRIP 0000040
+#define ITIMER_PROF 2
+#define ITIMER_REAL 0
+#define ITIMER_VIRTUAL 1
+#define IUCLC 0001000
+#define IUTF8 0040000
+#define IXANY 0004000
+#define IXOFF 0010000
+#define IXON 0002000
 #define I_ATMARK (__SID |31)
 #define I_CANPUT (__SID |34)
 #define I_CKBAND (__SID |29)
@@ -1028,10 +1204,53 @@
 #define LM_MODE 1
 #define LM_SLC 3
 #define LNKTYPE '1'
+#define LOCALDOMAINPARTS 2
 #define LOCK_EX 2
 #define LOCK_NB 4
 #define LOCK_SH 1
 #define LOCK_UN 8
+#define LOG_ALERT 1
+#define LOG_AUTH (4<<3)
+#define LOG_AUTHPRIV (10<<3)
+#define LOG_CONS 0x02
+#define LOG_CRIT 2
+#define LOG_CRON (9<<3)
+#define LOG_DAEMON (3<<3)
+#define LOG_DEBUG 7
+#define LOG_EMERG 0
+#define LOG_ERR 3
+#define LOG_FAC(p) (((p)&LOG_FACMASK)>>3)
+#define LOG_FACMASK 0x3f8
+#define LOG_FTP (11<<3)
+#define LOG_INFO 6
+#define LOG_KERN (0<<3)
+#define LOG_LOCAL0 (16<<3)
+#define LOG_LOCAL1 (17<<3)
+#define LOG_LOCAL2 (18<<3)
+#define LOG_LOCAL3 (19<<3)
+#define LOG_LOCAL4 (20<<3)
+#define LOG_LOCAL5 (21<<3)
+#define LOG_LOCAL6 (22<<3)
+#define LOG_LOCAL7 (23<<3)
+#define LOG_LPR (6<<3)
+#define LOG_MAIL (2<<3)
+#define LOG_MAKEPRI(f,p) ((f)|(p))
+#define LOG_MASK(p) (1<<(p))
+#define LOG_NDELAY 0x08
+#define LOG_NEWS (7<<3)
+#define LOG_NFACILITIES 24
+#define LOG_NOTICE 5
+#define LOG_NOWAIT 0x10
+#define LOG_ODELAY 0x04
+#define LOG_PERROR 0x20
+#define LOG_PID 0x01
+#define LOG_PRI(p) ((p)&LOG_PRIMASK)
+#define LOG_PRIMASK 7
+#define LOG_SYSLOG (5<<3)
+#define LOG_UPTO(p) ((1<<((p)+1))-1)
+#define LOG_USER (1<<3)
+#define LOG_UUCP (8<<3)
+#define LOG_WARNING 4
 #define LONGBITS (sizeof(long) * 8)
 #define LONG_BIT 32
 #define LONG_MAX __LONG_MAX
@@ -1046,7 +1265,9 @@
 #define MATH_ERRNO 1
 #define MAX(a,b) (((a)>(b))?(a):(b))
 #define MAXCDNAME NS_MAXCDNAME
+#define MAXDFLSRCH 3
 #define MAXDNAME NS_MAXDNAME
+#define MAXDNSRCH 6
 #define MAXDOUBLE DBL_MAX
 #define MAXFLOAT FLT_MAX
 #define MAXHOSTNAMELEN 64
@@ -1054,7 +1275,9 @@
 #define MAXLABEL NS_MAXLABEL
 #define MAXLONG LONG_MAX
 #define MAXNAMLEN 255
+#define MAXNS 3
 #define MAXPATHLEN 4096
+#define MAXRESOLVSORT 10
 #define MAXSHORT SHRT_MAX
 #define MAXSYMLINKS 20
 #define MAXTC 6
@@ -1148,7 +1371,9 @@
 #define MSG_BAND 0x04
 #define MSG_CMSG_CLOEXEC 0x40000000
 #define MSG_CTRUNC 0x0008
+#define MSG_DONTWAIT 0x0040
 #define MSG_HIPRI 0x01
+#define MSG_NOSIGNAL 0x4000
 #define MSG_PEEK __WASI_RIFLAGS_RECV_PEEK
 #define MSG_TRUNC 0x0020
 #define MSG_WAITALL __WASI_RIFLAGS_RECV_WAITALL
@@ -1171,6 +1396,7 @@
 #define NAN (0.0f/0.0f)
 #define NBBY 8
 #define NCARGS 131072
+#define NCCS 32
 #define ND_NA_FLAG_OVERRIDE 0x00000020
 #define ND_NA_FLAG_ROUTER 0x00000080
 #define ND_NA_FLAG_SOLICITED 0x00000040
@@ -1196,6 +1422,17 @@
 #define NEW_ENV_VAR 0
 #define NGROUPS 32
 #define NGROUPS_MAX 32
+#define NI_DGRAM 0x10
+#define NI_MAXHOST 255
+#define NI_MAXSERV 32
+#define NI_NAMEREQD 0x08
+#define NI_NOFQDN 0x04
+#define NI_NUMERICHOST 0x01
+#define NI_NUMERICSCOPE 0x100
+#define NI_NUMERICSERV 0x02
+#define NL0 0000000
+#define NL1 0000400
+#define NLDLY 0000400
 #define NL_ARGMAX 9
 #define NL_CAT_LOCALE 1
 #define NL_LANGMAX 32
@@ -1208,14 +1445,19 @@
 #define NOERROR ns_r_noerror
 #define NOEXPR 0x50001
 #define NOFILE 256
+#define NOFLSH 0000200
 #define NOGROUP (-1)
 #define NOP 241
 #define NOSTR 0x50003
 #define NOTAUTH ns_r_notauth
 #define NOTIMP ns_r_notimpl
 #define NOTZONE ns_r_notzone
+#define NO_ADDRESS NO_DATA
+#define NO_DATA 4
+#define NO_RECOVERY 3
 #define NR_ICMP_TYPES 18
 #define NR_ICMP_UNREACH 15
+#define NSIG _NSIG
 #define NSLC 18
 #define NS_ALG_DH 2
 #define NS_ALG_DSA 3
@@ -1307,18 +1549,26 @@
 #define NXDOMAIN ns_r_nxdomain
 #define NXRRSET ns_r_nxrrset
 #define NZERO 20
+#define OCRNL 0000010
+#define OFDEL 0000200
+#define OFILL 0000100
+#define OLCUC 0000002
 #define OLD_ENV_VALUE 0
 #define OLD_ENV_VAR 1
 #define ONCE_FLAG_INIT 0
+#define ONLCR 0000004
+#define ONLRET 0000040
+#define ONOCR 0000020
+#define OPOST 0000001
 #define O_ACCMODE (O_EXEC | O_RDWR | O_SEARCH)
 #define O_APPEND 0x0001
-#define O_CLOEXEC (0)
+#define O_CLOEXEC (0x20000000)
 #define O_CREAT (0x0001 << 12)
 #define O_DIRECTORY (0x0002 << 12)
 #define O_DSYNC 0x0002
 #define O_EXCL (0x0004 << 12)
 #define O_EXEC (0x02000000)
-#define O_NOCTTY (0)
+#define O_NOCTTY (0x40000000)
 #define O_NOFOLLOW (0x01000000)
 #define O_NONBLOCK 0x0004
 #define O_RDONLY (0x04000000)
@@ -1365,10 +1615,16 @@
 #define PACKET_VNET_HDR 15
 #define PAGESIZE (0x10000)
 #define PAGE_SIZE PAGESIZE
+#define PARENB 0000400
+#define PARMRK 0000010
+#define PARODD 0001000
 #define PATH_MAX 4096
 #define PDP_ENDIAN __PDP_ENDIAN
+#define PENDIN 0040000
 #define PF_INET 1
 #define PF_INET6 2
+#define PF_LOCAL PF_UNIX
+#define PF_UNIX 3
 #define PF_UNSPEC 0
 #define PIPE_BUF 4096
 #define PM_STR 0x20027
@@ -1378,6 +1634,7 @@
 #define POLLNVAL 0x4000
 #define POLLOUT POLLWRNORM
 #define POLLPRI 0x0200
+#define POLLRDHUP 0x0400
 #define POLLRDNORM 0x1
 #define POLLWRNORM 0x2
 #define POSIX_CLOSE_RESTART 0
@@ -1387,6 +1644,12 @@
 #define POSIX_FADV_RANDOM 2
 #define POSIX_FADV_SEQUENTIAL 1
 #define POSIX_FADV_WILLNEED 3
+#define POSIX_SPAWN_RESETIDS 1
+#define POSIX_SPAWN_SETPGROUP 2
+#define POSIX_SPAWN_SETSID 128
+#define POSIX_SPAWN_SETSIGDEF 4
+#define POSIX_SPAWN_SETSIGMASK 8
+#define POSIX_SPAWN_USEVFORK 64
 #define PRELIM 1
 #define PRIX16 __UINT16_FMTX__
 #define PRIX32 __UINT32_FMTX__
@@ -1513,6 +1776,13 @@
 #define QUERY ns_o_query
 #define RADIXCHAR 0x10000
 #define RAND_MAX (0x7fffffff)
+#define RB_AUTOBOOT 0x01234567
+#define RB_DISABLE_CAD 0
+#define RB_ENABLE_CAD 0x89abcdef
+#define RB_HALT_SYSTEM 0xcdef0123
+#define RB_KEXEC 0x45584543
+#define RB_POWER_OFF 0x4321fedc
+#define RB_SW_SUSPEND 0xd000fce2
 #define REC_EOF '\002'
 #define REC_EOR '\001'
 #define REC_ESC '\377'
@@ -1542,6 +1812,56 @@
 #define RENAME_EXCHANGE (1 << 1)
 #define RENAME_NOREPLACE (1 << 0)
 #define RENAME_WHITEOUT (1 << 2)
+#define RES_AAONLY 0x00000004
+#define RES_BLAST 0x00020000
+#define RES_DEBUG 0x00000002
+#define RES_DEFAULT (RES_RECURSE|RES_DEFNAMES|RES_DNSRCH|RES_NOIP6DOTINT)
+#define RES_DEFNAMES 0x00000080
+#define RES_DFLRETRY 2
+#define RES_DNSRCH 0x00000200
+#define RES_EXHAUSTIVE 0x00000001
+#define RES_F_CONN 0x00000002
+#define RES_F_EDNS0ERR 0x00000004
+#define RES_F_VC 0x00000001
+#define RES_IGNTC 0x00000020
+#define RES_INIT 0x00000001
+#define RES_INSECURE1 0x00000400
+#define RES_INSECURE2 0x00000800
+#define RES_KEEPTSIG 0x00010000
+#define RES_MAXNDOTS 15
+#define RES_MAXRETRANS 30
+#define RES_MAXRETRY 5
+#define RES_MAXTIME 65535
+#define RES_NOALIASES 0x00001000
+#define RES_NOCHECKNAME 0x00008000
+#define RES_NOIP6DOTINT 0x00080000
+#define RES_PRF_ADD 0x00000080
+#define RES_PRF_ANS 0x00000020
+#define RES_PRF_AUTH 0x00000040
+#define RES_PRF_CLASS 0x00000004
+#define RES_PRF_CMD 0x00000008
+#define RES_PRF_HEAD1 0x00000100
+#define RES_PRF_HEAD2 0x00000200
+#define RES_PRF_HEADX 0x00000800
+#define RES_PRF_INIT 0x00004000
+#define RES_PRF_QUERY 0x00001000
+#define RES_PRF_QUES 0x00000010
+#define RES_PRF_REPLY 0x00002000
+#define RES_PRF_STATS 0x00000001
+#define RES_PRF_TTLID 0x00000400
+#define RES_PRF_UPDATE 0x00000002
+#define RES_PRIMARY 0x00000010
+#define RES_RECURSE 0x00000040
+#define RES_ROTATE 0x00004000
+#define RES_SNGLKUP 0x00200000
+#define RES_SNGLKUPREOP 0x00400000
+#define RES_STAYOPEN 0x00000100
+#define RES_TIMEOUT 5
+#define RES_USEBSTRING 0x00040000
+#define RES_USEVC 0x00000008
+#define RES_USE_DNSSEC 0x00800000
+#define RES_USE_EDNS0 0x00100000
+#define RES_USE_INET6 0x00002000
 #define RE_DUP_MAX 255
 #define RMSGD 0x0001
 #define RMSGN 0x0002
@@ -1568,6 +1888,15 @@
 #define RUSAGE_SELF 1
 #define R_OK (4)
 #define SARMAG 8
+#define SA_EXPOSE_TAGBITS 0x00000800
+#define SA_NOCLDSTOP 1
+#define SA_NOCLDWAIT 2
+#define SA_NODEFER 0x40000000
+#define SA_ONSTACK 0x08000000
+#define SA_RESETHAND 0x80000000
+#define SA_RESTART 0x10000000
+#define SA_SIGINFO 4
+#define SA_UNSUPPORTED 0x00000400
 #define SB 250
 #define SCHAR_MAX 127
 #define SCHAR_MIN (-128)
@@ -1647,20 +1976,81 @@
 #define SEEK_END 2
 #define SEEK_SET 0
 #define SEGSIZE 512
+#define SEGV_ACCERR 2
+#define SEGV_BNDERR 3
+#define SEGV_MAPERR 1
+#define SEGV_MTEAERR 8
+#define SEGV_MTESERR 9
+#define SEGV_PKUERR 4
 #define SEM_FAILED ((sem_t *)0)
 #define SEM_NSEMS_MAX 256
 #define SEM_VALUE_MAX 0x7fffffff
 #define SERVFAIL ns_r_servfail
+#define SFD_CLOEXEC O_CLOEXEC
+#define SFD_NONBLOCK O_NONBLOCK
 #define SHORTBITS (sizeof(short) * 8)
 #define SHRT_MAX 0x7fff
 #define SHRT_MIN (-1-0x7fff)
 #define SHUT_RD 1
 #define SHUT_RDWR (SHUT_RD | SHUT_WR)
 #define SHUT_WR 2
+#define SIGABRT 6
+#define SIGALRM 14
+#define SIGBUS 7
+#define SIGCHLD 17
+#define SIGCONT 18
+#define SIGEV_NONE 1
+#define SIGEV_SIGNAL 0
+#define SIGEV_THREAD 2
+#define SIGEV_THREAD_ID 4
+#define SIGFPE 8
+#define SIGHUP 1
+#define SIGILL 4
+#define SIGINT 2
+#define SIGIO 29
+#define SIGIOT SIGABRT
+#define SIGKILL 9
+#define SIGPIPE 13
+#define SIGPOLL 29
+#define SIGPROF 27
+#define SIGPWR 30
+#define SIGQUIT 3
+#define SIGSEGV 11
+#define SIGSTKFLT 16
+#define SIGSTOP 19
+#define SIGSYS 31
+#define SIGTERM 15
+#define SIGTRAP 5
+#define SIGTSTP 20
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGUNUSED SIGSYS
+#define SIGURG 23
+#define SIGUSR1 10
+#define SIGUSR2 12
+#define SIGVTALRM 26
+#define SIGWINCH 28
+#define SIGXCPU 24
+#define SIGXFSZ 25
 #define SIG_ATOMIC_MAX INT32_MAX
 #define SIG_ATOMIC_MIN INT32_MIN
+#define SIG_BLOCK 0
+#define SIG_DFL ((void (*)(int)) 0)
+#define SIG_ERR ((void (*)(int))-1)
+#define SIG_IGN ((void (*)(int))-2)
+#define SIG_SETMASK 2
+#define SIG_UNBLOCK 1
 #define SIZE_MAX UINT32_MAX
+#define SI_ASYNCIO (-4)
+#define SI_ASYNCNL (-60)
+#define SI_KERNEL 128
 #define SI_LOAD_SHIFT 16
+#define SI_MESGQ (-3)
+#define SI_QUEUE (-1)
+#define SI_SIGIO (-5)
+#define SI_TIMER (-2)
+#define SI_TKILL (-6)
+#define SI_USER 0
 #define SLC_ABORT 7
 #define SLC_ACK 0x80
 #define SLC_AO 4
@@ -1700,10 +2090,25 @@
 #define SOCK_DGRAM 5
 #define SOCK_NONBLOCK (0x00004000)
 #define SOCK_STREAM 6
+#define SOL_IP 0
+#define SOL_IPV6 41
 #define SOL_SOCKET 0x7fffffff
 #define SOL_TCP 6
 #define SOL_UDP 17
+#define SOMAXCONN 128
+#define SO_ACCEPTCONN 30
+#define SO_BROADCAST 6
+#define SO_DOMAIN 39
+#define SO_ERROR 4
+#define SO_KEEPALIVE 9
+#define SO_LINGER 13
 #define SO_PEERCRED 17
+#define SO_PROTOCOL 38
+#define SO_RCVBUF 8
+#define SO_RCVTIMEO 20
+#define SO_REUSEADDR 2
+#define SO_SNDBUF 7
+#define SO_SNDTIMEO 21
 #define SO_TYPE 3
 #define SSIZE_MAX LONG_MAX
 #define STATUS ns_o_status
@@ -1747,6 +2152,8 @@
 #define SYMLOOP_MAX 40
 #define SYMTYPE '2'
 #define SYNCH 242
+#define SYS_SECCOMP 1
+#define SYS_USER_DISPATCH 2
 #define S_ADDT ns_s_ar
 #define S_BANDURG 0x0200
 #define S_ERROR 0x0010
@@ -1795,6 +2202,20 @@
 #define S_WRBAND 0x0100
 #define S_WRNORM S_OUTPUT
 #define S_ZONE ns_s_zn
+#define TAB0 0000000
+#define TAB1 0004000
+#define TAB2 0010000
+#define TAB3 0014000
+#define TABDLY 0014000
+#define TCFLSH 0x540b
+#define TCGETS 0x5401
+#define TCIFLUSH 0
+#define TCIOFF 2
+#define TCIOFLUSH 2
+#define TCION 3
+#define TCOFLUSH 1
+#define TCOOFF 0
+#define TCOON 1
 #define TCPI_OPT_ECN 8
 #define TCPI_OPT_SACK 2
 #define TCPI_OPT_TIMESTAMPS 1
@@ -1871,6 +2292,14 @@
 #define TCP_USER_TIMEOUT 18
 #define TCP_WINDOW_CLAMP 10
 #define TCP_ZEROCOPY_RECEIVE 35
+#define TCSADRAIN 1
+#define TCSAFLUSH 2
+#define TCSANOW 0
+#define TCSBRK 0x5409
+#define TCSETS 0x5402
+#define TCSETSF 0x5404
+#define TCSETSW 0x5403
+#define TCXONC 0x540a
 #define TELCMD(x) telcmds[(x)-TELCMD_FIRST]
 #define TELCMD_FIRST xEOF
 #define TELCMD_LAST IAC
@@ -1921,6 +2350,10 @@
 #define TELQUAL_NAME 3
 #define TELQUAL_REPLY 2
 #define TELQUAL_SEND 1
+#define TFD_CLOEXEC O_CLOEXEC
+#define TFD_NONBLOCK O_NONBLOCK
+#define TFD_TIMER_ABSTIME 1
+#define TFD_TIMER_CANCEL_ON_SET (1 << 1)
 #define TGEXEC 00010
 #define TGREAD 00040
 #define TGWRITE 00020
@@ -1942,12 +2375,25 @@
 #define TIME_OOP 3
 #define TIME_UTC 1
 #define TIME_WAIT 4
+#define TIOCGPGRP 0x540f
+#define TIOCGPTN 0x80045430
+#define TIOCGPTPEER 0x5441
+#define TIOCGSID 0x5429
+#define TIOCGWINSZ 0x5413
+#define TIOCINQ 0x541b
+#define TIOCNOTTY 0x5422
+#define TIOCSCTTY 0x540e
+#define TIOCSPGRP 0x5410
+#define TIOCSPTLCK 0x40045431
+#define TIOCSWINSZ 0x5414
 #define TMAGIC "ustar"
 #define TMAGLEN 6
 #define TOEXEC 00001
 #define TOREAD 00004
+#define TOSTOP 0000400
 #define TOWRITE 00002
 #define TRANSIENT 4
+#define TRY_AGAIN 2
 #define TSGID 02000
 #define TSS_DTOR_ITERATIONS 4
 #define TSUID 04000
@@ -2088,16 +2534,52 @@
 #define USHRT_MAX 0xffff
 #define UTIME_NOW (-1)
 #define UTIME_OMIT (-2)
+#define VDISCARD 13
+#define VEOF 4
+#define VEOL 11
+#define VEOL2 16
+#define VERASE 2
+#define VINTR 0
+#define VKILL 3
+#define VLNEXT 15
+#define VMIN 6
+#define VQUIT 1
+#define VREPRINT 12
+#define VSTART 8
+#define VSTOP 9
+#define VSUSP 10
+#define VSWTC 7
+#define VT0 0000000
+#define VT1 0040000
+#define VTDLY 0040000
+#define VTIME 5
+#define VWERASE 14
 #define WCHAR_MAX (0x7fffffff+L'\0')
 #define WCHAR_MIN (-1-0x7fffffff+L'\0')
+#define WCONTINUED 8
+#define WCOREDUMP(s) ((s) & 0x80)
 #define WEOF 0xffffffffU
+#define WEXITED 4
+#define WEXITSTATUS(s) (((s) & 0xff00) >> 8)
+#define WIFCONTINUED(s) ((s) == 0xffff)
+#define WIFEXITED(s) (!WTERMSIG(s))
+#define WIFSIGNALED(s) (((s)&0xffff)-1U < 0xffu)
+#define WIFSTOPPED(s) ((short)((((s)&0xffff)*0x10001U)>>8) > 0x7f00)
 #define WILL 251
 #define WINT_MAX UINT32_MAX
 #define WINT_MIN 0U
+#define WNOHANG 1
+#define WNOWAIT 0x1000000
 #define WONT 252
 #define WORD_BIT 32
 #define WRQ 02
+#define WSTOPPED 2
+#define WSTOPSIG(s) WEXITSTATUS(s)
+#define WTERMSIG(s) ((s) & 0x7f)
+#define WUNTRACED 2
 #define W_OK (2)
+#define XCASE 0000004
+#define XTABS 0014000
 #define X_OK (1)
 #define YESEXPR 0x50000
 #define YESSTR 0x50002
@@ -2176,6 +2658,7 @@
 #define _GETOPT_H 
 #define _GLOB_H 
 #define _GNU_SOURCE 1
+#define _GRP_H 
 #define _ICONV_H 
 #define _IFADDRS_H 
 #define _ILP32 1
@@ -2192,6 +2675,7 @@
 #define _MATH_H 
 #define _MONETARY_H 
 #define _MQUEUE_H 
+#define _NETDB_H 
 #define _NETINET_ICMP6_H 
 #define _NETINET_IGMP_H 
 #define _NETINET_IN_H 
@@ -2204,6 +2688,34 @@
 #define _NETPACKET_PACKET_H 
 #define _NL_LOCALE_NAME(cat) (((cat)<<16) | 0xffff)
 #define _NL_TYPES_H 
+#define _NSIG 65
+#define _PATHS_H 
+#define _PATH_BSHELL "/bin/sh"
+#define _PATH_CONSOLE "/dev/console"
+#define _PATH_DEFPATH "/usr/local/bin:/bin:/usr/bin"
+#define _PATH_DEV "/dev/"
+#define _PATH_DEVNULL "/dev/null"
+#define _PATH_KLOG "/proc/kmsg"
+#define _PATH_LASTLOG "/var/log/lastlog"
+#define _PATH_LOG "/dev/log"
+#define _PATH_MAILDIR "/var/mail"
+#define _PATH_MAN "/usr/share/man"
+#define _PATH_MNTTAB "/etc/fstab"
+#define _PATH_MOUNTED "/etc/mtab"
+#define _PATH_NOLOGIN "/etc/nologin"
+#define _PATH_RESCONF "/etc/resolv.conf"
+#define _PATH_SENDMAIL "/usr/sbin/sendmail"
+#define _PATH_SHADOW "/etc/shadow"
+#define _PATH_SHELLS "/etc/shells"
+#define _PATH_STDPATH "/bin:/usr/bin:/sbin:/usr/sbin"
+#define _PATH_TMP "/tmp/"
+#define _PATH_TTY "/dev/tty"
+#define _PATH_UTMP "/dev/null/utmp"
+#define _PATH_VARDB "/var/lib/misc/"
+#define _PATH_VARRUN "/var/run/"
+#define _PATH_VARTMP "/var/tmp/"
+#define _PATH_VI "/usr/bin/vi"
+#define _PATH_WTMP "/dev/null/wtmp"
 #define _PC_2_SYMLINKS 20
 #define _PC_ALLOC_SIZE_MIN 18
 #define _PC_ASYNC_IO 10
@@ -2300,7 +2812,10 @@
 #define _POSIX_VERSION 200809L
 #define _PTHREAD_H 
 #define _PTRDIFF_T 
+#define _PTY_H 
+#define _PWD_H 
 #define _REGEX_H 
+#define _RESOLV_H 
 #define _SCHED_H 
 #define _SC_2_CHAR_TERM 95
 #define _SC_2_C_BIND 47
@@ -2447,7 +2962,9 @@
 #define _SC_XOPEN_XPG4 100
 #define _SEARCH_H 
 #define _SEMAPHORE_H 
+#define _SIGNAL_H 
 #define _SIZE_T 
+#define _SPAWN_H 
 #define _STDALIGN_H 
 #define _STDBOOL_H 
 #define _STDC_PREDEF_H 
@@ -2460,19 +2977,25 @@
 #define _STRING_H 
 #define _STROPTS_H 
 #define _SYSEXITS_H 
+#define _SYSLOG_H 
+#define _SYS_EPOLL_H 
 #define _SYS_EVENTFD_H 
 #define _SYS_FILE_H 
 #define _SYS_IOCTL_H 
 #define _SYS_PARAM_H 
 #define _SYS_RANDOM_H 
+#define _SYS_REBOOT_H 
 #define _SYS_REG_H 
 #define _SYS_SELECT_H 
+#define _SYS_SIGNALFD_H 
 #define _SYS_SOCKET_H 
 #define _SYS_STATVFS_H 
 #define _SYS_STAT_H 
 #define _SYS_SYSCALL_H 
 #define _SYS_SYSINFO_H 
+#define _SYS_SYSMACROS_H 
 #define _SYS_TIMEB_H 
+#define _SYS_TIMERFD_H 
 #define _SYS_TIMEX_H 
 #define _SYS_TIME_H 
 #define _SYS_TTYDEFAULTS_H 
@@ -2480,7 +3003,9 @@
 #define _SYS_UIO_H 
 #define _SYS_UN_H 
 #define _SYS_UTSNAME_H 
+#define _SYS_WAIT_H 
 #define _TAR_H 
+#define _TERMIOS_H 
 #define _TGMATH_H 
 #define _THREADS_H 
 #define _TIME_H 
@@ -2590,6 +3115,7 @@
 #define __DEFINED_size_t 
 #define __DEFINED_socklen_t 
 #define __DEFINED_ssize_t 
+#define __DEFINED_struct_winsize 
 #define __DEFINED_suseconds_t 
 #define __DEFINED_time_t 
 #define __DEFINED_timer_t 
@@ -2758,6 +3284,7 @@
 #define __NEED_struct_iovec 
 #define __NEED_struct_timespec 
 #define __NEED_struct_timeval 
+#define __NEED_struct_winsize 
 #define __NEED_suseconds_t 
 #define __NEED_time_t 
 #define __NEED_timer_t 
@@ -2791,6 +3318,7 @@
 #define __PTRDIFF_TYPE__ long int
 #define __PTRDIFF_WIDTH__ 32
 #define __REDIR(x,y) __typeof__(x) x __asm__(#y)
+#define __RES 19960801
 #define __RETCAST(x) 
 #define __RETCAST_2(x,y) 
 #define __RETCAST_3(x,y,z) 
@@ -2919,6 +3447,7 @@
 #define __UINT_LEAST8_TYPE__ unsigned char
 #define __USER_LABEL_PREFIX__ 
 #define __USE_TIME_BITS64 1
+#define __WALL 0x40000000
 #define __WASI_ADVICE_DONTNEED (UINT8_C(4))
 #define __WASI_ADVICE_NOREUSE (UINT8_C(5))
 #define __WASI_ADVICE_NORMAL (UINT8_C(0))
@@ -3079,8 +3608,10 @@
 #define __WASI_WHENCE_SET (UINT8_C(0))
 #define __WCHAR_TYPE__ int
 #define __WCHAR_WIDTH__ 32
+#define __WCLONE 0x80000000
 #define __WINT_TYPE__ int
 #define __WINT_WIDTH__ 32
+#define __WNOTHREAD 0x20000000
 #define __WORDSIZE 32
 #define __alignas_is_defined 1
 #define __alignof_is_defined 1
@@ -3116,6 +3647,8 @@
 #define __wasi_libc_find_relpath_h 
 #define __wasi_libc_h 
 #define __wasi_libc_nocwd_h 
+#define __wasi_sdk_major__ 35
+#define __wasi_sdk_version__ "35.0+m"
 #define __wasi_wasip1_h 
 #define __wasilibc___errno_values_h 
 #define __wasilibc___fd_set_h 
@@ -3183,6 +3716,7 @@
 #define __wasm32 1
 #define __wasm32__ 1
 #define __wasm__ 1
+#define _res (*__res_state())
 #define _tolower(a) ((a)|0x20)
 #define _toupper(a) ((a)&0x5f)
 #define acos(x) __tg_real_complex(acos, (x))
@@ -3265,6 +3799,8 @@
 #define glob64 glob
 #define glob64_t glob_t
 #define globfree64 globfree
+#define h_addr h_addr_list[0]
+#define h_errno h_errno
 #define howmany(n,d) (((n)+((d)-1))/(d))
 #define htobe16(x) __bswap16(x)
 #define htobe32(x) __bswap32(x)
@@ -3350,7 +3886,10 @@
 #define lseek(fd,offset,whence) ({ off_t __f = (fd); off_t __o = (offset); off_t __w = (whence); __builtin_constant_p((offset)) && __builtin_constant_p((whence)) && __o == 0 && __w == SEEK_CUR ? __wasilibc_tell(__f) : lseek(__f, __o, __w); })
 #define lseek64 lseek
 #define lstat64 lstat
+#define major(x) ((unsigned)( (((x)>>31>>1) & 0xfffff000) | (((x)>>8) & 0x00000fff) ))
+#define makedev(x,y) ( (((x)&0xfffff000ULL) << 32) | (((x)&0x00000fffULL) << 8) | (((y)&0xffffff00ULL) << 12) | (((y)&0x000000ffULL)) )
 #define math_errhandling 2
+#define minor(x) ((unsigned)( (((x)>>12) & 0xffffff00) | ((x) & 0x000000ff) ))
 #define mld_cksum mld_icmp6_hdr.icmp6_cksum
 #define mld_code mld_icmp6_hdr.icmp6_code
 #define mld_maxdelay mld_icmp6_hdr.icmp6_data16[0]
@@ -3403,6 +3942,7 @@
 #define ns_t_rr_p(t) (!ns_t_qt_p(t) && !ns_t_mrr_p(t))
 #define ns_t_udp_p(t) ((t) != ns_t_axfr && (t) != ns_t_zxfr)
 #define ns_t_xfr_p(t) ((t) == ns_t_axfr || (t) == ns_t_ixfr || (t) == ns_t_zxfr)
+#define nsaddr nsaddr_list[0]
 #define off64_t off_t
 #define offsetof(t,d) __builtin_offsetof(t, d)
 #define open64 open
@@ -3432,10 +3972,35 @@
 #define rr_code rr_hdr.icmp6_code
 #define rr_seqnum rr_hdr.icmp6_data32[0]
 #define rr_type rr_hdr.icmp6_type
+#define sa_handler __sa_handler.sa_handler
+#define sa_sigaction __sa_handler.sa_sigaction
 #define scalbln(x,y) __tg_real_2_1(scalbln, (x), (y))
 #define scalbn(x,y) __tg_real_2_1(scalbn, (x), (y))
 #define scandir64 scandir
 #define setbit(x,i) __bitop(x,i,|=)
+#define si_addr __si_fields.__sigfault.si_addr
+#define si_addr_lsb __si_fields.__sigfault.si_addr_lsb
+#define si_arch __si_fields.__sigsys.si_arch
+#define si_band __si_fields.__sigpoll.si_band
+#define si_call_addr __si_fields.__sigsys.si_call_addr
+#define si_fd __si_fields.__sigpoll.si_fd
+#define si_int si_value.sival_int
+#define si_lower __si_fields.__sigfault.__first.__addr_bnd.si_lower
+#define si_overrun __si_fields.__si_common.__first.__timer.si_overrun
+#define si_pid __si_fields.__si_common.__first.__piduid.si_pid
+#define si_pkey __si_fields.__sigfault.__first.si_pkey
+#define si_ptr si_value.sival_ptr
+#define si_status __si_fields.__si_common.__second.__sigchld.si_status
+#define si_stime __si_fields.__si_common.__second.__sigchld.si_stime
+#define si_syscall __si_fields.__sigsys.si_syscall
+#define si_timerid __si_fields.__si_common.__first.__timer.si_timerid
+#define si_uid __si_fields.__si_common.__first.__piduid.si_uid
+#define si_upper __si_fields.__sigfault.__first.__addr_bnd.si_upper
+#define si_utime __si_fields.__si_common.__second.__sigchld.si_utime
+#define si_value __si_fields.__si_common.__second.si_value
+#define sigev_notify_attributes __sev_fields.__sev_thread.sigev_notify_attributes
+#define sigev_notify_function __sev_fields.__sev_thread.sigev_notify_function
+#define sigev_notify_thread_id __sev_fields.sigev_notify_thread_id
 #define signbit(x) (__builtin_signbit(x))
 #define sin(x) __tg_real_complex(sin, (x))
 #define sinh(x) __tg_real_complex(sinh, (x))
@@ -3465,6 +4030,7 @@
 #define timercmp(s,t,op) ((s)->tv_sec == (t)->tv_sec ? (s)->tv_usec op (t)->tv_usec : (s)->tv_sec op (t)->tv_sec)
 #define timerisset(t) ((t)->tv_sec || (t)->tv_usec)
 #define timersub(s,t,a) (void) ( (a)->tv_sec = (s)->tv_sec - (t)->tv_sec, ((a)->tv_usec = (s)->tv_usec - (t)->tv_usec) < 0 && ((a)->tv_usec += 1000000, (a)->tv_sec--) )
+#define tmpfile64 tmpfile
 #define true 1
 #define trunc(x) __tg_real(trunc, (x))
 #define uh_dport dest

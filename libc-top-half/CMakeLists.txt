@@ -347,9 +347,21 @@ set(top_half_sources
   musl/src/thread/common/mtx_lock.c
   musl/src/thread/common/mtx_timedlock.c
   musl/src/thread/common/mtx_trylock.c
+  musl/src/thread/common/mtx_unlock.c
+  musl/src/thread/common/call_once.c
+  musl/src/thread/common/cnd_broadcast.c
+  musl/src/thread/common/cnd_destroy.c
+  musl/src/thread/common/cnd_init.c
+  musl/src/thread/common/cnd_signal.c
+  musl/src/thread/common/cnd_timedwait.c
+  musl/src/thread/common/cnd_wait.c
+  musl/src/thread/common/thrd_create.c
   musl/src/thread/common/thrd_sleep.c
   musl/src/thread/common/thrd_join.c
   musl/src/thread/common/thrd_yield.c
+  musl/src/thread/common/tss_create.c
+  musl/src/thread/common/tss_delete.c
+  musl/src/thread/common/tss_set.c
   musl/src/thread/common/sem_destroy.c
   musl/src/thread/common/sem_getvalue.c
   musl/src/thread/common/sem_init.c
@@ -469,7 +481,6 @@ list(REMOVE_ITEM globbed_sources
   musl/src/stdio/remove.c
   musl/src/stdio/rename.c
   musl/src/stdio/tempnam.c
-  musl/src/stdio/tmpfile.c
   musl/src/stdio/tmpnam.c
 )
 
@@ -607,6 +618,8 @@ if (TARGET_TRIPLE MATCHES "wasip1-threads")
     musl/src/thread/wasi-threads/pthread_exit_unwind.s
     musl/src/thread/wasi-threads/pthread_join.c
     musl/src/thread/wasi-threads/wasi_thread_start.s
+    # Waffle: C11 thrd_exit needs the thread exit only this target has.
+    musl/src/thread/common/thrd_exit.c
     musl/src/thread/wasi-threads/__wasilibc_busywait.c
   )
 elseif(ENABLE_COOP_THREADS)

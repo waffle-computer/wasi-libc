@@ -41,7 +41,9 @@ enum {
 #define ONCE_FLAG_INIT 0
 
 int thrd_create(thrd_t *, thrd_start_t, void *);
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasi_pthread_exit__)
 _Noreturn void thrd_exit(int);
+#endif
 
 int thrd_detach(thrd_t);
 int thrd_join(thrd_t, int *);
