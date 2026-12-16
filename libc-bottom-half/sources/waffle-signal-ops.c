@@ -1,4 +1,4 @@
-// Signal mask, pending, raise, sigsuspend and pause over
+// Signal mask, pending, raise, sigqueue, sigsuspend and pause over
 // Waffle's runtime_proc imports.
 //
 // Kept separate from waffle-signal.c / waffle-signal-dispatch.c so programs
@@ -22,6 +22,7 @@ int __waffle_runtime_signal_mask(int how, const uint64_t *set, uint64_t *old);
 WAFFLE_IMPORT(signal_pending) int __waffle_runtime_signal_pending(uint64_t *set);
 WAFFLE_IMPORT(sigsuspend)
 int __waffle_runtime_sigsuspend(const uint64_t *mask, uint32_t mask_len);
+WAFFLE_IMPORT(sigqueue) int __waffle_runtime_sigqueue(int pid, int signal, int value);
 
 // Pull waffle-abort.o whenever a program links any signal operation so abort()
 // resolves __waffle_abort even without waffle-process.o.
@@ -91,6 +92,15 @@ int raise(int sig) {
   // A terminating default ends the process inside the call; a handled signal
   // is dispatched synchronously by the host before returning.
   int result = check_fork_landing(__waffle_runtime_signal(sig, RP_SIGNAL_RAISE));
+  return result < 0 ? fail(result) : 0;
+}
+
+// The kernel takes kill's permission check, records the sender itself and
+// refuses pid <= 0 with ESRCH, as Linux rt_sigqueueinfo names no group. A
+// handled signal sent to the caller runs before the call returns.
+int sigqueue(pid_t pid, int sig, const union sigval value) {
+  keep_abort_linked();
+  int result = check_fork_landing(__waffle_runtime_sigqueue(pid, sig, value.sival_int));
   return result < 0 ? fail(result) : 0;
 }
 
