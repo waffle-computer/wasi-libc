@@ -118,6 +118,10 @@ int fchmodat(int dirfd, const char *pathname, mode_t mode, int flags) {
   return __waffle_nocwd_fchmodat(dirfd, pathname, mode, flags);
 }
 
+// Waffle: no public header declares opendirat, so programs may define their
+// own, as procps-ng does. The symbol stays for language bindings.
+DIR *opendirat(int dirfd, const char *path);
+
 DIR *opendirat(int dirfd, const char *path) {
   if (dirfd == AT_FDCWD || path[0] == '/') {
     return opendir(path);

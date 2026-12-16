@@ -31,7 +31,6 @@ struct dirent *readdir(DIR *);
 void rewinddir(DIR *);
 void seekdir(DIR *, long);
 long telldir(DIR *);
-DIR *opendirat(int, const char *);
 void rewinddir(DIR *);
 int scandirat(int, const char *, struct dirent ***,
               int (*)(const struct dirent *),

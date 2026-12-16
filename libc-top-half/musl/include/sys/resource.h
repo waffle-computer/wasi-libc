@@ -1,8 +1,3 @@
-#ifndef _WASI_EMULATED_PROCESS_CLOCKS
-#error WASI lacks process-associated clocks; to enable emulation of the `getrusage` function using \
-the wall clock, which isn't sensitive to whether the program is running or suspended, \
-compile with -D_WASI_EMULATED_PROCESS_CLOCKS and link with -lwasi-emulated-process-clocks
-#else
 #ifndef	_SYS_RESOURCE_H
 #define	_SYS_RESOURCE_H
 
@@ -22,7 +17,6 @@ extern "C" {
 #include <bits/alltypes.h>
 #include <bits/resource.h>
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
 typedef unsigned long long rlim_t;
 
 struct rlimit {
@@ -30,6 +24,7 @@ struct rlimit {
 	rlim_t rlim_max;
 };
 
+#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
 struct rusage {
 	struct timeval ru_utime;
 	struct timeval ru_stime;
@@ -74,6 +69,12 @@ int prlimit(pid_t, int, const struct rlimit *, struct rlimit *);
 #define RUSAGE_SELF     0
 #define RUSAGE_CHILDREN (-1)
 #define RUSAGE_THREAD   1
+#elif defined(_WASI_EMULATED_PROCESS_CLOCKS)
+/* getrusage emulates process time with the wall clock, so it needs
+ * -D_WASI_EMULATED_PROCESS_CLOCKS and -lwasi-emulated-process-clocks. The
+ * resource limit types and constants need neither. */
+#include <__header_sys_resource.h>
+#endif
 
 #define RLIM_INFINITY (~0ULL)
 #define RLIM_SAVED_CUR RLIM_INFINITY
@@ -105,13 +106,12 @@ int prlimit(pid_t, int, const struct rlimit *, struct rlimit *);
 #define RLIM64_INFINITY RLIM_INFINITY
 #define RLIM64_SAVED_CUR RLIM_SAVED_CUR
 #define RLIM64_SAVED_MAX RLIM_SAVED_MAX
+#ifdef __wasilibc_unmodified_upstream /* No getrlimit or setrlimit yet */
 #define getrlimit64 getrlimit
 #define setrlimit64 setrlimit
+#endif
 #define rlimit64 rlimit
 #define rlim64_t rlim_t
-#endif
-#else
-#include <__header_sys_resource.h>
 #endif
 
 #if _REDIR_TIME64
@@ -122,5 +122,4 @@ __REDIR(getrusage, __getrusage_time64);
 }
 #endif
 
-#endif
 #endif
