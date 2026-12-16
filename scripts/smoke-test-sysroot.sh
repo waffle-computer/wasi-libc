@@ -1916,6 +1916,7 @@ fi
 source "$repo_root/scripts/shared-memory.sh"
 source "$repo_root/scripts/pthread-names.sh"
 source "$repo_root/scripts/tmpfile.sh"
+source "$repo_root/scripts/fsinfo.sh"
 source "$repo_root/scripts/c11-threads.sh"
 source "$repo_root/scripts/rt-signals.sh"
 source "$repo_root/scripts/pthread-kill.sh"

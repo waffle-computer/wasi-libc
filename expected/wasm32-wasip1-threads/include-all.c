@@ -96,6 +96,7 @@
 #include <langinfo.h>
 #include <libgen.h>
 #include <limits.h>
+#include <linux/magic.h>
 #include <locale.h>
 #include <malloc.h>
 #include <math.h>
@@ -143,6 +144,7 @@
 #include <sys/fcntl.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/poll.h>
 #include <sys/random.h>
@@ -153,6 +155,7 @@
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/stropts.h>
 #include <sys/syscall.h>
@@ -169,6 +172,7 @@
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/utsname.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 #include <syscall.h>
 #include <sysexits.h>
@@ -181,6 +185,8 @@
 #include <uchar.h>
 #include <unistd.h>
 #include <utime.h>
+#include <utmp.h>
+#include <utmpx.h>
 #include <values.h>
 #include <wasi/api.h>
 #include <wasi/libc-busywait.h>

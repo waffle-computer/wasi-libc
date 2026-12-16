@@ -220,6 +220,8 @@ int __waffle_chmod(const char *path, mode_t mode, int flag) {
   return __waffle_nocwd_fchmodat(resolved.fd, resolved.name, mode, flag);
 }
 
+// Waffle: Preview 1 derives these from statfs (waffle_statfs.c).
+#ifndef __wasip1__
 int statvfs(const char *__restrict path, struct statvfs *__restrict buf) {
   (void)path;
   (void)buf;
@@ -239,6 +241,7 @@ int fstatvfs(int fd, struct statvfs *buf) {
   errno = ENOSYS;
   return -1;
 }
+#endif
 
 // Like `access`, but with `faccessat`'s flags argument.
 int __wasilibc_access(const char *path, int mode, int flags) {

@@ -38,6 +38,11 @@ if (NOT (WEB STREQUAL "p2"))
   list(REMOVE_ITEM globbed_headers headers/public/wasi/__generated_webp2.h)
 endif()
 
+# Waffle: Linux's filesystem magic numbers, which Preview 1's statfs reports.
+if (NOT (WASI STREQUAL "p1"))
+  list(REMOVE_ITEM globbed_headers headers/public/linux/magic.h)
+endif()
+
 foreach(header ${globbed_headers})
   string(REPLACE "headers/public/" "" dst ${header})
   add_sysroot_header(${header} ${dst})
@@ -176,7 +181,10 @@ if (WASI STREQUAL "p1")
     sources/waffle_identity.c
     sources/waffle_mkfifo.c
     sources/waffle_modes.c
+    sources/waffle_mount.c
+    sources/waffle_statfs.c
     sources/waffle_sync.c
+    sources/waffle_sysinfo.c
     sources/waffle-tty.c
     sources/waffle-tty-hooks.c
   )

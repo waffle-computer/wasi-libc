@@ -38,6 +38,8 @@ RUNTIME_PROC("fd_cloexec") extern int32_t __waffle_rp_fd_cloexec(uint32_t fd,
 RUNTIME_PROC("process_id") extern int32_t __waffle_rp_process_id(void);
 RUNTIME_PROC("thread_id") extern int32_t __waffle_rp_thread_id(void);
 #ifdef _REENTRANT
+RUNTIME_PROC("thread_id_of") extern int32_t
+    __waffle_rp_thread_id_of(int32_t local);
 RUNTIME_PROC("thread_kill") extern int32_t
     __waffle_rp_thread_kill(int32_t local, int32_t signal);
 #endif
@@ -202,6 +204,12 @@ pid_t getppid(void) { return __waffle_rp_parent_process_id(); }
 pid_t gettid(void) { return __waffle_rp_thread_id(); }
 
 #ifdef _REENTRANT
+// Another thread's task ID from its local thread number, or a negative errno.
+// libc.a's pthread_getname_np and pthread_setname_np reach it weakly.
+int __waffle_thread_id_of_hook(int local) {
+  return __waffle_rp_thread_id_of(local);
+}
+
 // Sends a signal to one thread of this process by its local thread number,
 // or checks it exists for signal 0. Returns 0 or a negative errno. libc.a's
 // pthread_kill and a secondary thread's raise reach it weakly.
