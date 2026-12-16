@@ -188,6 +188,14 @@ if (WASI STREQUAL "p1")
   add_sysroot_header(musl/include/sys/epoll.h sys/epoll.h)
   add_sysroot_header(musl/include/sys/signalfd.h sys/signalfd.h)
   add_sysroot_header(musl/include/sys/timerfd.h sys/timerfd.h)
+  # statfs and fstatfs on runtime_fs, with statvfs derived from them; mount
+  # declarations whose calls fail with EPERM; and musl's empty utmp database.
+  add_sysroot_header(musl/arch/generic/bits/statfs.h bits/statfs.h)
+  add_sysroot_header(musl/include/sys/statfs.h sys/statfs.h)
+  add_sysroot_header(musl/include/sys/vfs.h sys/vfs.h)
+  add_sysroot_header(musl/include/sys/mount.h sys/mount.h)
+  add_sysroot_header(musl/include/utmp.h utmp.h)
+  add_sysroot_header(musl/include/utmpx.h utmpx.h)
 endif()
 
 # =============================================================================
@@ -566,6 +574,9 @@ if (WASI STREQUAL "p1")
     musl/src/misc/forkpty.c
   )
 
+  # musl's utmp and utmpx calls: the database has no records and accepts none.
+  list(APPEND top_half_sources musl/src/legacy/utmpx.c)
+
   # pthread_atfork's registry. waffle-continuation-fork.o's fork() runs the
   # handlers; a program without it registers handlers that never run, as on
   # any system where it never forks.
@@ -614,14 +625,6 @@ if (WASI STREQUAL "p1")
 endif()
 
 if (TARGET_TRIPLE MATCHES "wasip1-threads")
-  # Explicit opt-in. Archive extraction keeps the thread-list and file I/O
-  # dependencies out of programs that never call either naming function.
-  add_library(waffle-pthread-names STATIC EXCLUDE_FROM_ALL
-    musl/src/thread/wasi-threads/pthread_name_np.c)
-  target_link_libraries(waffle-pthread-names PRIVATE musl-top-half-interface)
-  target_compile_options(waffle-pthread-names PRIVATE -fvisibility=default -fno-lto -ffunction-sections)
-  sysroot_lib(waffle-pthread-names libwaffle-pthread-names.a)
-
   # Only programs using pthread_exit extract the exception boundary.
   set_source_files_properties(musl/src/thread/wasi-threads/pthread_exit_unwind.s
     PROPERTIES COMPILE_OPTIONS "-mexception-handling;-mllvm;-wasm-use-legacy-eh=false")
@@ -641,6 +644,10 @@ if (TARGET_TRIPLE MATCHES "wasip1-threads")
     musl/src/thread/wasi-threads/wasi_thread_start.s
     # Waffle: C11 thrd_exit needs the thread exit only this target has.
     musl/src/thread/common/thrd_exit.c
+    # Waffle: thread names through procfs. They reach gettid and the task-ID
+    # import weakly, so libc.a links alone and they fail with ENOSYS without
+    # waffle-process.o.
+    musl/src/thread/wasi-threads/pthread_name_np.c
     musl/src/thread/wasi-threads/__wasilibc_busywait.c
   )
 elseif(ENABLE_COOP_THREADS)

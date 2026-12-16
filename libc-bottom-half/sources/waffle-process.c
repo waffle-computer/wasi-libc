@@ -36,6 +36,10 @@ RUNTIME_PROC("fd_cloexec") extern int32_t __waffle_rp_fd_cloexec(uint32_t fd,
                                                                  int32_t mode);
 RUNTIME_PROC("process_id") extern int32_t __waffle_rp_process_id(void);
 RUNTIME_PROC("thread_id") extern int32_t __waffle_rp_thread_id(void);
+#ifdef _REENTRANT
+RUNTIME_PROC("thread_id_of") extern int32_t
+    __waffle_rp_thread_id_of(int32_t local);
+#endif
 RUNTIME_PROC("parent_process_id") extern int32_t
     __waffle_rp_parent_process_id(void);
 RUNTIME_PROC("kill") extern int32_t __waffle_rp_kill(int32_t pid,
@@ -195,6 +199,14 @@ pid_t getppid(void) { return __waffle_rp_parent_process_id(); }
 
 // The pthread startup ID is local to the image. Procfs uses the public task ID.
 pid_t gettid(void) { return __waffle_rp_thread_id(); }
+
+#ifdef _REENTRANT
+// Another thread's task ID from its local thread number, or a negative errno.
+// libc.a's pthread_getname_np and pthread_setname_np reach it weakly.
+int __waffle_thread_id_of_hook(int local) {
+  return __waffle_rp_thread_id_of(local);
+}
+#endif
 
 static int kill_group_dispatch(int32_t pgid, int sig) {
   int32_t result = __waffle_rp_kill_group(pgid, sig);

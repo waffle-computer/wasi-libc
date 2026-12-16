@@ -93,13 +93,8 @@ for op in close renumber dup_exact; do
 done
 
 for archive in "$libdir"/*.a; do
-  # Only the opt-in naming library depends on the process profile for gettid.
-  dependencies=()
-  if [[ "$archive" == "$libdir/libwaffle-pthread-names.a" ]]; then
-    dependencies+=("$libdir/waffle-process.o")
-  fi
   if ! "$clang" "${link_flags[@]}" "$work/main.c" \
-    -Wl,--whole-archive "$archive" -Wl,--no-whole-archive "${dependencies[@]}" \
+    -Wl,--whole-archive "$archive" -Wl,--no-whole-archive \
     -o "$work/archive.wasm" 2> "$work/link.err"; then
     echo "FAIL: $(basename "$archive") failed the link closure check:" >&2
     grep -v '^>>>' "$work/link.err" >&2
