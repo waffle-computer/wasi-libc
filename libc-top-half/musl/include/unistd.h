@@ -267,7 +267,11 @@ int getdomainname(char *, size_t);
 int setdomainname(const char *, size_t);
 int setgroups(size_t, const gid_t *);
 char *getpass(const char *);
+#endif
+#if defined(__wasilibc_unmodified_upstream) || defined(_WAFFLE_CONTINUATION_FORK)
 int daemon(int, int);
+#endif
+#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 void setusershell(void);
 void endusershell(void);
 char *getusershell(void);

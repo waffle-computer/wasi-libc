@@ -202,6 +202,7 @@ __posix_getopt
 __pow_log_data
 __powf_log2_data
 __private_cond_signal
+__procfdname
 __progname
 __progname_full
 __pthread_cond_timedwait
@@ -687,6 +688,7 @@ ctanl
 ctermid
 ctime
 ctime_r
+daemon
 daylight
 difftime
 dirfd
@@ -827,6 +829,7 @@ fopen
 fopen64
 fopencookie
 fork
+forkpty
 fpathconf
 fprintf
 fpurge

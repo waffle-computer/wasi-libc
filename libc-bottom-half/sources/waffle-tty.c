@@ -10,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 #include <wasi/waffle_tty.h>
@@ -140,59 +139,6 @@ int ptsname_r(int fd, char *buf, size_t len) {
 char *ptsname(int fd) {
   static char buf[32];
   int err = ptsname_r(fd, buf, sizeof(buf));
-  if (err != 0) {
-    errno = err;
-    return NULL;
-  }
-  return buf;
-}
-
-static int copy_tty_path(const char *path, char *buf, size_t len) {
-  size_t needed = strlen(path) + 1;
-  if (needed > len)
-    return ERANGE;
-  memcpy(buf, path, needed);
-  return 0;
-}
-
-int ttyname_r(int fd, char *buf, size_t len) {
-  if (!buf)
-    return EINVAL;
-  struct stat st;
-  if (fstat(fd, &st) < 0)
-    return errno;
-  if (!isatty(fd))
-    return errno;
-  struct termios tio;
-  if (ioctl(fd, TCGETS, &tio) < 0)
-    return errno;
-  uint64_t ino = (uint64_t)st.st_ino;
-  uint32_t gen = (uint32_t)(ino >> 32);
-  uint32_t slot = (uint32_t)(ino & 0xffffffffu);
-  struct stat cand;
-  if (gen > 0 && slot < 64) {
-    char path[32];
-    snprintf(path, sizeof(path), "/dev/pts/%u", (unsigned)slot);
-    if (stat(path, &cand) == 0 && S_ISCHR(cand.st_mode) &&
-        (uint64_t)cand.st_ino == ino) {
-      return copy_tty_path(path, buf, len);
-    }
-    return ENODEV;
-  }
-  if (ino != 0 && stat("/dev/tty", &cand) == 0 && S_ISCHR(cand.st_mode) &&
-      (uint64_t)cand.st_ino == ino) {
-    return copy_tty_path("/dev/tty", buf, len);
-  }
-  if (ino != 0 && stat("/dev/ptmx", &cand) == 0 && S_ISCHR(cand.st_mode) &&
-      (uint64_t)cand.st_ino == ino) {
-    return copy_tty_path("/dev/ptmx", buf, len);
-  }
-  return ENODEV;
-}
-
-char *ttyname(int fd) {
-  static char buf[32];
-  int err = ttyname_r(fd, buf, sizeof(buf));
   if (err != 0) {
     errno = err;
     return NULL;

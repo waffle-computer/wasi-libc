@@ -2378,6 +2378,7 @@
 #define TIME_UTC 1
 #define TIME_WAIT 4
 #define TIOCGPGRP 0x540f
+#define TIOCGPTLCK _IOR('T', 0x39, int)
 #define TIOCGPTN 0x80045430
 #define TIOCGPTPEER 0x5441
 #define TIOCGSID 0x5429
@@ -2666,9 +2667,17 @@
 #define _IFADDRS_H 
 #define _ILP32 1
 #define _INTTYPES_H 
+#define _IO(a,b) _IOC(_IOC_NONE,(a),(b),0)
+#define _IOC(a,b,c,d) ( ((a)<<30) | ((b)<<8) | (c) | ((d)<<16) )
+#define _IOC_NONE 0U
+#define _IOC_READ 2U
+#define _IOC_WRITE 1U
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2
+#define _IOR(a,b,c) _IOC(_IOC_READ,(a),(b),sizeof(c))
+#define _IOW(a,b,c) _IOC(_IOC_WRITE,(a),(b),sizeof(c))
+#define _IOWR(a,b,c) _IOC(_IOC_READ|_IOC_WRITE,(a),(b),sizeof(c))
 #define _ISO646_H 
 #define _LANGINFO_H 
 #define _LIBGEN_H 
