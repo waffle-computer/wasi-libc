@@ -1,5 +1,6 @@
 #define _BSD_SOURCE
 #include <unistd.h>
+#ifdef __wasilibc_unmodified_upstream /* WASI has no raw syscalls */
 #include "syscall.h"
 #include <stdarg.h>
 
@@ -19,3 +20,13 @@ long syscall(long n, ...)
 	va_end(ap);
 	return __syscall_ret(__syscall(n,a,b,c,d,e,f));
 }
+#else
+#include <errno.h>
+
+long syscall(long n, ...)
+{
+	(void)n;
+	errno = ENOSYS;
+	return -1;
+}
+#endif

@@ -276,7 +276,10 @@ void setusershell(void);
 void endusershell(void);
 char *getusershell(void);
 int acct(const char *);
+#endif
+/* Waffle: every number fails with ENOSYS, and <sys/syscall.h> names none. */
 long syscall(long, ...);
+#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int execvpe(const char *, char *const [], char *const []);
 int issetugid(void);
 #endif

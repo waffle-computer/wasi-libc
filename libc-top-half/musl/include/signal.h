@@ -223,13 +223,11 @@ struct sigevent {
 #define SIGEV_THREAD_ID 4
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no realtime signals */
 int __libc_current_sigrtmin(void);
 int __libc_current_sigrtmax(void);
 
 #define SIGRTMIN  (__libc_current_sigrtmin())
 #define SIGRTMAX  (__libc_current_sigrtmax())
-#endif
 
 /* Waffle's waffle-process.o provides kill. */
 #ifndef __wasilibc_unmodified_upstream
@@ -254,9 +252,7 @@ int sigwait(const sigset_t *__restrict, int *__restrict);
 int sigwaitinfo(const sigset_t *__restrict, siginfo_t *__restrict);
 int sigtimedwait(const sigset_t *__restrict, siginfo_t *__restrict, const struct timespec *__restrict);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no sigqueue */
 int sigqueue(pid_t, int, union sigval);
-#endif
 
 #ifdef __wasilibc_unmodified_upstream /* WASI has no threads yet */
 int pthread_sigmask(int, const sigset_t *__restrict, sigset_t *__restrict);
