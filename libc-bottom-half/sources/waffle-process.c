@@ -227,6 +227,9 @@ static int kill_group_dispatch(int32_t pgid, int sig) {
   return 0;
 }
 
+// Defined in waffle-signal-ops.c: raise() without thread routing.
+__attribute__((__visibility__("hidden"))) int __waffle_raise_main(int sig);
+
 static int valid_kill_signal(int sig) {
   return sig == 0 || (sig >= 1 && sig < _NSIG && (sig < 32 || sig > 33));
 }
@@ -243,7 +246,8 @@ int kill(pid_t pid, int sig) {
     }
     if (sig == 0)
       return 0;
-    return raise(sig);
+    // The child's only thread runs as its main image.
+    return __waffle_raise_main(sig);
   }
   if (pid == 0)
     return kill_group_dispatch(0, sig);

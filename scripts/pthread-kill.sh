@@ -59,16 +59,19 @@ C
     fi
   done
 
-  # Threads and signal masks alone keep no thread_kill import.
+  # Threads, signal masks and kill() alone keep no thread_kill import: a fork child's kill() to
+  # itself raises on the main image without thread routing.
   "${cc[@]}" -x c - -x none "$process" -o "$work/kill-unused.wasm" <<'C'
 #include <pthread.h>
 #include <signal.h>
+#include <unistd.h>
 static void *run(void *arg) { return arg; }
 int main(void) {
   pthread_t thread;
   sigset_t set;
   sigemptyset(&set);
-  if (pthread_sigmask(SIG_BLOCK, &set, 0) || pthread_create(&thread, 0, run, 0)) return 1;
+  if (pthread_sigmask(SIG_BLOCK, &set, 0) || kill(getpid(), 0)) return 1;
+  if (pthread_create(&thread, 0, run, 0)) return 1;
   return pthread_join(thread, 0);
 }
 C

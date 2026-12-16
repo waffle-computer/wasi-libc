@@ -402,6 +402,7 @@ __waffle_poll_fd_state_hook
 __waffle_preopens_lock
 __waffle_proc_tty_hooks_link
 __waffle_pthread_kill_atfork
+__waffle_raise_main
 __waffle_raise_on_thread
 __waffle_random_lock
 __waffle_select_pause_hook

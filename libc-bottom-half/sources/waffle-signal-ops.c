@@ -74,24 +74,33 @@ int sigpending(sigset_t *set) {
   return 0;
 }
 
-int raise(int sig) {
+static int reject_signal(void) {
+  errno = EINVAL;
+  return -1;
+}
+
+// raise() for a caller that is the main image, such as the only thread of a
+// fork child. kill() calls it so it does not pull thread routing in.
+__attribute__((__visibility__("hidden"))) int __waffle_raise_main(int sig) {
   keep_abort_linked();
-  if (!__waffle_application_signal(sig)) {
-    errno = EINVAL;
-    return -1;
-  }
-#ifdef _REENTRANT
-  int thread_result = __waffle_raise_on_thread(sig);
-  if (thread_result != WAFFLE_RAISE_MAIN_THREAD) {
-    if (thread_result == 0) return 0;
-    errno = thread_result;
-    return -1;
-  }
-#endif
+  if (!__waffle_application_signal(sig)) return reject_signal();
   // A terminating default ends the process inside the call; a handled signal
   // is dispatched synchronously by the host before returning.
   int result = check_fork_landing(__waffle_runtime_signal(sig, RP_SIGNAL_RAISE));
   return result < 0 ? fail(result) : 0;
+}
+
+int raise(int sig) {
+#ifdef _REENTRANT
+  if (!__waffle_application_signal(sig)) return reject_signal();
+  int thread_result = __waffle_raise_on_thread(sig);
+  if (thread_result == 0) return 0;
+  if (thread_result != WAFFLE_RAISE_MAIN_THREAD) {
+    errno = thread_result;
+    return -1;
+  }
+#endif
+  return __waffle_raise_main(sig);
 }
 
 // The kernel takes kill's permission check, records the sender itself and
