@@ -39,6 +39,10 @@ Sockets and name resolution are opt-in: link `lib/<target>/waffle-sockets.o` to 
 
 `<threads.h>` is complete on both targets: musl's `call_once`, `mtx_*`, `cnd_*`, `thrd_*` and `tss_*` wrap the pthread implementation. As with pthreads, `thrd_create` returns `thrd_error` on `wasm32-wasip1`, and `thrd_exit` is declared only on `wasm32-wasip1-threads`, beside `pthread_exit`.
 
+A `main(int argc, char *argv[])` in a static archive is linked, as on Linux. A command with that `main` takes `__main_void` from `libc.a`, and it references `__main_argc_argv` (clang's name for that `main`) strongly, so the linker extracts it from an archive. A command without `main` still links: a separate `libc.a` member defines a weak `__main_argc_argv` that traps, which also lets `libc.a` link whole under `--whole-archive` with either `main`. The linker takes the first archive that defines the symbol, so the archive must come before libc, where clang puts it; an explicit `-lc` ahead of it links the fallback instead. A zero-argument `main`, `waffle-main-envp.o` and reactors work as before.
+
+`<sys/random.h>` declares `getrandom` and Linux's `GRND_NONBLOCK`, `GRND_RANDOM` and `GRND_INSECURE`, beside `getentropy`. All three flags read the host's `random_get`, which never blocks. Any other bit, or `GRND_RANDOM` with `GRND_INSECURE`, fails with `EINVAL`. One call returns at most 33554431 bytes, the limit getrandom(2) documents for the urandom source, so a larger request returns that many and the caller asks again. `<stdlib.h>` declares `arc4random`, `arc4random_buf` and `arc4random_uniform` with `_GNU_SOURCE`, `_BSD_SOURCE` or the default feature set, as glibc does; strict `-std=c99` hides them.
+
 ---
 
 `wasi-libc` is a libc for WebAssembly programs built on top of WASI system

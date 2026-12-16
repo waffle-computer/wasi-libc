@@ -7,13 +7,25 @@
 #include <wasi/libc-environ.h>
 #endif
 
+#include <wasi/main_argc_argv.h>
+
 // The user's `main` function, expecting arguments.
 //
-// Note that we make this a weak symbol so that it will have a
-// `WASM_SYM_BINDING_WEAK` flag in libc.so, which tells the dynamic linker that
-// it need not be defined (e.g. in reactor-style apps with no main function).
-// See also the TODO comment on `__main_void` below.
-__attribute__((__weak__)) int __main_argc_argv(int argc, char *argv[]);
+// A static link extracts this file from libc.a only when nothing else defines
+// `__main_void`, that is, when the program's `main` takes arguments. The strong
+// reference then extracts `__main_argc_argv` from an archive, as crt1's
+// reference to `main` does on Linux. A link without one gets the weak fallback
+// in `__main_argc_argv.c`, a separate member that archive search reaches only
+// after every library named before libc.
+//
+// libc.so and webp2 keep a weak reference: libc.so so that the dynamic linker
+// accepts a module without `main` (`WASM_SYM_BINDING_WEAK`), and webp2 because
+// `__main_void` below returns early when no `main` is linked. See also the
+// TODO comment on `__main_void` below.
+#if WASILIBC_MAIN_ARGC_ARGV_WEAK_REFERENCE
+__attribute__((__weak__))
+#endif
+int __main_argc_argv(int argc, char *argv[]);
 
 // If the user's `main` function expects arguments, the compiler will rename
 // it to `__main_argc_argv`, and this version will get linked in, which
