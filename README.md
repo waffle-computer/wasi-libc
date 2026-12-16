@@ -23,6 +23,10 @@ Sockets and name resolution are opt-in: link `lib/<target>/waffle-sockets.o` to 
 
 `pthread_atfork` is in `libc.a` for both targets; only the continuation `fork()` runs its handlers.
 
+`forkpty()` and `daemon()` are musl's, built into `waffle-continuation-fork.o` beside `fork()` and declared only with `-D_WAFFLE_CONTINUATION_FORK` (`daemon` also needs `_GNU_SOURCE` or `_BSD_SOURCE`). They reach `setsid()` and `waitpid()` in `waffle-process.o` through weak references, so the object links without it; `daemon()` then fails with `ENOSYS` before it forks. `daemon()` forks once, as glibc and the BSDs do, where musl forks a second time after `setsid()`: a threaded fork child cannot fork again, and both targets share one implementation. The daemon is therefore a session leader without a controlling terminal.
+
+`ttyname_r()` is musl's: it reads the link `/proc/self/fd/N` and checks that the name has the descriptor's device and inode, so it needs a procfs whose descriptor links name terminals, as Waffle's do. `<sys/ioctl.h>` has Linux's `_IO`, `_IOR`, `_IOW` and `_IOWR` encoders and `TIOCGPTLCK`.
+
 `tmpfile()` is musl's: it creates `/tmp/tmpfile_XXXXXX` with `O_EXCL`, unlinks the name and returns the open stream. It needs a `/tmp` that keeps unlinked open files readable, as Waffle's tmpfs does. `tmpnam` stays undefined.
 
 `<threads.h>` is complete on both targets: musl's `call_once`, `mtx_*`, `cnd_*`, `thrd_*` and `tss_*` wrap the pthread implementation. As with pthreads, `thrd_create` returns `thrd_error` on `wasm32-wasip1`, and `thrd_exit` is declared only on `wasm32-wasip1-threads`, beside `pthread_exit`.

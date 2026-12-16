@@ -15,6 +15,8 @@ set -euo pipefail
 #    scripts/link-surface/<target>.txt with the objects and archives that define it, or "-" when
 #    nothing does (gaps inherited from upstream wasi-libc). The file must match exactly, so a
 #    function moving into an opt-in object shows up in review, and CI rejects new "-" lines.
+#    Headers are parsed with -D_WAFFLE_CONTINUATION_FORK, so fork() and the calls built on it are
+#    recorded with waffle-continuation-fork.o.
 
 readonly sysroot=${1:?Usage: check-sysroot-closure.sh SYSROOT_DIR [TARGET]}
 readonly target=${2:-wasm32-wasip1}
@@ -141,7 +143,7 @@ done
   sed 's/.*/#include <&>/') > "$work/all-headers.c"
 "$clang" --target="$target" --sysroot="$sysroot" -D_GNU_SOURCE -D_ALL_SOURCE \
   -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_SIGNAL \
-  -D_WASI_EMULATED_GETPID -mllvm -wasm-enable-sjlj -Wno-#warnings \
+  -D_WASI_EMULATED_GETPID -D_WAFFLE_CONTINUATION_FORK -mllvm -wasm-enable-sjlj -Wno-#warnings \
   -Xclang -ast-dump=json -fsyntax-only "$work/all-headers.c" > "$work/ast.json"
 
 mkdir "$work/defined"

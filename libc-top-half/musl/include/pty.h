@@ -10,7 +10,7 @@ extern "C" {
 
 int openpty(int *, int *, char *, const struct termios *, const struct winsize *);
 int login_tty(int);
-#ifdef __wasilibc_unmodified_upstream /* forkpty waits for fork() */
+#if defined(__wasilibc_unmodified_upstream) || defined(_WAFFLE_CONTINUATION_FORK)
 int forkpty(int *, char *, const struct termios *, const struct winsize *);
 #endif
 

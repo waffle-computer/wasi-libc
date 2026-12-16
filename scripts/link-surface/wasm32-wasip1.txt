@@ -11,6 +11,7 @@ alloca -
 clock libwasi-emulated-process-clocks.a
 clock_adjtime -
 cuserid -
+daemon waffle-continuation-fork.o
 dlclose libdl.a
 dlerror libdl.a
 dlopen libdl.a
@@ -27,6 +28,8 @@ execv waffle-process.o
 execve waffle-process.o
 execvp waffle-process.o
 fgetpwent -
+fork waffle-continuation-fork.o
+forkpty waffle-continuation-fork.o
 freeifaddrs -
 getifaddrs -
 getpgid waffle-process.o
@@ -114,6 +117,7 @@ tmpnam -
 ualarm -
 verr -
 verrx -
+vfork waffle-continuation-fork.o
 vwarn -
 vwarnx -
 wait waffle-process.o

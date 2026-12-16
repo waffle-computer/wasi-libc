@@ -1,10 +1,18 @@
 #include <pty.h>
+#ifdef __wasilibc_unmodified_upstream /* <pty.h> declares login_tty */
 #include <utmp.h>
+#endif
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <pthread.h>
+
+#ifndef __wasilibc_unmodified_upstream
+/* Waffle: waitpid is in waffle-process.o, which waffle-continuation-fork.o
+ * reaches weakly. Without it openpty fails before forkpty forks. */
+__attribute__((__weak__)) pid_t waitpid(pid_t, int *, int);
+#endif
 
 int forkpty(int *pm, char *name, const struct termios *tio, const struct winsize *ws)
 {
