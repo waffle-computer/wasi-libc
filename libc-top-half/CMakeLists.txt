@@ -409,6 +409,7 @@ set(top_half_sources
   musl/src/unistd/gethostname.c
   musl/src/unistd/posix_close.c
   sources/arc4random.c
+  sources/printscan_long_double.c
 )
 
 set(MUSL_PRINTSCAN_SOURCES
@@ -703,15 +704,11 @@ add_internal_object_library(printscan-nofloat ${MUSL_PRINTSCAN_SOURCES})
 add_internal_object_library(printscan-longdouble ${MUSL_PRINTSCAN_SOURCES})
 
 foreach(obj printscan-default-shared printscan-default-static)
-  target_compile_definitions(${obj} PRIVATE
-    __wasilibc_printscan_no_long_double
-    __wasilibc_printscan_full_support_option="add -lc-printscan-long-double to the link command")
+  target_compile_definitions(${obj} PRIVATE __wasilibc_printscan_no_long_double)
 endforeach()
 
 foreach(obj printscan-nofloat-shared printscan-nofloat-static)
-  target_compile_definitions(${obj} PRIVATE
-    __wasilibc_printscan_no_floating_point
-    __wasilibc_printscan_floating_point_support_option="remove -lc-printscan-no-floating-point from the link command")
+  target_compile_definitions(${obj} PRIVATE __wasilibc_printscan_no_floating_point)
 endforeach()
 
 # Add explicit `*.a` files to the sysroot which can be manually selected by

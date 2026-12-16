@@ -122,6 +122,7 @@ set(bottom_half_sources
   cloudlibc/src/libc/unistd/usleep.c
   cloudlibc/src/libc/unistd/write.c
   sources/__errno_location.c
+  sources/__main_argc_argv.c
   sources/__main_void.c
   sources/__wasilibc_dt.c
   sources/__wasilibc_environ.c
@@ -144,6 +145,7 @@ set(bottom_half_sources
   sources/find_relpath.c
   sources/getcwd.c
   sources/getentropy.c
+  sources/getrandom.c
   sources/isatty.c
   sources/math/fmin-fmax.c
   sources/math/math-builtins.c

@@ -547,6 +547,9 @@ static int printf_core(FILE *f, const char *fmt, va_list *ap, union arg *nl_arg,
 		} while (st-1<STOP);
 		if (!st) goto inval;
 
+#if defined(__wasilibc_printscan_long_double_aborts)
+		if (st==LDBL) __wasilibc_long_double_not_supported();
+#endif
 		if (__wasilibc_printscan_unsupported_arg(st)) goto inval;
 
 		/* Check validity of argument type (nl/normal) */

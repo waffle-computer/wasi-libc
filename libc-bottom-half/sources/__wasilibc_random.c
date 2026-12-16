@@ -22,6 +22,10 @@ typedef wasip3_list_u8_t list_u8_t;
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
 int __wasilibc_random(void *buffer, size_t len) {
+  // Nothing to fill, and buffer may be null.
+  if (len == 0) {
+    return 0;
+  }
 #if defined(__wasip2__) || defined(__wasip3__)
   // Set up a WASI byte list to receive the results
   list_u8_t wasi_list;
