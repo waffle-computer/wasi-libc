@@ -148,6 +148,7 @@
 #include <sys/random.h>
 #include <sys/reboot.h>
 #include <sys/reg.h>
+#include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>

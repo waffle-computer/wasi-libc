@@ -1571,6 +1571,7 @@
 #define O_NOCTTY (0x40000000)
 #define O_NOFOLLOW (0x01000000)
 #define O_NONBLOCK 0x0004
+#define O_PATH O_SEARCH
 #define O_RDONLY (0x04000000)
 #define O_RDWR (O_RDONLY | O_WRONLY)
 #define O_RSYNC 0x0008
@@ -1863,6 +1864,30 @@
 #define RES_USE_EDNS0 0x00100000
 #define RES_USE_INET6 0x00002000
 #define RE_DUP_MAX 255
+#define RLIM64_INFINITY RLIM_INFINITY
+#define RLIM64_SAVED_CUR RLIM_SAVED_CUR
+#define RLIM64_SAVED_MAX RLIM_SAVED_MAX
+#define RLIMIT_AS 9
+#define RLIMIT_CORE 4
+#define RLIMIT_CPU 0
+#define RLIMIT_DATA 2
+#define RLIMIT_FSIZE 1
+#define RLIMIT_LOCKS 10
+#define RLIMIT_MEMLOCK 8
+#define RLIMIT_MSGQUEUE 12
+#define RLIMIT_NICE 13
+#define RLIMIT_NLIMITS 16
+#define RLIMIT_NOFILE 7
+#define RLIMIT_NPROC 6
+#define RLIMIT_RSS 5
+#define RLIMIT_RTPRIO 14
+#define RLIMIT_RTTIME 15
+#define RLIMIT_SIGPENDING 11
+#define RLIMIT_STACK 3
+#define RLIM_INFINITY (~0ULL)
+#define RLIM_NLIMITS RLIMIT_NLIMITS
+#define RLIM_SAVED_CUR RLIM_INFINITY
+#define RLIM_SAVED_MAX RLIM_INFINITY
 #define RMSGD 0x0001
 #define RMSGN 0x0002
 #define RNORM 0x0000
@@ -2989,6 +3014,7 @@
 #define _SYS_RANDOM_H 
 #define _SYS_REBOOT_H 
 #define _SYS_REG_H 
+#define _SYS_RESOURCE_H 
 #define _SYS_SELECT_H 
 #define _SYS_SIGNALFD_H 
 #define _SYS_SOCKET_H 
@@ -3970,6 +3996,8 @@
 #define remquo(x,y,z) __tg_real_remquo((x), (y), (z))
 #define required_argument 1
 #define rint(x) __tg_real(rint, (x))
+#define rlim64_t rlim_t
+#define rlimit64 rlimit
 #define round(x) __tg_real(round, (x))
 #define roundup(n,d) (howmany(n,d)*(d))
 #define rr_cksum rr_hdr.icmp6_cksum
