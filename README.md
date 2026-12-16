@@ -23,6 +23,10 @@ Sockets and name resolution are opt-in: link `lib/<target>/waffle-sockets.o` to 
 
 `pthread_atfork` is in `libc.a` for both targets; only the continuation `fork()` runs its handlers.
 
+`tmpfile()` is musl's: it creates `/tmp/tmpfile_XXXXXX` with `O_EXCL`, unlinks the name and returns the open stream. It needs a `/tmp` that keeps unlinked open files readable, as Waffle's tmpfs does. `tmpnam` stays undefined.
+
+`<threads.h>` is complete on both targets: musl's `call_once`, `mtx_*`, `cnd_*`, `thrd_*` and `tss_*` wrap the pthread implementation. As with pthreads, `thrd_create` returns `thrd_error` on `wasm32-wasip1`, and `thrd_exit` is declared only on `wasm32-wasip1-threads`, beside `pthread_exit`.
+
 ---
 
 `wasi-libc` is a libc for WebAssembly programs built on top of WASI system

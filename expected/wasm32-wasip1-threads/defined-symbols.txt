@@ -212,6 +212,7 @@ __progname_full
 __pthread_cond_timedwait
 __pthread_create
 __pthread_drain_deferred_free
+__pthread_exit
 __pthread_exit_begin
 __pthread_exit_finish
 __pthread_exit_throw
@@ -610,6 +611,7 @@ cacosh
 cacoshf
 cacoshl
 cacosl
+call_once
 calloc
 carg
 cargf
@@ -669,6 +671,12 @@ clogl
 close
 closedir
 closelog
+cnd_broadcast
+cnd_destroy
+cnd_init
+cnd_signal
+cnd_timedwait
+cnd_wait
 confstr
 conj
 conjf
@@ -1199,6 +1207,7 @@ mtx_init
 mtx_lock
 mtx_timedlock
 mtx_trylock
+mtx_unlock
 munlock
 munmap
 nan
@@ -1635,9 +1644,11 @@ tfind
 tgamma
 tgammaf
 tgammal
+thrd_create
 thrd_current
 thrd_detach
 thrd_equal
+thrd_exit
 thrd_join
 thrd_sleep
 thrd_yield
@@ -1654,6 +1665,8 @@ timerfd_settime
 times
 timespec_get
 timezone
+tmpfile
+tmpfile64
 toascii
 tolower
 tolower_l
@@ -1670,7 +1683,10 @@ truncate
 truncf
 truncl
 tsearch
+tss_create
+tss_delete
 tss_get
+tss_set
 ttyname
 ttyname_r
 twalk

@@ -147,11 +147,10 @@ void setbuf(FILE *__restrict, char *__restrict);
 
 #ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
 char *tmpnam(char *);
-FILE *tmpfile(void);
 #else
 char *tmpnam(char *) __attribute__((__deprecated__("tmpnam is not defined on WASI")));
-FILE *tmpfile(void) __attribute__((__deprecated__("tmpfile is not defined on WASI")));
 #endif
+FILE *tmpfile(void);
 
 #if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) \
  || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
@@ -239,9 +238,7 @@ FILE *fopencookie(void *, const char *, cookie_io_functions_t);
 #endif
 
 #if defined(_LARGEFILE64_SOURCE) || defined(_GNU_SOURCE)
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
 #define tmpfile64 tmpfile
-#endif
 #define fopen64 fopen
 #define freopen64 freopen
 #define fseeko64 fseeko

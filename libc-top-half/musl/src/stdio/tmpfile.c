@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#ifndef __wasilibc_unmodified_upstream
+#include <unistd.h>
+#endif
 #include "stdio_impl.h"
 
 #define MAXTRIES 100
@@ -12,6 +15,7 @@ FILE *tmpfile(void)
 	FILE *f;
 	int try;
 	for (try=0; try<MAXTRIES; try++) {
+#ifdef __wasilibc_unmodified_upstream
 		__randname(s+13);
 		fd = sys_open(s, O_RDWR|O_CREAT|O_EXCL, 0600);
 		if (fd >= 0) {
@@ -24,6 +28,16 @@ FILE *tmpfile(void)
 			if (!f) __syscall(SYS_close, fd);
 			return f;
 		}
+#else /* WASI has no raw syscalls, and its __randname can fail */
+		if (!__randname(s+13)) return 0;
+		fd = open(s, O_RDWR|O_CREAT|O_EXCL, 0600);
+		if (fd >= 0) {
+			unlink(s);
+			f = __fdopen(fd, "w+");
+			if (!f) close(fd);
+			return f;
+		}
+#endif
 	}
 	return 0;
 }

@@ -7,7 +7,7 @@ hidden int __pthread_once(pthread_once_t *, void (*)(void));
 hidden void __pthread_testcancel(void);
 hidden int __pthread_setcancelstate(int, int *);
 hidden int __pthread_create(pthread_t *restrict, const pthread_attr_t *restrict, void *(*)(void *), void *restrict);
-#ifdef __wasilibc_unmodified_upstream
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasi_pthread_exit__)
 hidden _Noreturn void __pthread_exit(void *);
 #endif
 hidden int __pthread_join(pthread_t, void **);

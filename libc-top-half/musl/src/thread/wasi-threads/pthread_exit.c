@@ -2,7 +2,7 @@
 
 hidden _Noreturn void __pthread_exit_throw(void);
 
-_Noreturn void pthread_exit(void *result)
+_Noreturn void __pthread_exit(void *result)
 {
 	__pthread_exit_begin(result);
 	int tid = __atomic_load_n(&__pthread_self()->tid, __ATOMIC_RELAXED);
@@ -13,3 +13,5 @@ _Noreturn void pthread_exit(void *result)
 	__pthread_exit_finish();
 	__builtin_unreachable();
 }
+
+weak_alias(__pthread_exit, pthread_exit);
