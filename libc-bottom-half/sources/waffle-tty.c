@@ -12,6 +12,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_tty.h>
 
 _Static_assert(sizeof(struct termios) == 60, "struct termios must be 60 bytes");
@@ -59,7 +60,10 @@ static int translate_openpt_flags(int oflags, uint32_t *out_flags) {
   return 0;
 }
 
-int tcdrain(int fd) { return ioctl(fd, TCSBRK, 1); }
+int tcdrain(int fd) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer, ioctl(fd, TCSBRK, 1));
+}
 
 int tcgetwinsize(int fd, struct winsize *wsz) {
   return ioctl(fd, TIOCGWINSZ, wsz);

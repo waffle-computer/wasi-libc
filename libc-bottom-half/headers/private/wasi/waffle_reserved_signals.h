@@ -10,6 +10,9 @@
 // install, raise, send, block, wait for or see them.
 #define WAFFLE_RESERVED_SIGNAL_FIRST 32
 #define WAFFLE_RESERVED_SIGNAL_LAST 34
+// SIGCANCEL, pthread_cancel's signal (pthread_impl.h). libc's dispatcher
+// answers it without an application handler (wasi/waffle_cancel.h).
+#define WAFFLE_SIGCANCEL 34
 // On wasm32-wasip1-threads raise() on a secondary thread is
 // pthread_kill(pthread_self(), sig). __waffle_raise_on_thread returns this for
 // the image's main thread, which keeps runtime_proc.signal's raise.

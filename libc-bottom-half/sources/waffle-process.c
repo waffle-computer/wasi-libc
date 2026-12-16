@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <wasi/preopen_path.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_process.h>
 #include <wasi/waffle_reserved_signals.h>
@@ -350,13 +351,15 @@ static int decode_waitid_target(idtype_t idtype, id_t id, int32_t *raw_id) {
   }
 }
 
-int waitid(idtype_t idtype, id_t id, siginfo_t *infop, int options) {
+static int waitid_point(idtype_t idtype, id_t id, siginfo_t *infop,
+                        int options) {
   int32_t raw_id = 0;
   int target_err = decode_waitid_target(idtype, id, &raw_id);
   if (target_err < 0)
     return fail(target_err);
   struct waffle_waitid_result raw;
-  int32_t rc = __waffle_rp_waitid((int32_t)idtype, raw_id, options, &raw);
+  int32_t rc = WAFFLE_CANCEL_WINDOW(
+      -EINTR, __waffle_rp_waitid((int32_t)idtype, raw_id, options, &raw));
   if (rc < 0)
     return fail(rc);
   if (infop == NULL)
@@ -370,6 +373,13 @@ int waitid(idtype_t idtype, id_t id, siginfo_t *infop, int options) {
   infop->si_uid = (uid_t)raw.uid;
   infop->si_status = raw.status;
   return 0;
+}
+
+// A reaped child is a committed result: the cancel acts at the next point.
+int waitid(idtype_t idtype, id_t id, siginfo_t *infop, int options) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      waitid_point(idtype, id, infop, options));
 }
 
 static int waitid_status(const struct waffle_waitid_result *raw, int *status) {
@@ -395,7 +405,7 @@ static int waitid_status(const struct waffle_waitid_result *raw, int *status) {
   }
 }
 
-pid_t waitpid(pid_t pid, int *status, int options) {
+static pid_t waitpid_point(pid_t pid, int *status, int options) {
   if ((options & ~(WNOHANG | WUNTRACED | WCONTINUED)) != 0) {
     errno = EINVAL;
     return -1;
@@ -417,7 +427,8 @@ pid_t waitpid(pid_t pid, int *status, int options) {
   int32_t wait_options =
       WEXITED | (options & (WNOHANG | WUNTRACED | WCONTINUED));
   struct waffle_waitid_result raw;
-  int32_t rc = __waffle_rp_waitid(idtype, id, wait_options, &raw);
+  int32_t rc = WAFFLE_CANCEL_WINDOW(
+      -EINTR, __waffle_rp_waitid(idtype, id, wait_options, &raw));
   if (rc < 0)
     return fail(rc);
   if (raw.pid == 0)
@@ -428,6 +439,12 @@ pid_t waitpid(pid_t pid, int *status, int options) {
   if (status)
     *status = decoded;
   return (pid_t)raw.pid;
+}
+
+pid_t waitpid(pid_t pid, int *status, int options) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      waitpid_point(pid, status, options));
 }
 
 pid_t wait(int *status) { return waitpid(-1, status, 0); }
@@ -454,8 +471,10 @@ int __waffle_clock_nanosleep_hook(int32_t clock_id, int flags,
   };
   struct waffle_raw_timespec raw_rem = {0, 0, 0};
   int write_rem = (flags & TIMER_ABSTIME) == 0 && rmtp != NULL;
-  int32_t rc = __waffle_rp_clock_nanosleep(clock_id, flags, &raw_req,
-                                           write_rem ? &raw_rem : NULL);
+  // The block of the clock_nanosleep cancellation point.
+  struct waffle_raw_timespec *rem = write_rem ? &raw_rem : NULL;
+  int32_t rc = WAFFLE_CANCEL_WINDOW(
+      -EINTR, __waffle_rp_clock_nanosleep(clock_id, flags, &raw_req, rem));
   if (rc == -EINTR && write_rem) {
     rmtp->tv_sec = (time_t)raw_rem.tv_sec;
     rmtp->tv_nsec = (long)raw_rem.tv_nsec;

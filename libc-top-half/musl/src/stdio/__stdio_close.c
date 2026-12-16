@@ -21,6 +21,7 @@ int __stdio_close(FILE *f)
 #ifdef __wasilibc_unmodified_upstream // WASI has no syscall
 	return syscall(SYS_close, __aio_close(f->fd));
 #else
-	return close(__aio_close(f->fd));
+	/* Waffle: never a cancellation point, as musl's raw syscall. */
+	return __close_nocancel(__aio_close(f->fd));
 #endif
 }

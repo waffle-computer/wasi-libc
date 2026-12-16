@@ -13,6 +13,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #ifdef __wasip1__
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_posix.h>
 #endif
 
@@ -316,6 +317,7 @@ int mprotect(void *addr, size_t length, int prot) {
 }
 
 int msync(void *addr, size_t length, int flags) {
+  __waffle_cancel_test_entry();
   const int valid_flags = MS_ASYNC | MS_SYNC | MS_INVALIDATE;
   if ((flags & ~valid_flags) != 0 ||
       ((flags & MS_ASYNC) != 0 && (flags & MS_SYNC) != 0)) {

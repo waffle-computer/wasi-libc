@@ -17,6 +17,7 @@
 #include <wasi/libc-nocwd.h>
 #include <wasi/libc.h>
 #include <wasi/preopen_path.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_posix.h>
 #include <wasi/report-error.h>
 
@@ -34,11 +35,11 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     va_end(ap);
   }
 
-  if (dirfd == AT_FDCWD || pathname[0] == '/') {
-    return open(pathname, flags, mode);
-  }
-
-  return __waffle_nocwd_openat_mode(dirfd, pathname, flags, mode);
+  int outer = __waffle_cancel_point_enter();
+  int fd = dirfd == AT_FDCWD || pathname[0] == '/'
+               ? open(pathname, flags, mode)
+               : __waffle_nocwd_openat_mode(dirfd, pathname, flags, mode);
+  return __waffle_cancel_point_finish(outer, fd);
 }
 
 int symlinkat(const char *target, int dirfd, const char *linkpath) {

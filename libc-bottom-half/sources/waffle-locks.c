@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_locks.h>
 
 #define RUNTIME_FS(name)                                                       \
@@ -42,9 +43,13 @@ int __waffle_fd_lock(int fd, int cmd, struct flock *lock) {
   if (fd < 0)
     return fail(EBADF);
   struct lock_conflict conflict = {0};
-  int32_t error = __waffle_rf_fd_lock(
-      (uint32_t)fd, (uint32_t)(cmd - F_GETLK), (uint32_t)lock->l_type,
-      (uint32_t)lock->l_whence, lock->l_start, lock->l_len, &conflict);
+  // F_SETLKW's block (wasi/waffle_cancel.h).
+  uint32_t type = (uint32_t)lock->l_type;
+  uint32_t whence = (uint32_t)lock->l_whence;
+  int32_t error = WAFFLE_CANCEL_WINDOW(
+      EINTR,
+      __waffle_rf_fd_lock((uint32_t)fd, (uint32_t)(cmd - F_GETLK), type, whence,
+                          lock->l_start, lock->l_len, &conflict));
   if (error != 0)
     return fail(error);
   if (cmd != F_GETLK)

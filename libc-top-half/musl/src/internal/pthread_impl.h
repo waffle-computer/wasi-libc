@@ -53,6 +53,9 @@ struct pthread {
 	unsigned char dlerror_flag:1;
 #ifdef __wasi_pthread_exit__
 	unsigned char exit_in_progress:1;
+	/* Set while the thread is inside a cancellation point
+	 * (wasi/waffle_cancel.h); read by its own dispatcher. */
+	volatile unsigned char cancelpoint;
 #endif
 	unsigned char *map_base;
 	size_t map_size;
@@ -233,6 +236,8 @@ hidden void __release_ptc(void);
 hidden void __inhibit_ptc(void);
 
 #ifdef __wasi_pthread_exit__
+hidden int __wasilibc_futex_wait_cp(volatile int *, int, clockid_t,
+	const struct timespec *, unsigned, volatile int *);
 hidden void __pthread_exit_begin(void *);
 hidden void __pthread_exit_finish(void);
 hidden void __pthread_drain_deferred_free(void);

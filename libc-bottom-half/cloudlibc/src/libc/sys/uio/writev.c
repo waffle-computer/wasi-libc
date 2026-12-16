@@ -17,6 +17,8 @@
 #include <common/errors.h>
 #endif
 
+#include <wasi/waffle_cancel.h>
+
 #ifdef __wasip1__
 #include <wasi/waffle_fork.h>
 #endif
@@ -63,7 +65,8 @@ static ssize_t writev_nothing(int fildes) {
 }
 #endif
 
-ssize_t writev(int fildes, const struct iovec *iov, int iovcnt) {
+// writev without its cancellation point, for stdio.
+ssize_t __writev_nocancel(int fildes, const struct iovec *iov, int iovcnt) {
   if (iovcnt < 0 || IOV_MAX < iovcnt) {
     errno = EINVAL;
     return -1;
@@ -78,8 +81,10 @@ ssize_t writev(int fildes, const struct iovec *iov, int iovcnt) {
   if (iovecs_empty(iov, iovcnt))
     return writev_nothing(fildes);
   size_t bytes_written = 0;
-  __wasi_errno_t error = __wasi_fd_write(
-      fildes, (const __wasi_ciovec_t *)iov, iovcnt, &bytes_written);
+  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR,
+      __imported_wasi_snapshot_preview1_fd_write(
+          fildes, (int32_t)iov, iovcnt, (int32_t)&bytes_written));
   if (error != 0) {
     if (error == EPIPE && __waffle_fork_check_pipe_landing)
       __waffle_fork_check_pipe_landing(EPIPE);
@@ -101,4 +106,10 @@ ssize_t writev(int fildes, const struct iovec *iov, int iovcnt) {
 #else
 # error "Unsupported WASI version"
 #endif
+}
+
+ssize_t writev(int fildes, const struct iovec *iov, int iovcnt) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      __writev_nocancel(fildes, iov, iovcnt));
 }

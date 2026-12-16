@@ -1,0 +1,436 @@
+// Deferred pthread_cancel on wasm32-wasip1-threads, run under Wasmtime.
+//
+// Wasmtime cannot deliver SIGCANCEL, so this program stands in for the host:
+// it defines the runtime_proc signal imports libc links with cancellation,
+// the thread_kill hook waffle-process.o provides, and preview 1's fd_read. Its
+// fd_read blocks like a pipe read and behaves as Waffle's restart loop does:
+// a pending signal runs libc's exported dispatcher, a handler without
+// SA_RESTART ends the read with EINTR, and "no handler" keeps waiting.
+//
+// "cancel" checks the points' rules: a pending cancel acts at the entry test
+// without reaching the host, SIGCANCEL interrupts a blocked read, a disabled
+// or masked cancel does not, a committed result is returned, handlers run in
+// LIFO order and pthread_join reads PTHREAD_CANCELED. It also checks the
+// futex points, the dispatcher's answers and the continuation fork reset.
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SIGCANCEL_NUMBER 34
+#define RP_SIGNAL_HANDLE 2
+#define RP_DISPATCH_NONE 0
+#define RP_DISPATCH_RAN 1
+#define RP_DISPATCH_SA_RESTART 2
+#define WASI_ERRNO_SUCCESS 0
+#define WASI_ERRNO_INTR 27
+#define WAIT_FOREVER (-1)
+#define HANDLER_COUNT 3
+#define SEM_WAIT_NS 300000000L
+#define NSEC_PER_SEC 1000000000L
+#define EXIT_POLL_NS 1000000L
+#define EXIT_POLL_TRIES 10000
+#define BYTE 'x'
+
+enum read_mode { READ_DISPATCH, READ_COMMIT_FIRST };
+
+static void fail(const char *what) {
+  printf("FAIL: %s\n", what);
+  fflush(stdout);
+  _Exit(1);
+}
+
+static void expect(int condition, const char *what) {
+  if (!condition) fail(what);
+}
+
+// The simulated host. `state` changes on every event a blocked call waits
+// for, and wakes it.
+static uint64_t pending;
+static int state;
+static int blocked;
+static int data_ready;
+static int host_reads;
+static int installs;
+static int sends;
+static enum read_mode mode;
+
+static void bump(void) {
+  __atomic_add_fetch(&state, 1, __ATOMIC_SEQ_CST);
+  __builtin_wasm_memory_atomic_notify(&state, (unsigned)-1);
+}
+
+static void wait_for(int *flag) {
+  for (;;) {
+    int seen = __atomic_load_n(&state, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(flag, __ATOMIC_SEQ_CST)) return;
+    __builtin_wasm_memory_atomic_wait32(&state, seen, WAIT_FOREVER);
+  }
+}
+
+static void set_flag(int *flag, int value) {
+  __atomic_store_n(flag, value, __ATOMIC_SEQ_CST);
+  bump();
+}
+
+static void reset_host(void) {
+  __atomic_store_n(&pending, 0, __ATOMIC_SEQ_CST);
+  blocked = data_ready = host_reads = 0;
+  mode = READ_DISPATCH;
+}
+
+int __waffle_runtime_signal(int sig, int how) {
+  if (sig == SIGCANCEL_NUMBER && how == RP_SIGNAL_HANDLE) ++installs;
+  return 0;
+}
+
+int __waffle_runtime_signal_mask(int how, const uint64_t *set, uint64_t *old) {
+  (void)how;
+  (void)set;
+  if (old) *old = 0;
+  return 0;
+}
+
+// Claims the lowest pending signal, as Linux delivers standard signals.
+int __waffle_runtime_claim_signal(void *info) {
+  (void)info;
+  for (;;) {
+    uint64_t bits = __atomic_load_n(&pending, __ATOMIC_SEQ_CST);
+    if (!bits) return 0;
+    uint64_t lowest = bits & -bits;
+    if (__atomic_compare_exchange_n(&pending, &bits, bits & ~lowest, 0, __ATOMIC_SEQ_CST,
+                                    __ATOMIC_SEQ_CST))
+      return __builtin_ctzll(lowest) + 1;
+  }
+}
+
+int __waffle_thread_kill_hook(int local, int sig) {
+  (void)local;
+  if (sig == SIGCANCEL_NUMBER) ++sends;
+  if (sig) __atomic_or_fetch(&pending, UINT64_C(1) << (sig - 1), __ATOMIC_SEQ_CST);
+  bump();
+  return 0;
+}
+
+extern int32_t __waffle_signal_dispatch(void);
+
+static int32_t deliver(int32_t iovs, int32_t nread) {
+  struct iovec *iov = (struct iovec *)iovs;
+  *(char *)iov[0].iov_base = BYTE;
+  *(size_t *)nread = 1;
+  __atomic_store_n(&data_ready, 0, __ATOMIC_SEQ_CST);
+  return WASI_ERRNO_SUCCESS;
+}
+
+// A pipe read that blocks until data arrives or a handler interrupts it.
+int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int32_t iovs_len,
+                                                  int32_t nread) {
+  (void)fd;
+  (void)iovs_len;
+  __atomic_add_fetch(&host_reads, 1, __ATOMIC_SEQ_CST);
+  for (;;) {
+    int seen = __atomic_load_n(&state, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&data_ready, __ATOMIC_SEQ_CST)) return deliver(iovs, nread);
+    int signaled = __atomic_load_n(&pending, __ATOMIC_SEQ_CST) != 0;
+    if (signaled && mode == READ_COMMIT_FIRST) return deliver(iovs, nread);
+    if (signaled) {
+      int32_t result = __waffle_signal_dispatch();
+      if ((result & RP_DISPATCH_RAN) && !(result & RP_DISPATCH_SA_RESTART))
+        return WASI_ERRNO_INTR;
+      continue;
+    }
+    set_flag(&blocked, 1);
+    __builtin_wasm_memory_atomic_wait32(&state, seen, WAIT_FOREVER);
+  }
+}
+
+// Hidden libc functions this test drives directly.
+__attribute__((__visibility__("hidden"))) int __waffle_cancel_mark(int marker);
+__attribute__((__visibility__("hidden"))) int __waffle_cancel_requested(void);
+__attribute__((__visibility__("hidden"))) void __waffle_tl_atfork(int who);
+
+static int order[HANDLER_COUNT];
+static int ran;
+
+static void record(void *arg) { order[ran++] = (int)(intptr_t)arg; }
+
+static void expect_lifo(void) {
+  expect(ran == HANDLER_COUNT, "cleanup handlers did not all run");
+  for (int i = 0; i < HANDLER_COUNT; ++i)
+    expect(order[i] == HANDLER_COUNT - i, "cleanup handlers ran out of LIFO order");
+}
+
+static char byte;
+
+static void *blocked_read(void *arg) {
+  (void)arg;
+  pthread_cleanup_push(record, (void *)1);
+  pthread_cleanup_push(record, (void *)2);
+  pthread_cleanup_push(record, (void *)3);
+  (void)read(0, &byte, 1);
+  pthread_cleanup_pop(0);
+  pthread_cleanup_pop(0);
+  pthread_cleanup_pop(0);
+  return NULL;
+}
+
+static void *disabled_read(void *arg) {
+  (void)arg;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+  if (read(0, &byte, 1) != 1) fail("a disabled read did not complete");
+  pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+  pthread_testcancel();
+  fail("pthread_testcancel did not act");
+  return NULL;
+}
+
+static int canceled;
+
+// The cancel is pending before read: the entry test acts and the host never
+// sees the read.
+static void *entry_read(void *arg) {
+  (void)arg;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+  wait_for(&canceled);
+  pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+  (void)read(0, &byte, 1);
+  fail("read with a pending cancel returned");
+  return NULL;
+}
+
+static void *masked_read(void *arg) {
+  (void)arg;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+  wait_for(&canceled);
+  pthread_setcancelstate(PTHREAD_CANCEL_MASKED, NULL);
+  errno = 0;
+  if (read(0, &byte, 1) != -1 || errno != ECANCELED) fail("a masked read did not fail ECANCELED");
+  int state_after = -1;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state_after);
+  expect(state_after == PTHREAD_CANCEL_DISABLE, "ECANCELED left cancellation enabled");
+  return (void *)&byte;
+}
+
+// The read commits before the signal is dispatched. Outside any point the
+// dispatcher answers SIGCANCEL with "no handler".
+static void *committed_read(void *arg) {
+  (void)arg;
+  if (read(0, &byte, 1) != 1) fail("a committed read was canceled");
+  expect(__waffle_signal_dispatch() == RP_DISPATCH_NONE, "SIGCANCEL outside a point ran");
+  pthread_testcancel();
+  fail("pthread_testcancel did not act after a committed read");
+  return NULL;
+}
+
+static int handler_marker = -1;
+
+static void on_usr1(int sig) {
+  (void)sig;
+  pthread_cancel(pthread_self());
+  handler_marker = __waffle_cancel_requested();
+}
+
+// A handler with SA_RESTART interrupts the read when it leaves a cancel
+// pending.
+static void *handler_read(void *arg) {
+  (void)arg;
+  (void)read(0, &byte, 1);
+  fail("SA_RESTART restarted a read with a cancel pending");
+  return NULL;
+}
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+static int held;
+
+static void observe_lock(void *arg) {
+  (void)arg;
+  held = pthread_mutex_trylock(&lock) == EBUSY;
+  pthread_mutex_unlock(&lock);
+}
+
+static void *cond_waiter(void *arg) {
+  (void)arg;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+  wait_for(&canceled);
+  pthread_mutex_lock(&lock);
+  pthread_cleanup_push(observe_lock, NULL);
+  pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+  for (;;) pthread_cond_wait(&cond, &lock);
+  pthread_cleanup_pop(0);
+  return NULL;
+}
+
+static sem_t sem;
+static int waiting;
+
+static void *sem_waiter(void *arg) {
+  (void)arg;
+  struct timespec at;
+  clock_gettime(CLOCK_REALTIME, &at);
+  at.tv_nsec += SEM_WAIT_NS;
+  if (at.tv_nsec >= NSEC_PER_SEC) {
+    at.tv_nsec -= NSEC_PER_SEC;
+    ++at.tv_sec;
+  }
+  set_flag(&waiting, 1);
+  (void)sem_timedwait(&sem, &at);
+  fail("sem_timedwait with a cancel did not act");
+  return NULL;
+}
+
+static void *async_self(void *arg) {
+  (void)arg;
+  pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+  pthread_cancel(pthread_self());
+  fail("asynchronous self-cancel returned");
+  return NULL;
+}
+
+static void *idle(void *arg) { return arg; }
+
+static void expect_canceled(pthread_t thread, const char *what) {
+  void *result = NULL;
+  expect(pthread_join(thread, &result) == 0, "pthread_join");
+  expect(result == PTHREAD_CANCELED, what);
+}
+
+static pthread_t start(void *(*fn)(void *)) {
+  reset_host();
+  canceled = 0;
+  waiting = 0;
+  pthread_t thread;
+  expect(pthread_create(&thread, NULL, fn, NULL) == 0, "pthread_create");
+  return thread;
+}
+
+static void cancel_after_block(pthread_t thread) {
+  wait_for(&blocked);
+  expect(pthread_cancel(thread) == 0, "pthread_cancel");
+}
+
+static void cancel_pending(pthread_t thread) {
+  expect(pthread_cancel(thread) == 0, "pthread_cancel");
+  set_flag(&canceled, 1);
+}
+
+static void interrupted_read(void) {
+  ran = 0;
+  pthread_t thread = start(blocked_read);
+  cancel_after_block(thread);
+  expect_canceled(thread, "a canceled read did not exit PTHREAD_CANCELED");
+  expect_lifo();
+  expect(installs == 1 && sends == 1, "SIGCANCEL was not installed and sent once");
+}
+
+static void entry_test(void) {
+  pthread_t thread = start(entry_read);
+  set_flag(&data_ready, 1);
+  cancel_pending(thread);
+  expect_canceled(thread, "the entry test did not act");
+  expect(host_reads == 0 && data_ready, "the entry test let the read reach the host");
+}
+
+static void disabled(void) {
+  pthread_t thread = start(disabled_read);
+  cancel_after_block(thread);
+  set_flag(&data_ready, 1);
+  expect_canceled(thread, "a disabled read was canceled");
+}
+
+static void masked(void) {
+  pthread_t thread = start(masked_read);
+  cancel_pending(thread);
+  void *result = NULL;
+  expect(pthread_join(thread, &result) == 0 && result == &byte, "a masked read exited");
+}
+
+static void committed(void) {
+  pthread_t thread = start(committed_read);
+  wait_for(&blocked);
+  mode = READ_COMMIT_FIRST;
+  expect(pthread_cancel(thread) == 0, "pthread_cancel");
+  expect_canceled(thread, "a committed read did not cancel later");
+}
+
+static void handler(void) {
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_handler = on_usr1;
+  action.sa_flags = SA_RESTART;
+  expect(sigaction(SIGUSR1, &action, NULL) == 0, "sigaction");
+  pthread_t thread = start(handler_read);
+  wait_for(&blocked);
+  expect(pthread_kill(thread, SIGUSR1) == 0, "pthread_kill");
+  expect_canceled(thread, "a handler's cancel did not interrupt the read");
+  expect(handler_marker == 0, "a handler ran inside its point's marker");
+}
+
+static void futex_points(void) {
+  held = 0;
+  pthread_t thread = start(cond_waiter);
+  cancel_pending(thread);
+  expect_canceled(thread, "pthread_cond_wait did not act");
+  expect(held, "pthread_cond_wait acted without its mutex");
+
+  expect(sem_init(&sem, 0, 0) == 0, "sem_init");
+  thread = start(sem_waiter);
+  wait_for(&waiting);
+  expect(pthread_cancel(thread) == 0, "pthread_cancel");
+  expect_canceled(thread, "sem_timedwait did not act");
+}
+
+// True when canceling `thread` sent SIGCANCEL, that is while it still runs.
+static int cancel_sends(pthread_t thread) {
+  int before = sends;
+  expect(pthread_cancel(thread) == 0, "pthread_cancel");
+  return sends != before;
+}
+
+static void self_and_exited(void) {
+  expect_canceled(start(async_self), "asynchronous self-cancel did not exit");
+
+  // An exited thread that is not yet joined takes the cancel and sends
+  // nothing.
+  pthread_t gone = start(idle);
+  struct timespec interval = {0, EXIT_POLL_NS};
+  for (int tries = 0; tries < EXIT_POLL_TRIES && cancel_sends(gone); ++tries)
+    nanosleep(&interval, NULL);
+  expect(!cancel_sends(gone), "cancel after exit reached the host");
+  expect(pthread_join(gone, NULL) == 0, "pthread_join");
+}
+
+// A continuation fork child's leader clears the request and the marker.
+static void fork_reset(void) {
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+  expect(pthread_cancel(pthread_self()) == 0, "self-cancel");
+  __waffle_cancel_mark(1);
+  __waffle_tl_atfork(-1);
+  __waffle_tl_atfork(1);
+  expect(__waffle_cancel_mark(0) == 0, "the fork reset kept the marker");
+  pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+  pthread_testcancel();
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2 || strcmp(argv[1], "cancel")) fail("unknown mode");
+  interrupted_read();
+  entry_test();
+  disabled();
+  masked();
+  committed();
+  handler();
+  futex_points();
+  self_and_exited();
+  expect(installs == 1, "SIGCANCEL was installed more than once");
+  fork_reset();
+  printf("pthread_cancel ok\n");
+  return 0;
+}

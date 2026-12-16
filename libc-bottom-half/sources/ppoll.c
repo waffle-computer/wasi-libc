@@ -5,6 +5,7 @@
 #include <wasi/api.h>
 #include <wasi/descriptor_table.h>
 #include <wasi/file_utils.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_posix.h>
 #include <wasi/report-error.h>
 
@@ -118,8 +119,10 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
   // Execute poll().
   size_t nevents;
   __wasi_event_t events[nsubscriptions];
-  __wasi_errno_t error =
-      __wasi_poll_oneoff(subscriptions, events, nsubscriptions, &nevents);
+  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR, __imported_wasi_snapshot_preview1_poll_oneoff(
+                             (int32_t)subscriptions, (int32_t)events,
+                             (int32_t)nsubscriptions, (int32_t)&nevents));
   if (error != 0) {
     // WASI's poll requires at least one subscription, or else it returns
     // `EINVAL`. Since a `poll` with nothing to wait for is valid in POSIX,
@@ -130,7 +133,7 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
     // to wait for, there would be no way for the poll to wake up. WASI
     // returns `EINVAL` in this case, but for users of `poll`, `ENOTSUP` is
     // more likely to be understood.
-    if (nsubscriptions == 0)
+    if (nsubscriptions == 0 && error != __WASI_ERRNO_INTR)
       errno = ENOTSUP;
     else
       errno = error;
@@ -697,9 +700,8 @@ static int validate_something_not_pollpri(struct pollfd *fds, size_t nfds) {
   return 0;
 }
 
-int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
-          const sigset_t *sigmask) {
-  (void)sigmask;
+static int ppoll_checked(struct pollfd *fds, nfds_t nfds,
+                         const struct timespec *timeout) {
   if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec >= 1000000000 ||
                   timeout->tv_nsec < 0)) {
     errno = EINVAL;
@@ -710,4 +712,11 @@ int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
   for (size_t i = 0; i < nfds; ++i)
     fds[i].revents = 0;
   return ppoll_impl(fds, nfds, timeout);
+}
+
+int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
+          const sigset_t *sigmask) {
+  (void)sigmask;
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer, ppoll_checked(fds, nfds, timeout));
 }

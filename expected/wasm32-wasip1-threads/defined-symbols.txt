@@ -19,9 +19,11 @@ __assert_fail
 __c_dot_utf8
 __c_dot_utf8_locale
 __c_locale
+__cancel
 __clock
 __clock_gettime
 __clock_nanosleep
+__close_nocancel
 __copy_tls
 __cos
 __cosdf
@@ -246,6 +248,8 @@ __putenv
 __qsort_r
 __rand48_step
 __randname
+__read_nocancel
+__readv_nocancel
 __reallocarray
 __register_locked_file
 __release_ptc
@@ -349,6 +353,9 @@ __waffle_abort
 __waffle_abort_link
 __waffle_at_quick_exit_lock
 __waffle_atexit_lock
+__waffle_cancel_leave
+__waffle_cancel_mark
+__waffle_cancel_requested
 __waffle_chdir_hook
 __waffle_chmod
 __waffle_clock_nanosleep_hook
@@ -401,6 +408,7 @@ __waffle_path_truncate_hook
 __waffle_poll_fd_state_hook
 __waffle_preopens_lock
 __waffle_proc_tty_hooks_link
+__waffle_pthread_cancel_send
 __waffle_pthread_kill_atfork
 __waffle_raise_main
 __waffle_raise_on_thread
@@ -500,6 +508,7 @@ __wasilibc_find_relpath
 __wasilibc_find_relpath_alloc
 __wasilibc_futex_wait
 __wasilibc_futex_wait_atomic_wait
+__wasilibc_futex_wait_cp
 __wasilibc_futex_wait_maybe_busy
 __wasilibc_futex_wake
 __wasilibc_get_environ
@@ -550,6 +559,7 @@ __wcsftime_l
 __wcsxfrm_l
 __wctrans_l
 __wctype_l
+__writev_nocancel
 __xpg_basename
 __xpg_strerror_r
 __year_to_secs

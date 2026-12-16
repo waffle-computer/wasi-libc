@@ -13,21 +13,23 @@
 #include <common/errors.h>
 #endif
 
+#ifdef __wasip1__
+#include <wasi/waffle_cancel.h>
+#endif
+
 #ifdef __wasip3__
 #include <wasi/wasip3_block.h>
 #endif
 
-ssize_t pwrite(int fildes, const void *buf, size_t nbyte, off_t offset) {
-  if (offset < 0) {
-    errno = EINVAL;
-    return -1;
-  }
-
 #if defined(__wasip1__)
+static ssize_t pwrite_point(int fildes, const void *buf, size_t nbyte,
+                            off_t offset) {
   __wasi_ciovec_t iov = {.buf = buf, .buf_len = nbyte};
   size_t bytes_written;
-  __wasi_errno_t error =
-      __wasi_fd_pwrite(fildes, &iov, 1, offset, &bytes_written);
+  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR,
+      __imported_wasi_snapshot_preview1_fd_pwrite(
+          fildes, (int32_t)&iov, 1, offset, (int32_t)&bytes_written));
   if (error != 0) {
     __wasi_fdstat_t fds;
     if (error == ENOTCAPABLE && __wasi_fd_fdstat_get(fildes, &fds) == 0) {
@@ -42,6 +44,19 @@ ssize_t pwrite(int fildes, const void *buf, size_t nbyte, off_t offset) {
     return -1;
   }
   return bytes_written;
+}
+#endif
+
+ssize_t pwrite(int fildes, const void *buf, size_t nbyte, off_t offset) {
+  if (offset < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+#if defined(__wasip1__)
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(
+      outer, pwrite_point(fildes, buf, nbyte, offset));
 #elif defined(__wasip2__)
   // Translate the file descriptor to an internal handle
   filesystem_borrow_descriptor_t file_handle;

@@ -21,6 +21,7 @@ __c_locale
 __clock
 __clock_gettime
 __clock_nanosleep
+__close_nocancel
 __cos
 __cosdf
 __cosl
@@ -233,6 +234,8 @@ __putenv
 __qsort_r
 __rand48_step
 __randname
+__read_nocancel
+__readv_nocancel
 __reallocarray
 __register_locked_file
 __release_ptc
@@ -509,6 +512,7 @@ __wcsftime_l
 __wcsxfrm_l
 __wctrans_l
 __wctype_l
+__writev_nocancel
 __xpg_basename
 __xpg_strerror_r
 __year_to_secs

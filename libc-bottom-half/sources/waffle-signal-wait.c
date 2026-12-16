@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_posix.h>
 #include <wasi/waffle_reserved_signals.h>
@@ -70,9 +71,9 @@ static int pack_timeout(const struct timespec *timeout,
   return 0;
 }
 
-int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info,
-                 const struct timespec *restrict timeout) {
-  keep_abort_linked();
+static int sigtimedwait_point(const sigset_t *restrict set,
+                              siginfo_t *restrict info,
+                              const struct timespec *restrict timeout) {
   if (!set) {
     errno = EFAULT;
     return -1;
@@ -85,14 +86,27 @@ int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info,
   struct waffle_raw_siginfo raw_info;
   memset(&raw_info, 0, sizeof raw_info);
 
-  int32_t rc = check_fork_landing(__waffle_runtime_sigtimedwait(
-      &bits, &signo, info ? &raw_info : NULL, timeout ? &raw_ts : NULL));
+  struct waffle_raw_siginfo *out_info = info ? &raw_info : NULL;
+  const struct waffle_raw_timespec *out_timeout = timeout ? &raw_ts : NULL;
+  int32_t rc = WAFFLE_CANCEL_WINDOW(
+      -EINTR,
+      __waffle_runtime_sigtimedwait(&bits, &signo, out_info, out_timeout));
+  rc = check_fork_landing(rc);
   if (rc != 0) {
     errno = rc < 0 ? -rc : ENOSYS;
     return -1;
   }
   if (info) __waffle_siginfo_from_raw(info, (int)signo, &raw_info);
   return (int)signo;
+}
+
+// sigwait and sigwaitinfo are points through this one.
+int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info,
+                 const struct timespec *restrict timeout) {
+  keep_abort_linked();
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      sigtimedwait_point(set, info, timeout));
 }
 
 int sigwaitinfo(const sigset_t *restrict set, siginfo_t *restrict info) {

@@ -34,7 +34,7 @@ FILE *tmpfile(void)
 		if (fd >= 0) {
 			unlink(s);
 			f = __fdopen(fd, "w+");
-			if (!f) close(fd);
+			if (!f) __close_nocancel(fd);
 			return f;
 		}
 #endif

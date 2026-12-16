@@ -675,8 +675,10 @@ else()
   )
 endif()
 
-# These musl callers share the profile hooks and reserved signals declared by the bottom half.
+# These musl callers share the profile hooks, reserved signals and cancellation hooks declared by
+# the bottom half.
 set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
+  musl/src/thread/common/pthread_cancel.c
   musl/src/thread/wasi-threads/pthread_kill.c
   PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../libc-bottom-half/headers/private")
 
