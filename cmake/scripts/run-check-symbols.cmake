@@ -115,7 +115,7 @@ foreach(header IN LISTS headers)
       # setjmp.h is excluded because it requires a different compiler option
       header MATCHES "^(setjmp|signal).h$" OR
       # Ignore some headers that require extra options for example.
-      header MATCHES "/(mman|times|signal|resource|descriptor_table).h$")
+      header MATCHES "/(mman|times|signal|descriptor_table).h$")
     continue()
   endif()
   file(APPEND ${out_include_all} "#include <${header}>\n")

@@ -18,6 +18,12 @@
 #define O_EXEC (0x02000000)
 #define O_RDONLY (0x04000000)
 #define O_SEARCH (0x08000000)
+/*
+ * O_PATH names an inode without opening it. It takes O_SEARCH's bit, and
+ * O_SEARCH and O_EXEC open path-only too, as in musl on Linux, where all three
+ * are O_PATH. Only O_DIRECTORY, O_NOFOLLOW and O_CLOEXEC keep their meaning.
+ */
+#define O_PATH O_SEARCH
 #define O_WRONLY (0x10000000)
 
 /*

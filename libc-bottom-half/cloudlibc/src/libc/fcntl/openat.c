@@ -38,6 +38,57 @@ static_assert(O_TRUNC >> 12 == __WASI_OFLAGS_TRUNC, "Value mismatch");
 static int openat_p1(int fd, const char *path, int oflag, bool with_mode,
                      mode_t mode);
 
+// Waffle: O_PATH shares O_SEARCH's bit, and O_EXEC opens path-only as well, as
+// all three are O_PATH in musl on Linux. A path-only open keeps only these
+// flags, as Linux's O_PATH_FLAGS does, before any other flag is looked at.
+#define PATH_ONLY_OFLAGS (O_PATH | O_EXEC)
+#define PATH_ONLY_KEPT (O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+
+// The flags Preview 1 defines. Its oflags sit 12 bits up in a libc open flag,
+// and Waffle's private path_open_mode bits sit right above them, so only these
+// may reach the host.
+#define PREVIEW1_FDFLAGS                                                       \
+  (__WASI_FDFLAGS_APPEND | __WASI_FDFLAGS_DSYNC | __WASI_FDFLAGS_NONBLOCK |    \
+   __WASI_FDFLAGS_RSYNC | __WASI_FDFLAGS_SYNC)
+#define PREVIEW1_OFLAGS                                                        \
+  (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_DIRECTORY | __WASI_OFLAGS_EXCL |        \
+   __WASI_OFLAGS_TRUNC)
+#define PREVIEW1_OFLAGS_SHIFT 12
+#define WAFFLE_PRIVATE_OFLAGS                                                  \
+  (__WAFFLE_OFLAGS_NOCTTY | __WAFFLE_OFLAGS_WRITE | __WAFFLE_OFLAGS_CLOEXEC |  \
+   __WAFFLE_OFLAGS_PATH)
+static_assert((PREVIEW1_OFLAGS & WAFFLE_PRIVATE_OFLAGS) == 0,
+              "Waffle's private oflags overlap Preview 1's");
+
+// Every flag libc defines. Linux ignores unknown open flags, but here they
+// would reach the host as Preview 1 or Waffle bits, so they fail with EINVAL.
+#define KNOWN_OPEN_FLAGS                                                       \
+  (PREVIEW1_FDFLAGS | (PREVIEW1_OFLAGS << PREVIEW1_OFLAGS_SHIFT) |             \
+   O_NOFOLLOW | O_EXEC | O_RDONLY | O_SEARCH | O_WRONLY | O_CLOEXEC |          \
+   O_NOCTTY)
+
+// Add the rights an access mode grants to `max`. Linux's O_RDONLY is 0, and
+// code written for it passes no access mode bits at all for a read-only open,
+// so access mode 0 is O_RDONLY.
+static bool add_access_rights(int oflag, __wasi_rights_t *max) {
+  int access = oflag & O_ACCMODE;
+  if (access == 0)
+    access = O_RDONLY;
+  switch (access) {
+    case O_RDONLY:
+    case O_RDWR:
+    case O_WRONLY:
+      if ((access & O_RDONLY) != 0)
+        *max |= __WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_READDIR;
+      if ((access & O_WRONLY) != 0)
+        *max |= __WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_WRITE |
+                __WASI_RIGHTS_FD_ALLOCATE | __WASI_RIGHTS_FD_FILESTAT_SET_SIZE;
+      return true;
+    default:
+      return false;
+  }
+}
+
 int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
   return openat_p1(fd, path, oflag, false, 0);
 }
@@ -51,41 +102,31 @@ int __waffle_nocwd_openat_mode(int fd, const char *path, int oflag,
 
 static int openat_p1(int fd, const char *path, int oflag, bool with_mode,
                      mode_t mode) {
+  bool path_only = (oflag & PATH_ONLY_OFLAGS) != 0;
+  if (path_only) {
+    oflag &= PATH_ONLY_KEPT;
+    with_mode = false;
+    mode = 0;
+  }
+  if ((oflag & ~KNOWN_OPEN_FLAGS) != 0) {
+    errno = EINVAL;
+    return -1;
+  }
 #else
 int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
 #endif
 #if defined(__wasip1__)
   // Compute rights corresponding with the access modes provided.
   // Attempt to obtain all rights, except the ones that contradict the
-  // access mode provided to openat().
+  // access mode provided to openat(). A path-only open asks for none of the
+  // data rights.
   __wasi_rights_t max =
       ~(__WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_READ |
         __WASI_RIGHTS_FD_WRITE | __WASI_RIGHTS_FD_ALLOCATE |
         __WASI_RIGHTS_FD_READDIR | __WASI_RIGHTS_FD_FILESTAT_SET_SIZE);
-  // Linux's O_RDONLY is 0, and code written for it passes no access mode
-  // bits at all for a read-only open. Treat access mode 0 as O_RDONLY.
-  if ((oflag & O_ACCMODE) == 0)
-    oflag |= O_RDONLY;
-  switch (oflag & O_ACCMODE) {
-    case O_RDONLY:
-    case O_RDWR:
-    case O_WRONLY:
-      if ((oflag & O_RDONLY) != 0) {
-        max |= __WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_READDIR;
-      }
-      if ((oflag & O_WRONLY) != 0) {
-        max |= __WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_WRITE |
-               __WASI_RIGHTS_FD_ALLOCATE |
-               __WASI_RIGHTS_FD_FILESTAT_SET_SIZE;
-      }
-      break;
-    case O_EXEC:
-      break;
-    case O_SEARCH:
-      break;
-    default:
-      errno = EINVAL;
-      return -1;
+  if (!path_only && !add_access_rights(oflag, &max)) {
+    errno = EINVAL;
+    return -1;
   }
 
   // Ensure that we can actually obtain the minimal rights needed.
@@ -102,11 +143,12 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
     lookup_flags |= __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW;
 
   // Open file with appropriate rights.
-  __wasi_fdflags_t fs_flags = oflag & 0xfff;
+  __wasi_fdflags_t fs_flags = oflag & PREVIEW1_FDFLAGS;
   __wasi_rights_t fs_rights_base = max & fsb_cur.fs_rights_inheriting;
   __wasi_rights_t fs_rights_inheriting = fsb_cur.fs_rights_inheriting;
   __wasi_fd_t newfd;
-  __wasi_oflags_t base_oflags = (__wasi_oflags_t)((oflag >> 12) & 0xfff);
+  __wasi_oflags_t base_oflags =
+      (__wasi_oflags_t)((oflag >> PREVIEW1_OFLAGS_SHIFT) & PREVIEW1_OFLAGS);
   // A sibling can spawn before another import sets FD_CLOEXEC. Request
   // the flag at installation, including on a read-only open.
   bool cloexec = (oflag & O_CLOEXEC) != 0;
@@ -117,10 +159,12 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
   __wasi_oflags_t hook_oflags =
       base_oflags | (want_noctty ? __WAFFLE_OFLAGS_NOCTTY : 0) |
       (want_write ? __WAFFLE_OFLAGS_WRITE : 0) |
-      (cloexec ? __WAFFLE_OFLAGS_CLOEXEC : 0);
+      (cloexec ? __WAFFLE_OFLAGS_CLOEXEC : 0) |
+      (path_only ? __WAFFLE_OFLAGS_PATH : 0);
   // Once the hook runs, the host's errno is final, ENOSYS included: a plain
-  // Preview 1 open after a refusal could open a directory for writing.
-  if ((with_mode || want_noctty || want_write || cloexec) &&
+  // Preview 1 open after a refusal could open a directory for writing. Without
+  // the hook, a path-only open is a Preview 1 open without data rights.
+  if ((path_only || with_mode || want_noctty || want_write || cloexec) &&
       __waffle_path_open_hook)
     error = __waffle_path_open_hook(fd, lookup_flags, path, hook_oflags,
                                     fs_rights_base, fs_rights_inheriting,

@@ -118,14 +118,6 @@ int fchmodat(int dirfd, const char *pathname, mode_t mode, int flags) {
   return __waffle_nocwd_fchmodat(dirfd, pathname, mode, flags);
 }
 
-DIR *opendirat(int dirfd, const char *path) {
-  if (dirfd == AT_FDCWD || path[0] == '/') {
-    return opendir(path);
-  }
-
-  return __wasilibc_nocwd_opendirat(dirfd, path);
-}
-
 int scandirat(int dirfd, const char *dirp, struct dirent ***namelist,
               int (*filter)(const struct dirent *),
               int (*compar)(const struct dirent **, const struct dirent **)) {
