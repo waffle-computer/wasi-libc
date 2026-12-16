@@ -12,23 +12,12 @@
 #include <string.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_posix.h>
+#include <wasi/waffle_siginfo_decode.h>
 
 #define WAFFLE_IMPORT(name) \
   __attribute__((__import_module__("runtime_proc"), __import_name__(#name)))
 
 #define NSEC_PER_SEC 1000000000L
-
-struct waffle_raw_siginfo {
-  int32_t code;
-  int32_t pid;
-  int32_t status;
-  uint32_t val_lo;
-  uint32_t val_hi;
-  int32_t overrun;
-};
-
-_Static_assert(sizeof(struct waffle_raw_siginfo) == 24,
-               "waffle_raw_siginfo must be 24 bytes");
 
 struct waffle_raw_timespec {
   int64_t tv_sec;
@@ -38,8 +27,6 @@ struct waffle_raw_timespec {
 
 _Static_assert(sizeof(struct waffle_raw_timespec) == 16,
                "waffle_raw_timespec must be 16 bytes");
-_Static_assert(sizeof(union sigval) == 4,
-               "wasm32 union sigval must be 4 bytes");
 
 WAFFLE_IMPORT(sigtimedwait)
 int32_t __waffle_runtime_sigtimedwait(
@@ -82,25 +69,6 @@ static int pack_timeout(const struct timespec *timeout,
   return 0;
 }
 
-static void populate_siginfo(siginfo_t *info, int signo,
-                             const struct waffle_raw_siginfo *raw) {
-  memset(info, 0, sizeof *info);
-  info->si_signo = signo;
-  info->si_code = raw->code;
-  if (raw->code == SI_TIMER) {
-    info->si_timerid = raw->pid;
-    info->si_overrun = raw->overrun;
-    info->si_int = (int)raw->val_lo;
-    return;
-  }
-  info->si_pid = raw->pid;
-  if (raw->code == SI_QUEUE) {
-    info->si_int = (int)raw->val_lo;
-    return;
-  }
-  info->si_status = raw->status;
-}
-
 int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info,
                  const struct timespec *restrict timeout) {
   keep_abort_linked();
@@ -122,7 +90,7 @@ int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info,
     errno = rc < 0 ? -rc : ENOSYS;
     return -1;
   }
-  if (info) populate_siginfo(info, (int)signo, &raw_info);
+  if (info) __waffle_siginfo_from_raw(info, (int)signo, &raw_info);
   return (int)signo;
 }
 
