@@ -1918,6 +1918,7 @@ source "$repo_root/scripts/pthread-names.sh"
 source "$repo_root/scripts/tmpfile.sh"
 source "$repo_root/scripts/c11-threads.sh"
 source "$repo_root/scripts/rt-signals.sh"
+source "$repo_root/scripts/open-path.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
 # Linking the process profile alone must not add this import.
