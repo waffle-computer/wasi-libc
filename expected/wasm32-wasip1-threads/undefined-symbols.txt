@@ -122,6 +122,7 @@ __waffle_rp_signalfd
 __waffle_rp_spawn
 __waffle_rp_start_status
 __waffle_rp_thread_id
+__waffle_rp_thread_id_of
 __waffle_rp_timer_create
 __waffle_rp_timer_delete
 __waffle_rp_timer_getoverrun
@@ -142,6 +143,7 @@ __waffle_runtime_fs_fd_add_seals
 __waffle_runtime_fs_fd_filestat_ext
 __waffle_runtime_fs_fd_filestat_set_mode
 __waffle_runtime_fs_fd_get_seals
+__waffle_runtime_fs_fd_statfs
 __waffle_runtime_fs_getcwd
 __waffle_runtime_fs_memfd_create
 __waffle_runtime_fs_mmap_shared_attach
@@ -153,8 +155,10 @@ __waffle_runtime_fs_path_filestat_ext
 __waffle_runtime_fs_path_filestat_set_mode
 __waffle_runtime_fs_path_mkfifo
 __waffle_runtime_fs_path_open_mode
+__waffle_runtime_fs_path_statfs
 __waffle_runtime_fs_path_truncate
 __waffle_runtime_fs_sync
+__waffle_runtime_fs_sysinfo
 __waffle_runtime_fs_umask
 __waffle_runtime_fs_uname_release
 __waffle_runtime_signal
@@ -163,7 +167,6 @@ __waffle_runtime_signal_pending
 __waffle_runtime_sigqueue
 __waffle_runtime_sigsuspend
 __waffle_runtime_sigtimedwait
-__waffle_thread_id_of
 __wafflify_suspend
 __wasm_call_ctors
 __wasm_longjmp
