@@ -60,7 +60,8 @@ static int send_signal(pthread_t t, int sig)
 	int defer = __waffle_signal_defer_enter && __waffle_signal_defer_exit;
 	if (defer) __waffle_signal_defer_enter();
 	WEAK_LOCK(t->killlock);
-	int tid = t->tid;
+	/* pthread_create stores tid from both threads without killlock. */
+	int tid = __atomic_load_n(&t->tid, __ATOMIC_RELAXED);
 	int r = tid ? -__waffle_thread_kill_hook(owner_local(t, tid), sig) : 0;
 	WEAK_UNLOCK(t->killlock);
 	if (defer) __waffle_signal_defer_exit();
@@ -80,7 +81,8 @@ int pthread_kill(pthread_t t, int sig)
 hidden int __waffle_raise_on_thread(int sig)
 {
 	pthread_t self = __pthread_self();
-	if (owner_local(self, self->tid) == OWNER_MAIN_THREAD)
+	int tid = __atomic_load_n(&self->tid, __ATOMIC_RELAXED);
+	if (owner_local(self, tid) == OWNER_MAIN_THREAD)
 		return WAFFLE_RAISE_MAIN_THREAD;
 	return send_signal(self, sig);
 }

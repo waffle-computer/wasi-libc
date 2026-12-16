@@ -1,13 +1,14 @@
 // pthread_kill, raise on a secondary thread and the reserved signals 32 to 34.
 //
 // "reserved" runs on both targets: signal sets refuse and never hold 32 to
-// 34, and on wasm32-wasip1 sigaction and raise refuse them before reaching
-// the host. On the threads target "stock" checks that libc.a alone fails
-// with ENOSYS, and with -DRECORD_HOOKS, which defines the hooks
-// waffle-process.o and sigaction provide, "hooks" checks which thread number
-// and signal reach runtime_proc.thread_kill and that the kill-lock section is
-// signal-critical. Wasmtime's wasi-threads mode cannot stub host imports, so
-// the threads guests import nothing from runtime_proc.
+// 34. On wasm32-wasip1 sigaction and raise also refuse them before reaching
+// the host, and an action's recorded sa_mask never holds them. On the threads
+// target "stock" checks that libc.a alone fails with ENOSYS, and with
+// -DRECORD_HOOKS, which defines the hooks waffle-process.o and sigaction
+// provide, "hooks" checks which thread number and signal reach
+// runtime_proc.thread_kill and that the kill-lock section is signal-critical.
+// Wasmtime's wasi-threads mode cannot stub host imports, so the threads guests
+// import nothing from runtime_proc.
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -38,6 +39,29 @@ static void expect(int condition, const char *what) {
 }
 
 #ifndef _REENTRANT
+// Stands in for runtime_proc.signal, which stock Wasmtime does not provide:
+// every request succeeds, so sigaction records the action it is given.
+int __waffle_runtime_signal(int signal, int mode) {
+  (void)signal;
+  (void)mode;
+  return 0;
+}
+
+static void ignore_signal(int sig) { (void)sig; }
+
+// An action installed with every sa_mask bit set reads back without 32 to 34.
+static void reserved_action_mask(void) {
+  struct sigaction action, old;
+  memset(&action, 0, sizeof action);
+  memset(&action.sa_mask, 0xff, sizeof action.sa_mask);
+  action.sa_handler = ignore_signal;
+  expect(sigaction(SIGUSR1, &action, NULL) == 0, "sigaction refused a full sa_mask");
+  expect(sigaction(SIGUSR1, NULL, &old) == 0, "sigaction query failed");
+  for (int sig = RESERVED_FIRST; sig <= RESERVED_LAST; ++sig)
+    expect(!sigismember(&old.sa_mask, sig), "sigaction returned a reserved signal in sa_mask");
+  expect(sigismember(&old.sa_mask, FIRST_REALTIME) == 1, "sigaction dropped SIGRTMIN from sa_mask");
+}
+
 static void reserved_calls(int sig) {
   errno = 0;
   expect(sigaction(sig, NULL, NULL) == -1 && errno == EINVAL,
@@ -63,6 +87,9 @@ static void reserved(void) {
   expect(sigismember(&set, FIRST_REALTIME) == 1, "sigfillset lacks SIGRTMIN");
   expect(sigaddset(&set, FIRST_REALTIME) == 0, "sigaddset refused SIGRTMIN");
   expect(SIGRTMIN == FIRST_REALTIME, "SIGRTMIN is not 35");
+#ifndef _REENTRANT
+  reserved_action_mask();
+#endif
 }
 
 #ifdef RECORD_HOOKS

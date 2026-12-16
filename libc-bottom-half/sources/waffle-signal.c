@@ -201,7 +201,13 @@ static int query_old_action_locked(int sig, struct sigaction *out) {
   return 0;
 }
 
-static int apply_sigaction_locked(int sig, const struct sigaction *sa) {
+// The recorded action keeps no reserved signal in sa_mask, so a later query
+// returns the mask the kernel applies.
+static int apply_sigaction_locked(int sig, const struct sigaction *requested) {
+  struct sigaction normalized = *requested;
+  __waffle_store_application_sigset(
+      &normalized.sa_mask, __waffle_application_sigset(&requested->sa_mask));
+  const struct sigaction *sa = &normalized;
   struct sigaction prev_act = actions[sig];
   uint8_t prev_set = action_set[sig];
   int mode = kernel_mode(sa->sa_handler);
