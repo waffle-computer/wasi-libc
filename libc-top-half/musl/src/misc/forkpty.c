@@ -27,7 +27,7 @@ int forkpty(int *pm, char *name, const struct termios *tio, const struct winsize
 	sigset_t set, oldset;
 
 #ifndef __wasilibc_unmodified_upstream
-	if (!fork) {
+	if (!fork || !waitpid) {
 		errno = ENOSYS;
 		return -1;
 	}

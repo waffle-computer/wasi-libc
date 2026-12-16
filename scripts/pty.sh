@@ -5,8 +5,8 @@
 #   file as the descriptor;
 # - forkpty and daemon are declared only with -D_WAFFLE_CONTINUATION_FORK. They are libc.a members
 #   that reach fork, setsid and waitpid weakly: the continuation profile links the real calls, a
-#   stock link fails with ENOSYS before any side effect, and a fork() program that never calls them
-#   extracts neither them nor what they call.
+#   stock link fails with ENOSYS before any side effect, a failing fork() leaves daemon()'s caller
+#   untouched, and a fork() program that never calls them extracts neither them nor what they call.
 check_pty() {
   local compile=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror)
   local cc=("${compile[@]}" -Wl,--fatal-warnings -Wl,--max-memory=268435456)
@@ -86,6 +86,21 @@ EOF
       exit 1
     fi
     diff -u <(echo 'pty stock ok') "$work/pty-stock.out"
+  fi
+
+  # A fork() that fails leaves daemon()'s caller untouched, and forkpty() without waitpid()
+  # fails before it opens a terminal.
+  "${cc[@]}" -I"$repo_root/libc-bottom-half/headers/private" "$repo_root/scripts/pty-fork-fail.c" \
+    -o "$work/pty-fork-fail.wasm"
+  if [[ -n ${WASMTIME:-} ]]; then
+    mkdir "$work/pty-fork-fail-dir"
+    if ! "${engine[@]}" -W unknown-imports-trap=y --dir "$work/pty-fork-fail-dir::/work" \
+      "$work/pty-fork-fail.wasm" > "$work/pty-fork-fail.out"; then
+      cat "$work/pty-fork-fail.out" >&2
+      echo "FAIL: the failing-fork forkpty and daemon guest failed" >&2
+      exit 1
+    fi
+    diff -u <(echo 'pty fork-fail ok') "$work/pty-fork-fail.out"
   fi
 
   # Linking the continuation object without calling them extracts neither, nor what they call.
