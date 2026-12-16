@@ -156,6 +156,8 @@ __lgammaf_r
 __lgammal_r
 __libc
 __libc_calloc
+__libc_current_sigrtmax
+__libc_current_sigrtmin
 __libc_free
 __libc_malloc
 __loc_is_allocated
@@ -1527,6 +1529,7 @@ significand
 significandf
 sigpending
 sigprocmask
+sigqueue
 sigsuspend
 sigtimedwait
 sigwait
@@ -1618,6 +1621,7 @@ swscanf
 symlink
 symlinkat
 sync
+syscall
 sysconf
 syslog
 tan

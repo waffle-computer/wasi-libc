@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <wasi/waffle_fork.h>
+#include <wasi/waffle_siginfo_decode.h>
 #include <wasi/waffle_signal_modes.h>
 
 #define WAFFLE_IMPORT(name) \
@@ -24,18 +25,6 @@
 #define RP_DISPATCH_NONE 0
 #define RP_DISPATCH_RAN 1
 #define RP_DISPATCH_SA_RESTART 2
-
-struct waffle_raw_siginfo {
-  int32_t code;
-  int32_t pid;
-  int32_t status;
-  uint32_t val_lo;
-  uint32_t val_hi;
-  int32_t overrun;
-};
-
-_Static_assert(sizeof(struct waffle_raw_siginfo) == 24,
-               "waffle_raw_siginfo must be 24 bytes");
 
 WAFFLE_IMPORT(signal) int __waffle_runtime_signal(int signal, int mode);
 WAFFLE_IMPORT(signal_mask)
@@ -194,17 +183,7 @@ __waffle_signal_dispatch_impl(void) {
 
   if (local_act.sa_flags & SA_SIGINFO) {
     siginfo_t info;
-    memset(&info, 0, sizeof info);
-    info.si_signo = sig;
-    info.si_code = raw.code;
-    if (raw.code == SI_TIMER) {
-      info.si_timerid = raw.pid;
-      info.si_overrun = raw.overrun;
-      info.si_int = (int)raw.val_lo;
-    } else {
-      info.si_pid = raw.pid;
-      info.si_status = raw.status;
-    }
+    __waffle_siginfo_from_raw(&info, sig, &raw);
     local_act.sa_sigaction(sig, &info, NULL);
   } else {
     local_act.sa_handler(sig);

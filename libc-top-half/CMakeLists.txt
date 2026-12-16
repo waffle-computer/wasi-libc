@@ -487,8 +487,10 @@ list(REMOVE_ITEM globbed_sources
 list(APPEND top_half_sources ${globbed_sources})
 
 # musl's signal sets, adapted to reserve only signals 32 and 33, and the calls built on Waffle's
-# sigaction and sigprocmask, unchanged from musl.
+# sigaction and sigprocmask, unchanged from musl. SIGRTMIN and SIGRTMAX are musl's 35 and 64.
+# syscall fails every number with ENOSYS.
 list(APPEND top_half_sources
+  musl/src/misc/syscall.c
   musl/src/signal/psignal.c
   musl/src/signal/sigaddset.c
   musl/src/signal/sigdelset.c
@@ -497,6 +499,8 @@ list(APPEND top_half_sources
   musl/src/signal/sigismember.c
   musl/src/signal/signal.c
   musl/src/signal/sigprocmask.c
+  musl/src/signal/sigrtmax.c
+  musl/src/signal/sigrtmin.c
   musl/src/process/posix_spawnattr_destroy.c
   musl/src/process/posix_spawnattr_getflags.c
   musl/src/process/posix_spawnattr_getpgroup.c

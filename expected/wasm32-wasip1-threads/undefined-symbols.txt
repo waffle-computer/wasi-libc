@@ -160,6 +160,7 @@ __waffle_runtime_fs_uname_release
 __waffle_runtime_signal
 __waffle_runtime_signal_mask
 __waffle_runtime_signal_pending
+__waffle_runtime_sigqueue
 __waffle_runtime_sigsuspend
 __waffle_runtime_sigtimedwait
 __waffle_thread_id_of
