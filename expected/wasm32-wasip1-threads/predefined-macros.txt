@@ -18,6 +18,7 @@
 #define ABMON_8 0x20015
 #define ABMON_9 0x20016
 #define ABORT 238
+#define ACCOUNTING 9
 #define ACK 04
 #define ADD ns_uop_add
 #define ADJ_ESTERROR 0x0008
@@ -47,6 +48,7 @@
 #define AI_V4MAPPED 0x08
 #define ALT_DIGITS 0x2002F
 #define AM_STR 0x20026
+#define ANON_INODE_FS_MAGIC 0x09041934
 #define ANYMARK 0x01
 #define AO 245
 #define AREGTYPE '\0'
@@ -108,17 +110,34 @@
 #define B9600 0000015
 #define BIG_ENDIAN __BIG_ENDIAN
 #define BITSPERBYTE CHAR_BIT
+#define BLKBSZGET _IOR(0x12,112,size_t)
+#define BLKBSZSET _IOW(0x12,113,size_t)
+#define BLKFLSBUF _IO(0x12, 97)
+#define BLKFRAGET _IO(0x12,101)
+#define BLKFRASET _IO(0x12,100)
+#define BLKGETSIZE _IO(0x12, 96)
+#define BLKGETSIZE64 _IOR(0x12,114,size_t)
+#define BLKRAGET _IO(0x12, 99)
+#define BLKRASET _IO(0x12, 98)
+#define BLKROGET _IO(0x12, 94)
+#define BLKROSET _IO(0x12, 93)
+#define BLKRRPART _IO(0x12, 95)
+#define BLKSECTGET _IO(0x12,103)
+#define BLKSECTSET _IO(0x12,102)
+#define BLKSSZGET _IO(0x12,104)
 #define BLKTYPE '4'
 #define BLK_BYTECOUNT 2
 #define BLK_EOF 0x40
 #define BLK_EOR 0x80
 #define BLK_ERRORS 0x20
 #define BLK_RESTART 0x10
+#define BOOT_TIME 2
 #define BREAK 243
 #define BRKINT 0000002
 #define BS0 0000000
 #define BS1 0020000
 #define BSDLY 0020000
+#define BTRFS_SUPER_MAGIC 0x9123683E
 #define BUFSIZ 1024
 #define BUS_ADRALN 1
 #define BUS_ADRERR 2
@@ -245,9 +264,11 @@
 #define DBL_MIN_10_EXP (-307)
 #define DBL_MIN_EXP (-1021)
 #define DBL_TRUE_MIN 4.94065645841246544177e-324
+#define DEAD_PROCESS 8
 #define DECIMAL_DIG 36
 #define DELAYTIMER_MAX 0x7fffffff
 #define DELETE ns_uop_delete
+#define DEVPTS_SUPER_MAGIC 0x1cd1
 #define DEV_BSIZE 512
 #define DIRTYPE '5'
 #define DM 242
@@ -335,6 +356,7 @@
 #define ELOOP 32
 #define EMFILE 33
 #define EMLINK 34
+#define EMPTY 0
 #define EMSGSIZE 35
 #define EMULTIHOP 36
 #define ENAMETOOLONG 37
@@ -436,6 +458,9 @@
 #define EXDEV 75
 #define EXIT_FAILURE 1
 #define EXIT_SUCCESS 0
+#define EXT2_SUPER_MAGIC 0xEF53
+#define EXT3_SUPER_MAGIC 0xEF53
+#define EXT4_SUPER_MAGIC 0xEF53
 #define EXTA 0000016
 #define EXTB 0000017
 #define EXTPROC 0200000
@@ -818,6 +843,7 @@
 #define INET6_ADDRSTRLEN 46
 #define INET_ADDRSTRLEN 16
 #define INFINITY 1e5000f
+#define INIT_PROCESS 5
 #define INLCR 0000100
 #define INPCK 0000020
 #define INT16SZ NS_INT16SZ
@@ -1212,6 +1238,7 @@
 #define LOCK_NB 4
 #define LOCK_SH 1
 #define LOCK_UN 8
+#define LOGIN_PROCESS 6
 #define LOG_ALERT 1
 #define LOG_AUTH (4<<3)
 #define LOG_AUTHPRIV (10<<3)
@@ -1331,6 +1358,9 @@
 #define MM_SOFT 2
 #define MM_UTIL 16
 #define MM_WARNING 3
+#define MNT_DETACH 2
+#define MNT_EXPIRE 4
+#define MNT_FORCE 1
 #define MODE_ACK 0x04
 #define MODE_B 2
 #define MODE_C 3
@@ -1380,6 +1410,39 @@
 #define MSG_PEEK __WASI_RIFLAGS_RECV_PEEK
 #define MSG_TRUNC 0x0020
 #define MSG_WAITALL __WASI_RIFLAGS_RECV_WAITALL
+#define MS_ACTIVE (1<<30)
+#define MS_BIND 4096
+#define MS_BORN (1<<29)
+#define MS_DIRSYNC 128
+#define MS_I_VERSION (1<<23)
+#define MS_KERNMOUNT (1<<22)
+#define MS_LAZYTIME (1<<25)
+#define MS_MANDLOCK 64
+#define MS_MGC_MSK 0xffff0000
+#define MS_MGC_VAL 0xc0ed0000
+#define MS_MOVE 8192
+#define MS_NOATIME 1024
+#define MS_NODEV 4
+#define MS_NODIRATIME 2048
+#define MS_NOEXEC 8
+#define MS_NOREMOTELOCK (1<<27)
+#define MS_NOSEC (1<<28)
+#define MS_NOSUID 2
+#define MS_NOSYMFOLLOW 256
+#define MS_NOUSER (1U<<31)
+#define MS_POSIXACL (1<<16)
+#define MS_PRIVATE (1<<18)
+#define MS_RDONLY 1
+#define MS_REC 16384
+#define MS_RELATIME (1<<21)
+#define MS_REMOUNT 32
+#define MS_RMT_MASK (MS_RDONLY|MS_SYNCHRONOUS|MS_MANDLOCK|MS_I_VERSION|MS_LAZYTIME)
+#define MS_SHARED (1<<20)
+#define MS_SILENT 32768
+#define MS_SLAVE (1<<19)
+#define MS_STRICTATIME (1<<24)
+#define MS_SYNCHRONOUS 16
+#define MS_UNBINDABLE (1<<17)
 #define MUXID_ALL (-1)
 #define M_1_PI 0.31830988618379067154
 #define M_2_PI 0.63661977236758134308
@@ -1423,6 +1486,7 @@
 #define ND_ROUTER_SOLICIT 133
 #define NEW_ENV_VALUE 1
 #define NEW_ENV_VAR 0
+#define NEW_TIME 3
 #define NGROUPS 32
 #define NGROUPS_MAX 32
 #define NI_DGRAM 0x10
@@ -1558,6 +1622,7 @@
 #define OLCUC 0000002
 #define OLD_ENV_VALUE 0
 #define OLD_ENV_VAR 1
+#define OLD_TIME 4
 #define ONCE_FLAG_INIT 0
 #define ONLCR 0000004
 #define ONLRET 0000040
@@ -1630,6 +1695,7 @@
 #define PF_LOCAL PF_UNIX
 #define PF_UNIX 3
 #define PF_UNSPEC 0
+#define PIPEFS_MAGIC 0x50495045
 #define PIPE_BUF 4096
 #define PM_STR 0x20027
 #define POLLERR 0x1000
@@ -1739,6 +1805,7 @@
 #define PRIxLEAST8 __UINT_LEAST8_FMTx__
 #define PRIxMAX __UINTMAX_FMTx__
 #define PRIxPTR __UINTPTR_FMTx__
+#define PROC_SUPER_MAGIC 0x9fa0
 #define PTHREAD_BARRIER_SERIAL_THREAD (-1)
 #define PTHREAD_CANCELED ((void *)-1)
 #define PTHREAD_CANCEL_ASYNCHRONOUS 1
@@ -1912,6 +1979,7 @@
 #define RTLD_NODELETE 4096
 #define RTLD_NOLOAD 4
 #define RTLD_NOW 2
+#define RUN_LVL 1
 #define RUSAGE_CHILDREN 2
 #define RUSAGE_SELF 1
 #define R_OK (4)
@@ -2116,6 +2184,7 @@
 #define SLC_XON 15
 #define SNDPIPE 0x002
 #define SNDZERO 0x001
+#define SOCKFS_MAGIC 0x534F434B
 #define SOCK_CLOEXEC (0x00002000)
 #define SOCK_DGRAM 5
 #define SOCK_NONBLOCK (0x00004000)
@@ -2419,6 +2488,7 @@
 #define TIOCSWINSZ 0x5414
 #define TMAGIC "ustar"
 #define TMAGLEN 6
+#define TMPFS_MAGIC 0x01021994
 #define TOEXEC 00001
 #define TOREAD 00004
 #define TOSTOP 0000400
@@ -2562,9 +2632,16 @@
 #define UIO_MAXIOV 1024
 #define ULLONG_MAX (2ULL*LLONG_MAX+1)
 #define ULONG_MAX (2UL*LONG_MAX+1)
+#define UMOUNT_NOFOLLOW 8
+#define USER_PROCESS 7
 #define USHRT_MAX 0xffff
 #define UTIME_NOW (-1)
 #define UTIME_OMIT (-2)
+#define UTMP_FILE _PATH_UTMP
+#define UTMP_FILENAME _PATH_UTMP
+#define UT_HOSTSIZE 256
+#define UT_LINESIZE 32
+#define UT_NAMESIZE 32
 #define VDISCARD 13
 #define VEOF 4
 #define VEOL 11
@@ -2608,9 +2685,12 @@
 #define WSTOPPED 2
 #define WSTOPSIG(s) WEXITSTATUS(s)
 #define WTERMSIG(s) ((s) & 0x7f)
+#define WTMP_FILE _PATH_WTMP
+#define WTMP_FILENAME _PATH_WTMP
 #define WUNTRACED 2
 #define W_OK (2)
 #define XCASE 0000004
+#define XFS_SUPER_MAGIC 0x58465342
 #define XTABS 0014000
 #define X_OK (1)
 #define YESEXPR 0x50000
@@ -3023,6 +3103,7 @@
 #define _SYS_EVENTFD_H 
 #define _SYS_FILE_H 
 #define _SYS_IOCTL_H 
+#define _SYS_MOUNT_H 
 #define _SYS_PARAM_H 
 #define _SYS_RANDOM_H 
 #define _SYS_REBOOT_H 
@@ -3031,6 +3112,7 @@
 #define _SYS_SELECT_H 
 #define _SYS_SIGNALFD_H 
 #define _SYS_SOCKET_H 
+#define _SYS_STATFS_H 
 #define _SYS_STATVFS_H 
 #define _SYS_STAT_H 
 #define _SYS_SYSCALL_H 
@@ -3054,6 +3136,8 @@
 #define _UCHAR_H 
 #define _UNISTD_H 
 #define _UTIME_H 
+#define _UTMPX_H 
+#define _UTMP_H 
 #define _VALUES_H 
 #define _VA_LIST 
 #define _WCHAR_H 
@@ -3755,6 +3839,7 @@
 #define __wasilibc___typedef_suseconds_t_h 
 #define __wasilibc___typedef_time_t_h 
 #define __wasilibc___typedef_uid_t_h 
+#define __wasilibc_linux_magic_h 
 #define __wasip1__ 
 #define __wasm 1
 #define __wasm32 1
@@ -3811,6 +3896,8 @@
 #define d_fileno d_ino
 #define direct dirent
 #define dirent64 dirent
+#define e_exit __e_exit
+#define e_termination __e_termination
 #define erf(x) __tg_real(erf, (x))
 #define erfc(x) __tg_real(erfc, (x))
 #define errno errno
@@ -3837,6 +3924,7 @@
 #define fsfilcnt64_t fsfilcnt_t
 #define fstat64 fstat
 #define fstatat64 fstatat
+#define fstatfs64 fstatfs
 #define fstatvfs64 fstatvfs
 #define ftello64 ftello
 #define ftruncate64 ftruncate
@@ -4056,6 +4144,7 @@
 #define st_ctime st_ctim.tv_sec
 #define st_mtime st_mtim.tv_sec
 #define stat64 stat
+#define statfs64 statfs
 #define static_assert _Static_assert
 #define statvfs64 statvfs
 #define stderr (stderr)
@@ -4084,6 +4173,10 @@
 #define uh_sport source
 #define uh_sum check
 #define uh_ulen len
+#define ut_addr ut_addr_v6[0]
+#define ut_name ut_user
+#define ut_time ut_tv.tv_sec
+#define utmp utmpx
 #define va_arg(ap,type) __builtin_va_arg(ap, type)
 #define va_copy(dest,src) __builtin_va_copy(dest, src)
 #define va_end(ap) __builtin_va_end(ap)

@@ -157,11 +157,6 @@ verify_and_record_outputs() {
       exit 1
     fi
   done
-  # Optional to consumers, separate from the required outputs common to both targets.
-  if [[ "$target_triple" == *-threads && ! -f "$sysroot_dir/lib/$target_triple/libwaffle-pthread-names.a" ]]; then
-    echo "Missing threads profile archive: libwaffle-pthread-names.a" >&2
-    exit 1
-  fi
   local sig_syms
   sig_syms=$("$sdk/bin/llvm-nm" --defined-only --portability --no-sort "$sysroot_dir/lib/$target_triple/libwasi-emulated-signal.a" 2>/dev/null | grep -v -E '^(|.*:)$' || true)
   if [[ -n "$sig_syms" ]]; then
@@ -241,11 +236,6 @@ if [[ -n "$manifest" ]]; then
   resolved_commit=${commit:-$(git -C "$repo" rev-parse HEAD)}
   manifest_abs=$(realpath -m "$manifest")
   mkdir -p "$(dirname "$manifest_abs")"
-  names_digest=""
-  if [[ "$target_triple" == *-threads ]]; then
-    names_sha=$(sha256sum "$built_sysroot/lib/$target_triple/libwaffle-pthread-names.a" | cut -d' ' -f1)
-    printf -v names_digest '    "libwaffle-pthread-names.a": "%s",\n' "$names_sha"
-  fi
   cat > "$manifest_abs" <<EOF
 {
   "schema": "waffle-sysroot-manifest/1",
@@ -267,7 +257,7 @@ if [[ -n "$manifest" ]]; then
     "waffle-locks.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-locks.o" | cut -d' ' -f1)",
     "waffle-fork.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-fork.o" | cut -d' ' -f1)",
     "waffle-continuation-fork.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-continuation-fork.o" | cut -d' ' -f1)",
-${names_digest}    "waffle-sockets.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-sockets.o" | cut -d' ' -f1)"
+    "waffle-sockets.o": "$(sha256sum "$built_sysroot/lib/$target_triple/waffle-sockets.o" | cut -d' ' -f1)"
   }
 }
 EOF

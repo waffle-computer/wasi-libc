@@ -343,6 +343,7 @@ __waffle_fd_filestat_get_hook
 __waffle_fd_filestat_set_mode_hook
 __waffle_fd_get_seals_hook
 __waffle_fd_lock
+__waffle_fd_statfs_hook
 __waffle_fill_stdio
 __waffle_flock
 __waffle_fork
@@ -373,6 +374,7 @@ __waffle_path_filestat_get_hook
 __waffle_path_filestat_set_mode_hook
 __waffle_path_mkfifo_hook
 __waffle_path_open_hook
+__waffle_path_statfs_hook
 __waffle_path_truncate_hook
 __waffle_poll_fd_state_hook
 __waffle_proc_tty_hooks_link
@@ -386,6 +388,7 @@ __waffle_sigsetjmp_restore
 __waffle_sigsetjmp_save
 __waffle_spawnp_with_path
 __waffle_sync_hook
+__waffle_sysinfo_hook
 __waffle_truncate
 __waffle_tty_ioctl_hook
 __waffle_tty_open_peer_hook
@@ -714,6 +717,8 @@ endnetent
 endprotoent
 endpwent
 endservent
+endutent
+endutxent
 environ
 epoll_create
 epoll_create1
@@ -860,6 +865,7 @@ fsetpos
 fsetpos64
 fstat
 fstatat
+fstatfs
 fstatvfs
 fsync
 ftell
@@ -957,6 +963,12 @@ getsubopt
 gettid
 gettimeofday
 getuid
+getutent
+getutid
+getutline
+getutxent
+getutxid
+getutxline
 getw
 getwc
 getwc_unlocked
@@ -1169,6 +1181,7 @@ mmap
 modf
 modff
 modfl
+mount
 mprotect
 mrand48
 msync
@@ -1368,6 +1381,8 @@ putchar
 putchar_unlocked
 putenv
 puts
+pututline
+pututxline
 putw
 putwc
 putwc_unlocked
@@ -1477,6 +1492,8 @@ setsid
 setsockopt
 setstate
 setuid
+setutent
+setutxent
 setvbuf
 shm_open
 shm_unlink
@@ -1521,6 +1538,7 @@ srand48
 srandom
 sscanf
 stat
+statfs
 statvfs
 stderr
 stdin
@@ -1588,6 +1606,7 @@ symlinkat
 sync
 syscall
 sysconf
+sysinfo
 syslog
 tan
 tanf
@@ -1661,6 +1680,8 @@ twalk
 tzname
 tzset
 umask
+umount
+umount2
 uname
 ungetc
 ungetwc
@@ -1668,11 +1689,15 @@ unlink
 unlinkat
 unlockpt
 unsetenv
+updwtmp
+updwtmpx
 uselocale
 usleep
 utime
 utimensat
 utimes
+utmpname
+utmpxname
 vasprintf
 vdprintf
 versionsort
