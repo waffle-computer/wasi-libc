@@ -1,5 +1,7 @@
 // Compare the qualified pthread profile with Linux. Keep each peer alive until
 // its caller has finished using the handle, including the detached case.
+// On Waffle, the argument "no-procfs" checks refusals instead: run in a root
+// without procfs, the guest plants a file and then a FIFO at its comm path.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -9,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum { NAME_SIZE = 16 };
@@ -163,7 +166,83 @@ static void check_peers(void) {
 }
 #endif
 
-int main(void) {
+#ifdef __wasi__
+static const char planted[] = "planted\n";
+enum { TASK_MODE = 0755, COMM_MODE = 0644 };
+
+static void check_refused(int set_error, int get_error) {
+  char name[NAME_SIZE] = "unchanged";
+  errno = EDOM;
+  check(pthread_setname_np(pthread_self(), "spoof") == set_error, "refused set");
+  check(pthread_getname_np(pthread_self(), name, sizeof name) == get_error, "refused get");
+  check(errno == EDOM && !strcmp(name, "unchanged"), "refusal side effects");
+}
+
+static void make_directory(const char *path) {
+  check(!mkdir(path, TASK_MODE) || errno == EEXIST, path);
+}
+
+static void plant_file(const char *path) {
+  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, COMM_MODE);
+  check(fd >= 0, "create planted comm");
+  check(write(fd, planted, sizeof planted - 1) == sizeof planted - 1, "write planted comm");
+  check(!close(fd), "close planted comm");
+}
+
+static void expect_planted(const char *path) {
+  char line[sizeof planted];
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  check(fd >= 0, "reopen planted comm");
+  check(read(fd, line, sizeof line) == sizeof planted - 1 &&
+        !memcmp(line, planted, sizeof planted - 1), "planted comm changed");
+  check(!close(fd), "close planted comm");
+}
+
+// A writer-less FIFO refuses the nonblocking write open with ENXIO. With a
+// reader waiting, the write open succeeds and fstatfs refuses it, so the
+// reader sees nothing.
+static void check_fifo(const char *path) {
+  check(!mkfifo(path, COMM_MODE), "plant FIFO");
+  check_refused(ENXIO, ENOENT);
+  int reader = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  check(reader >= 0, "open FIFO reader");
+  check_refused(ENOENT, ENOENT);
+  char byte;
+  check(read(reader, &byte, 1) <= 0, "name reached the FIFO");
+  check(!close(reader), "close FIFO reader");
+}
+
+static void check_spoofed(void) {
+  check_refused(ENOENT, ENOENT);
+  char task[64], comm[80];
+  snprintf(task, sizeof task, "/proc/self/task/%d", (int)gettid());
+  snprintf(comm, sizeof comm, "%s/comm", task);
+  make_directory("/proc");
+  make_directory("/proc/self");
+  make_directory("/proc/self/task");
+  make_directory(task);
+  plant_file(comm);
+  check_refused(ENOENT, ENOENT);
+  expect_planted(comm);
+  check(!unlink(comm), "remove planted comm");
+  check_fifo(comm);
+  check(!unlink(comm), "remove FIFO");
+  puts("missing procfs, planted file and FIFO refused");
+}
+
+#endif
+
+int main(int argc, char **argv) {
+#ifdef __wasi__
+  if (argc > 1) {
+    check(!strcmp(argv[1], "no-procfs"), "unknown mode");
+    check_spoofed();
+    return 0;
+  }
+#else
+  (void)argc;
+  (void)argv;
+#endif
   check_limits(pthread_self());
   puts("self length, empty and newline checks passed");
 #ifndef SELF_ONLY
