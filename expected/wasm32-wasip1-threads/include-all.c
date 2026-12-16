@@ -137,6 +137,7 @@
 #include <strings.h>
 #include <stropts.h>
 #include <sys/dir.h>
+#include <sys/epoll.h>
 #include <sys/errno.h>
 #include <sys/eventfd.h>
 #include <sys/fcntl.h>
@@ -145,8 +146,10 @@
 #include <sys/param.h>
 #include <sys/poll.h>
 #include <sys/random.h>
+#include <sys/reboot.h>
 #include <sys/reg.h>
 #include <sys/select.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -158,6 +161,7 @@
 #include <sys/termios.h>
 #include <sys/time.h>
 #include <sys/timeb.h>
+#include <sys/timerfd.h>
 #include <sys/timex.h>
 #include <sys/ttydefaults.h>
 #include <sys/types.h>
