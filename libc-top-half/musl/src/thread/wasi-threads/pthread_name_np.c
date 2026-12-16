@@ -1,8 +1,9 @@
 // Waffle: GNU thread names through /proc/self/task/<tid>/comm. gettid and
 // the task-ID lookup are in waffle-process.o; without it both naming
 // functions fail with ENOSYS. A name is read or written only through a
-// descriptor that fstatfs places on procfs, so a file, FIFO or terminal that
-// a root without procfs puts at the comm path is never read or written.
+// descriptor that fstatfs places on procfs, so a file, FIFO, terminal or
+// symbolic link that a root without procfs puts at the comm path is never
+// read or written.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <linux/magic.h>
@@ -40,12 +41,14 @@ static int task_id(pthread_t thread) {
 }
 
 // O_NONBLOCK keeps a FIFO from waiting for a partner and O_NOCTTY keeps a
-// terminal from becoming the controlling terminal. Anything that is not on
+// terminal from becoming the controlling terminal. Procfs never makes comm a
+// symbolic link, so O_NOFOLLOW refuses one with ELOOP before it can open a
+// device or reach a procfs mounted elsewhere. Anything else that is not on
 // procfs fails as a missing procfs would, before any read or write.
 static int open_comm(int tid, int access) {
   char path[sizeof "/proc/self/task//comm" + 3 * sizeof(int)];
   snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
-  int fd = open(path, access | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+  int fd = open(path, access | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) return -errno;
   struct statfs fs;
   if (fstatfs(fd, &fs) == 0 && fs.f_type == PROC_SUPER_MAGIC) return fd;

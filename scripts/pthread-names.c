@@ -1,7 +1,8 @@
 // Compare the qualified pthread profile with Linux. Keep each peer alive until
 // its caller has finished using the handle, including the detached case.
 // On Waffle, the argument "no-procfs" checks refusals instead: run in a root
-// without procfs, the guest plants a file and then a FIFO at its comm path.
+// without procfs, the guest plants a file, a FIFO and symbolic links at its
+// comm path.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -212,6 +214,33 @@ static void check_fifo(const char *path) {
   check(!close(reader), "close FIFO reader");
 }
 
+// Count the terminals /dev/pts lists, or -1 without one.
+static int count_terminals(void) {
+  DIR *dir = opendir("/dev/pts");
+  if (!dir) return -1;
+  int count = 0;
+  for (struct dirent *entry; (entry = readdir(dir));) count += entry->d_name[0] != '.';
+  closedir(dir);
+  return count;
+}
+
+// A symbolic link at comm is never followed: real procfs has none there. One
+// to a file leaves the file alone, and one to /dev/ptmx allocates no terminal.
+static void check_symlinks(const char *comm, const char *task) {
+  char target[96];
+  snprintf(target, sizeof target, "%s/target", task);
+  plant_file(target);
+  check(!symlink(target, comm), "plant link to a file");
+  check_refused(ELOOP, ELOOP);
+  expect_planted(target);
+  check(!unlink(comm) && !unlink(target), "remove link to a file");
+  int terminals = count_terminals();
+  check(!symlink("/dev/ptmx", comm), "plant link to /dev/ptmx");
+  check_refused(ELOOP, ELOOP);
+  check(count_terminals() == terminals, "link to /dev/ptmx allocated a terminal");
+  check(!unlink(comm), "remove link to /dev/ptmx");
+}
+
 static void check_spoofed(void) {
   check_refused(ENOENT, ENOENT);
   char task[64], comm[80];
@@ -227,7 +256,8 @@ static void check_spoofed(void) {
   check(!unlink(comm), "remove planted comm");
   check_fifo(comm);
   check(!unlink(comm), "remove FIFO");
-  puts("missing procfs, planted file and FIFO refused");
+  check_symlinks(comm, task);
+  puts("missing procfs, planted file, FIFO and symbolic links refused");
 }
 
 #endif
