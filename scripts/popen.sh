@@ -7,9 +7,9 @@
 #   an interrupted wait. On wasm32-wasip1-threads neither acts on a pending cancel, as in musl,
 #   while waitpid does. The guest wraps the kernel calls and the cancellation hooks, so with
 #   WASMTIME set it runs against a stand-in kernel whose pipes are files in a scratch directory;
-# - a stock link reaches posix_spawn and waitpid weakly and imports nothing from runtime_proc:
-#   popen fails with ENOSYS before it creates anything, and pclose fails with ENOSYS and leaves
-#   the stream open.
+# - a stock link reaches posix_spawn and __waitpid_nocancel weakly and imports nothing from
+#   runtime_proc: popen fails with ENOSYS before it creates anything, and pclose fails with ENOSYS
+#   and leaves the stream open.
 check_popen() {
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
     -Wl,--fatal-warnings -Wl,--max-memory=268435456)

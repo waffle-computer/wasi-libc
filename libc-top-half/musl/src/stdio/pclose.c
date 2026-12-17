@@ -23,11 +23,11 @@ __attribute__((__weak__)) pid_t __waitpid_nocancel(pid_t, int *, int);
 int pclose(FILE *f)
 {
 	int status, r;
-	pid_t pid = f->pipe_pid;
 	if (!__waitpid_nocancel) {
 		errno = ENOSYS;
 		return -1;
 	}
+	pid_t pid = f->pipe_pid;
 	fclose(f);
 	while ((r=__waitpid_nocancel(pid, &status, 0)) < 0 && errno == EINTR);
 	if (r<0) return -1;

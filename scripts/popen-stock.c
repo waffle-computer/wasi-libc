@@ -1,5 +1,5 @@
-// Without waffle-process.o there is no posix_spawn or waitpid: popen fails with ENOSYS before it
-// creates a pipe or a stream, and pclose fails with ENOSYS and leaves the stream open.
+// Without waffle-process.o there is no posix_spawn or __waitpid_nocancel: popen fails with ENOSYS
+// before it creates a pipe or a stream, and pclose fails with ENOSYS and leaves the stream open.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>

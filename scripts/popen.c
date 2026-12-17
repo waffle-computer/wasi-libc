@@ -47,6 +47,7 @@ static int cloexec[MAX_FDS];
 static int pipe_of_fd[MAX_FDS];
 static int pipes, children, spawns, interrupted_waits;
 static int32_t last_pipe[2];
+static int stdin_free;
 static struct child child_table[MAX_CHILDREN];
 static char last_request[REQUEST_SIZE];
 static char captured[CAPTURE_SIZE];
@@ -89,15 +90,28 @@ int32_t __wrap___waffle_rp_job_of(int32_t pid) {
   return 0;
 }
 
+// After the guest gives up stdin, pipe2's lowest free descriptor is fd 0, so the read end goes
+// there. Wasmtime cannot place a descriptor in a free slot, so it replaces the guest's stdin.
+static int take_stdin(__wasi_fd_t *fd) {
+  if (!stdin_free)
+    return 0;
+  stdin_free = 0;
+  if (__wasi_fd_renumber(*fd, STDIN_FILENO) != 0)
+    return -1;
+  *fd = STDIN_FILENO;
+  return 0;
+}
+
 int32_t __wrap___waffle_rp_pipe2(int32_t *fds, uint32_t flags) {
   __wasi_fd_t reader, writer;
   int index = pipes++;
   if (index >= MAX_PIPES)
     return -EMFILE;
   if (open_pipe_file(index, __WASI_OFLAGS_CREAT | __WASI_OFLAGS_TRUNC,
-                     &writer) != 0)
+                     &reader) != 0 ||
+      take_stdin(&reader) != 0)
     return -EIO;
-  if (open_pipe_file(index, 0, &reader) != 0)
+  if (open_pipe_file(index, 0, &writer) != 0)
     return -EIO;
   if (reader >= MAX_FDS || writer >= MAX_FDS)
     return -EMFILE;
@@ -321,12 +335,30 @@ static void failures_leave_nothing(void) {
   check("bad mode never spawns", spawns == before);
 
   int pipes_before = pipes;
-  spawn_error = -ENOMEM;
+  spawn_error = -ENOENT;
   errno = 0;
-  check("failed spawn returns NULL with its error", !popen("cat", "w") && errno == ENOMEM);
+  check("failed spawn returns NULL with its error", !popen("cat", "w") && errno == ENOENT);
   spawn_error = 0;
   check("failed spawn opened a pipe", pipes == pipes_before + 1);
   check("failed spawn closes both ends", !is_open(last_pipe[0]) && !is_open(last_pipe[1]));
+}
+
+// With stdin given up, the pipe's read end is fd 0, so mode w's dup2 names fd 0 as both source
+// and target. The request must keep it, since the kernel clears close-on-exec when it applies it,
+// and the parent still closes its copy.
+static void closed_stdin(void) {
+  stdin_free = 1;
+  FILE *f = popen("cat", "w");
+  check("popen w with stdin closed", f != NULL);
+  if (!f)
+    return;
+  check("the read end takes fd 0", last_pipe[0] == STDIN_FILENO);
+  check("the child installs fd 0 as itself",
+        requested("{\"kind\":\"dup2\",\"oldFd\":%d,\"newFd\":0}", STDIN_FILENO));
+  check("the parent closes fd 0", !is_open(STDIN_FILENO));
+  check("w writes with stdin closed", fputs("through fd 0\n", f) >= 0);
+  check("w pclose with stdin closed", pclose(f) == 0);
+  check("the child read fd 0", !strcmp(captured, "through fd 0\n"));
 }
 
 #ifdef __wasi_pthread_exit__
@@ -381,6 +413,7 @@ int main(void) {
   close_on_exec();
   concurrent();
   failures_leave_nothing();
+  closed_stdin();
 #ifdef __wasi_pthread_exit__
   pending_cancel();
 #endif
