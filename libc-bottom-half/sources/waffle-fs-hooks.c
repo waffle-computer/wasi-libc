@@ -2,6 +2,7 @@
 #if !defined(__wasip1__)
 #error "waffle-fs-hooks.c is only built for WASI preview 1"
 #endif
+#include <errno.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 // This object defines the profile hooks, so it declares them strong.
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_cancel.h>
+#include <wasi/waffle_fork.h>
 #include <wasi/waffle_posix.h>
 
 // The profile needs getcwd.o's resolver even when the program only calls
@@ -256,3 +258,18 @@ __wasi_errno_t __waffle_sync_hook(void) {
 // archive member earlier reorders runtime_proc.signal even for commands
 // that never reach select.
 int __waffle_select_pause_hook(void) { return pause(); }
+
+__attribute__((import_module("runtime_proc"), import_name("ppoll"))) extern int32_t
+__waffle_rp_ppoll(const __wasi_subscription_t *subscriptions, __wasi_event_t *events,
+                  uint32_t nsubscriptions, __wasi_size_t *nevents, const uint64_t *sigmask);
+
+__wasi_errno_t __waffle_ppoll_hook(const __wasi_subscription_t *subscriptions,
+                                   __wasi_event_t *events, __wasi_size_t nsubscriptions,
+                                   __wasi_size_t *nevents, const uint64_t *sigmask) {
+  int32_t rc = WAFFLE_CANCEL_WINDOW(
+      -EINTR, __waffle_rp_ppoll(subscriptions, events, nsubscriptions, nevents, sigmask));
+  if (rc <= 0) return (__wasi_errno_t)-rc;
+  // A fork child's exec or exit landed the parent here.
+  if (__waffle_fork_longjmp) __waffle_fork_longjmp();
+  return __WASI_ERRNO_NOSYS;
+}

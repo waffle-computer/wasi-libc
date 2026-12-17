@@ -7,6 +7,7 @@
 #include <wasi/api.h>
 #include <errno.h>
 #include <poll.h>
+#include <wasi/waffle_poll.h>
 
 #ifdef __wasip1__
 #include <wasi/waffle_posix.h>
@@ -28,9 +29,10 @@ static int remove_exception_only(const struct pollfd *fds, size_t *count) {
 }
 #endif
 
-int pselect(int nfds, fd_set *restrict readfds, fd_set *restrict writefds,
-            fd_set *restrict errorfds, const struct timespec *restrict timeout,
-            const sigset_t *sigmask) {
+int __waffle_select_point(int nfds, fd_set *restrict readfds,
+                          fd_set *restrict writefds, fd_set *restrict errorfds,
+                          const struct timespec *restrict timeout,
+                          const struct __waffle_poll_mask *mask) {
   // Negative file descriptor upperbound.
   if (nfds < 0) {
     errno = EINVAL;
@@ -84,13 +86,14 @@ int pselect(int nfds, fd_set *restrict readfds, fd_set *restrict writefds,
     if (remove_exception_only(poll_fds, &poll_nfds) < 0)
       return -1;
     // An empty poll_oneoff cannot block. Keep a NULL timeout interruptible
-    // without importing signal operations into stock Preview 1 programs.
-    if (poll_nfds == 0 && timeout == NULL)
+    // without importing signal operations into stock Preview 1 programs. A
+    // masked wait for signals alone stays with ppoll's hook.
+    if (poll_nfds == 0 && timeout == NULL && mask == NULL)
       return __waffle_select_pause_hook();
   }
 #endif
 
-  if (ppoll(poll_fds, poll_nfds, timeout, sigmask) < 0) {
+  if (__waffle_poll_point(poll_fds, poll_nfds, timeout, mask) < 0) {
     return -1;
   }
 
@@ -131,4 +134,12 @@ int pselect(int nfds, fd_set *restrict readfds, fd_set *restrict writefds,
   }
 
   return readfds->__nfds + writefds->__nfds + errorfds->__nfds;
+}
+
+int pselect(int nfds, fd_set *restrict readfds, fd_set *restrict writefds,
+            fd_set *restrict errorfds, const struct timespec *restrict timeout,
+            const sigset_t *sigmask) {
+  struct __waffle_poll_mask mask;
+  return __waffle_select_point(nfds, readfds, writefds, errorfds, timeout,
+                               __waffle_poll_mask_from(&mask, sigmask));
 }
