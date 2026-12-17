@@ -165,7 +165,8 @@ readonly repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # grep -q exits at its first match. A command still writing to it then dies of SIGPIPE, and
 # pipefail turns that match into a miss. Give grep -q a here-string or a file instead.
-if grep -nE '\| *grep -[A-Za-z]*q' "$repo_root"/scripts/*.sh; then
+# The pattern also covers a pipe whose grep is on the next line.
+if grep -lPz '(?<!\|)\|[\s\\]*grep( -[A-Za-z]+)* (-[A-Za-z]*q|--quiet)' "$repo_root"/scripts/*.sh; then
   echo "FAIL: a pipe into grep -q can miss a match under pipefail" >&2
   exit 1
 fi
@@ -2015,8 +2016,8 @@ readonly musl_internal_includes=(-I "$repo_root/libc-top-half/musl/src/include"
   "${musl_internal_includes[@]}" \
   -D__WAFFLE_TEST_FORK_ARENA_BYTES=4096 \
   -c "$repo_root/libc-bottom-half/sources/waffle-continuation-fork.c" -o "$work/test-arena.o"
-if ! "$sdk/bin/llvm-nm" --print-size "$work/test-arena.o" |
-  grep -Eq '^[0-9a-f]+ 00001000 [DdBb] __waffle_fork_arena$'; then
+test_arena_symbols=$("$sdk/bin/llvm-nm" --print-size "$work/test-arena.o")
+if ! grep -Eq '^[0-9a-f]+ 00001000 [DdBb] __waffle_fork_arena$' <<< "$test_arena_symbols"; then
   echo "FAIL: __WAFFLE_TEST_FORK_ARENA_BYTES does not size the test arena" >&2
   exit 1
 fi
