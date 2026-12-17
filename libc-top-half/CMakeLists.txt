@@ -550,6 +550,20 @@ if (WASI STREQUAL "p1")
     musl/src/network/serv.c
   )
 
+  # Every thread is SCHED_OTHER at priority 0. These report it and refuse any
+  # other policy as Linux refuses an unprivileged thread.
+  list(APPEND top_half_sources
+    musl/src/sched/sched_get_priority_max.c
+    musl/src/sched/sched_getparam.c
+    musl/src/sched/sched_getscheduler.c
+    musl/src/sched/sched_setparam.c
+    musl/src/sched/sched_setscheduler.c
+    musl/src/sched/waffle_sched.c
+  )
+
+  # Its own member, so a program that defines memalign itself still links.
+  list(APPEND top_half_sources musl/src/malloc/memalign.c)
+
   # Named shared memory uses ordinary open/unlink in /dev/shm.
   list(APPEND top_half_sources musl/src/mman/shm_open.c)
   set_source_files_properties(musl/src/mman/shm_open.c PROPERTIES

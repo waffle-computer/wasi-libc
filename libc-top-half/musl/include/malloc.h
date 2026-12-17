@@ -19,8 +19,10 @@ void *calloc (size_t, size_t);
 void *realloc (void *, size_t);
 void free (void *);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI libc doesn't build the legacy functions */
+#ifdef __wasilibc_unmodified_upstream /* WASI libc doesn't build valloc */
 void *valloc (size_t);
+#endif
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 void *memalign(size_t, size_t);
 #endif
 

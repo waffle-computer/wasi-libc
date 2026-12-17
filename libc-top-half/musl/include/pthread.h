@@ -116,7 +116,9 @@ void pthread_testcancel(void);
 int pthread_cancel(pthread_t);
 #endif
 
-#ifdef __wasi_cooperative_threads__ /* WASI has no CPU scheduling support. */
+/* WASI has no CPU scheduling support. On Preview 1, Waffle's calls report
+   SCHED_OTHER at priority 0 and refuse every other policy. */
+#if defined(__wasi_cooperative_threads__) || defined(__wasip1__)
 int pthread_getschedparam(pthread_t, int *__restrict, struct sched_param *__restrict);
 int pthread_setschedparam(pthread_t, int, const struct sched_param *);
 #endif
