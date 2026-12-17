@@ -88,6 +88,7 @@ __waffle_rn_shutdown
 __waffle_rn_socket
 __waffle_rn_socketpair
 __waffle_rp_clock_nanosleep
+__waffle_rp_dup
 __waffle_rp_epoll_create1
 __waffle_rp_epoll_ctl
 __waffle_rp_epoll_pwait

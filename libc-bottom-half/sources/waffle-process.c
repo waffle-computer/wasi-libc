@@ -33,6 +33,7 @@
 
 RUNTIME_PROC("pipe2") extern int32_t __waffle_rp_pipe2(int32_t *fds,
                                                        uint32_t flags);
+RUNTIME_PROC("dup") extern int32_t __waffle_rp_dup(uint32_t fd);
 RUNTIME_PROC("fd_dup") extern int32_t
     __waffle_rp_fd_dup(uint32_t fd, uint32_t target, uint32_t flags);
 RUNTIME_PROC("fill_stdio") extern int32_t __waffle_rp_fill_stdio(int32_t fd);
@@ -137,7 +138,9 @@ int dup(int fd) {
     errno = EBADF;
     return -1;
   }
-  return descriptor_result(__waffle_rp_fd_dup(fd, 0, 0));
+  // Not fd_dup from 0, which is F_DUPFD: with RLIMIT_NOFILE at 0 that is EINVAL
+  // and dup is EMFILE.
+  return descriptor_result(__waffle_rp_dup(fd));
 }
 
 __attribute__((__weak__)) int32_t
@@ -198,8 +201,8 @@ int __waffle_fd_dupfd(int fd, int minfd, int cloexec) {
     return -1;
   }
   int32_t result = __waffle_rp_fd_dup(fd, minfd, cloexec ? RP_CLOEXEC : 0);
-  // fcntl reports an unsupported command as EINVAL. dup uses the same wire
-  // call but keeps the host's ENOTSUP.
+  // fcntl reports an unsupported command as EINVAL. dup keeps the host's
+  // ENOTSUP.
   return descriptor_result(result == -ENOTSUP ? -EINVAL : result);
 }
 
