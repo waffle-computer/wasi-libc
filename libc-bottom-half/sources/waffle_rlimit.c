@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/resource.h>
 
 // waffle-process.o's hook: 0 or a negative errno.
@@ -19,16 +20,60 @@ __attribute__((__weak__)) int __waffle_prlimit_hook(pid_t pid, int resource,
 __attribute__((__weak__)) extern unsigned char __stack_high;
 __attribute__((__weak__)) extern unsigned char __stack_low;
 
-// A Wasm stack cannot grow, so RLIMIT_STACK reports at most the linked size,
-// which only libc can see.
-static void clamp_stack(struct rlimit *limit) {
+// How far this image lowered its stack limits below the linked size: the soft
+// limit's drop in the high half, the hard limit's in the low half. Zero at start.
+static uint64_t stack_drops;
+
+#define SOFT_DROP_SHIFT 32
+
+_Static_assert(sizeof(uintptr_t) == sizeof(uint32_t),
+               "a stack size fits half of stack_drops");
+
+// The linked stack's size, or 0 when this link does not say.
+static uint32_t linked_stack(void) {
   if (!&__stack_high)
-    return;
-  rlim_t linked = (rlim_t)(&__stack_high - &__stack_low);
-  if (limit->rlim_cur > linked)
-    limit->rlim_cur = linked;
-  if (limit->rlim_max > linked)
-    limit->rlim_max = linked;
+    return 0;
+  return (uintptr_t)&__stack_high - (uintptr_t)&__stack_low;
+}
+
+// RLIMIT_STACK, by prlimit's rules. On Linux the limit sizes the stack an exec
+// creates. Here the linker fixes it, so both limits start at the linked size and
+// belong to the image: a fork copies them with its memory, and a spawned or
+// exec'd program starts from its own. The kernel never stores them, since a
+// child linked with a larger stack would inherit a limit that is not its own.
+// One compare-and-swap replaces both: a fork child may call setrlimit, and a
+// lock held by another thread at the fork would never be released there.
+static int stack_limit(uint32_t linked, const struct rlimit *next,
+                       struct rlimit *old) {
+  uint64_t drops = __atomic_load_n(&stack_drops, __ATOMIC_SEQ_CST);
+  struct rlimit current;
+  uint64_t lowered;
+  do {
+    current.rlim_cur = linked - (uint32_t)(drops >> SOFT_DROP_SHIFT);
+    current.rlim_max = linked - (uint32_t)drops;
+    if (!next)
+      break;
+    if (next->rlim_cur > next->rlim_max)
+      return -EINVAL;
+    if (next->rlim_max > current.rlim_max)
+      return -EPERM;
+    lowered = (linked - next->rlim_cur) << SOFT_DROP_SHIFT |
+              (linked - next->rlim_max);
+  } while (!__atomic_compare_exchange_n(&stack_drops, &drops, lowered, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+  if (old)
+    *old = current;
+  return 0;
+}
+
+static int exchange_limit(pid_t pid, int resource, const struct rlimit *next,
+                          struct rlimit *old) {
+  uint32_t linked = resource == RLIMIT_STACK ? linked_stack() : 0;
+  if (!linked)
+    return __waffle_prlimit_hook(pid, resource, next, old);
+  // The kernel only checks that pid names the caller.
+  int result = __waffle_prlimit_hook(pid, resource, NULL, NULL);
+  return result < 0 ? result : stack_limit(linked, next, old);
 }
 
 int prlimit(pid_t pid, int resource, const struct rlimit *next,
@@ -37,13 +82,11 @@ int prlimit(pid_t pid, int resource, const struct rlimit *next,
     errno = ENOSYS;
     return -1;
   }
-  int result = __waffle_prlimit_hook(pid, resource, next, old);
+  int result = exchange_limit(pid, resource, next, old);
   if (result < 0) {
     errno = -result;
     return -1;
   }
-  if (old && resource == RLIMIT_STACK)
-    clamp_stack(old);
   return 0;
 }
 

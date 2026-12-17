@@ -3,7 +3,8 @@
 # - libc.a alone imports nothing for them, and they fail with ENOSYS;
 # - a profile link that calls them, or sysconf, imports runtime_proc.prlimit exactly once;
 # - a profile link that calls neither imports no prlimit.
-# With WASMTIME set, the stock guest and a guest that defines the hook itself run.
+# With WASMTIME set, the stock guest and a guest that defines the hook itself run. The hook guest
+# is also linked with a larger stack, which its RLIMIT_STACK must report.
 check_rlimit() {
   local src="$repo_root/scripts/rlimit.c" process="$libdir/waffle-process.o"
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
@@ -43,10 +44,13 @@ C
   fi
 
   if [[ -n ${WASMTIME:-} ]]; then
+    local large_stack=8388608
     "${cc[@]}" -DFAKE_HOOK "$src" -o "$work/rlimit-hook.wasm"
+    "${cc[@]}" -DFAKE_HOOK -DEXPECTED_STACK="$large_stack" -Wl,-z,stack-size="$large_stack" \
+      "$src" -o "$work/rlimit-hook-large.wasm"
     local engine=("$WASMTIME" run) guest
     if [[ $target == *-threads ]]; then engine+=(-W threads=y,shared-memory=y); fi
-    for guest in rlimit-stock rlimit-hook; do
+    for guest in rlimit-stock rlimit-hook rlimit-hook-large; do
       diff -u <(echo 'rlimit ok') <("${engine[@]}" "$work/$guest.wasm")
     done
   fi
