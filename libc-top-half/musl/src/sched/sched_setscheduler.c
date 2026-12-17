@@ -12,7 +12,8 @@ int sched_setscheduler(pid_t pid, int sched, const struct sched_param *param)
 
 int sched_setscheduler(pid_t pid, int policy, const struct sched_param *param)
 {
-	int r = param ? __waffle_sched_target(pid) : EINVAL;
+	/* Linux refuses a negative policy before it looks for the process. */
+	int r = param && policy >= 0 ? __waffle_sched_target(pid) : EINVAL;
 	if (!r) r = __waffle_sched_check(policy, param->sched_priority);
 	return __waffle_sched_result(r);
 }

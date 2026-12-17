@@ -143,13 +143,21 @@ static void check_arguments(void) {
   CHECK(sched_setparam(0, NULL) == -1 && errno == EINVAL);
   errno = 0;
   CHECK(sched_setscheduler(0, SCHED_OTHER, NULL) == -1 && errno == EINVAL);
-  // A process that does not exist comes before a bad policy.
+  // A process that does not exist comes before an unknown policy, but not before a negative one.
   errno = 0;
   CHECK(sched_getscheduler(INT_MAX) == -1 && errno == ESRCH);
   errno = 0;
   CHECK(sched_getparam(INT_MAX, &param) == -1 && errno == ESRCH);
   errno = 0;
   CHECK(sched_setscheduler(INT_MAX, UNKNOWN_POLICY, &param) == -1 && errno == ESRCH);
+  errno = 0;
+  CHECK(sched_setscheduler(INT_MAX, -1, &param) == -1 && errno == EINVAL);
+#ifdef __wasi__
+  // musl on Linux gets EINVAL from the kernel; glibc reads the pointer itself and crashes.
+  int policy;
+  CHECK(pthread_setschedparam(pthread_self(), SCHED_OTHER, NULL) == EINVAL);
+  CHECK(pthread_getschedparam(pthread_self(), &policy, NULL) == EINVAL);
+#endif
 }
 
 #ifdef NAMED_PROCESS
@@ -228,8 +236,17 @@ static void check_memalign(void) {
     p[0] = p[99] = 1;
     free(p);
   }
+  // An alignment that is not a power of two is rounded up.
+  void *rounded = memalign(48, 100);
+  CHECK(rounded && (uintptr_t)rounded % 64 == 0);
+  free(rounded);
   errno = 0;
   CHECK(!memalign(64, PTRDIFF_MAX) && errno == ENOMEM);
+  // There is no power of two to round these up to.
+  errno = 0;
+  CHECK(!memalign(SIZE_MAX / 2 + 2, 1) && errno == EINVAL);
+  errno = 0;
+  CHECK(!memalign(SIZE_MAX, 1) && errno == EINVAL);
 }
 
 #if !defined(__wasi__) || defined(_REENTRANT)

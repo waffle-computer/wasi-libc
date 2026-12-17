@@ -24,6 +24,8 @@ int pthread_getschedparam(pthread_t t, int *restrict policy, struct sched_param 
 	return r;
 #elif defined(__wasip1__)
 	if (__waffle_thread_exited(t)) return ESRCH;
+	/* Linux's answer. Address 0 does not trap here. */
+	if (!param) return EINVAL;
 	*policy = SCHED_OTHER;
 	param->sched_priority = 0;
 	return 0;

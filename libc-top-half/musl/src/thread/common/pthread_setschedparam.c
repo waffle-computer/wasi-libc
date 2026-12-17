@@ -17,6 +17,8 @@ int pthread_setschedparam(pthread_t t, int policy, const struct sched_param *par
 	return r;
 #elif defined(__wasip1__)
 	if (__waffle_thread_exited(t)) return ESRCH;
+	/* Linux's answer. Address 0 does not trap here. */
+	if (!param) return EINVAL;
 	return __waffle_sched_check(policy, param->sched_priority);
 #else
         return ENOTSUP;
