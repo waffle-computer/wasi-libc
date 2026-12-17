@@ -4,9 +4,26 @@
 #include <string.h>
 #include <spawn.h>
 #include "stdio_impl.h"
+#ifdef __wasilibc_unmodified_upstream
 #include "syscall.h"
 
 extern char **__environ;
+#else
+#include <wasi/waffle_cancel.h>
+
+/* Waffle: posix_spawn and pclose's wait are in waffle-process.o, so libc.a
+ * reaches them weakly and links without it. Without them, popen fails with
+ * ENOSYS before it creates a pipe or a stream. musl's raw close becomes the
+ * close that never acts on a cancel, and libc's environ is the one startup
+ * fills. */
+__attribute__((__weak__)) int posix_spawn(pid_t *__restrict, const char *__restrict,
+	const posix_spawn_file_actions_t *, const posix_spawnattr_t *__restrict,
+	char *const *__restrict, char *const *__restrict);
+__attribute__((__weak__)) pid_t __waitpid_nocancel(pid_t, int *, int);
+extern char **environ;
+#define __environ environ
+#define __syscall(nr, fd) __close_nocancel(fd)
+#endif
 
 FILE *popen(const char *cmd, const char *mode)
 {
@@ -15,6 +32,12 @@ FILE *popen(const char *cmd, const char *mode)
 	FILE *f;
 	posix_spawn_file_actions_t fa;
 
+#ifndef __wasilibc_unmodified_upstream
+	if (!posix_spawn || !__waitpid_nocancel) {
+		errno = ENOSYS;
+		return 0;
+	}
+#endif
 	if (*mode == 'r') {
 		op = 0;
 	} else if (*mode == 'w') {

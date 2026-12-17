@@ -575,6 +575,14 @@ if (WASI STREQUAL "p1")
     musl/src/misc/forkpty.c
   )
 
+  # popen runs /bin/sh -c through posix_spawn, and pclose waits for it. They
+  # reach posix_spawn and the wait in waffle-process.o weakly and fail with
+  # ENOSYS without it, so libc.a still links on its own.
+  list(APPEND top_half_sources
+    musl/src/stdio/pclose.c
+    musl/src/stdio/popen.c
+  )
+
   # musl's utmp and utmpx calls: the database has no records and accepts none.
   list(APPEND top_half_sources musl/src/legacy/utmpx.c)
 
@@ -684,6 +692,8 @@ set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
   musl/src/stdio/__stdio_read.c
   musl/src/stdio/__stdio_write.c
   musl/src/stdio/fopen.c
+  musl/src/stdio/pclose.c
+  musl/src/stdio/popen.c
   musl/src/stdio/tmpfile.c
   musl/src/thread/common/pthread_cancel.c
   musl/src/thread/wasi-threads/pthread_kill.c
