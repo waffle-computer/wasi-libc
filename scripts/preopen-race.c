@@ -84,6 +84,9 @@ int32_t __wrap___waffle_rp_fd_cloexec(uint32_t fd, int32_t mode) {
   __builtin_trap();
 }
 
+// The reader thread's exit announcement; Wasmtime has no runtime_proc.
+int32_t __wrap___waffle_rp_thread_exit(void) { return 0; }
+
 int32_t __wrap___waffle_rp_fd_dup(uint32_t fd, uint32_t target, uint32_t flags) {
   assert(held && fd == DECOY && target == MOUNT);
   if (operation == COLD_DUP)

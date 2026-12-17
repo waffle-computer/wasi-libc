@@ -11,6 +11,9 @@ weak_alias(dummy_0, __do_orphaned_stdio_locks);
 
 weak hidden void __waffle_signal_defer_enter(void);
 weak hidden int __waffle_signal_defer_exit(void);
+/* Waffle: runtime_proc.thread_exit in waffle-process.o. Without it nothing
+ * is imported and the kernel learns of the exit when the thread returns. */
+weak int __waffle_thread_exit_hook(void);
 
 static int tl_lock_count;
 static int tl_lock_waiters;
@@ -153,6 +156,11 @@ void __pthread_exit_finish(void)
 	}
 
 	int main_thread = self->tid == WASI_INITIAL_THREAD_TID;
+	/* Tell the kernel this thread is finishing before a joiner can see it
+	 * gone, so a create made right after pthread_join finds its place free.
+	 * The result is ignored: the kernel frees the place when the thread
+	 * returns anyway, and an announcement never changes how it exits. */
+	if (!main_thread && __waffle_thread_exit_hook) __waffle_thread_exit_hook();
 	self->tid = 0;
 	WEAK_UNLOCK(self->killlock);
 
