@@ -10,7 +10,7 @@ int fclose(FILE *f)
 	FILE **head = 0;
 
 	r = fflush(f);
-#ifdef __wasilibc_unmodified_upstream // WASI has no popen
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle: popen
 	if (f->pipe_pid) head = __ofl_lock();
 #endif
 	r |= f->close(f);

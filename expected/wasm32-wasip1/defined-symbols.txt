@@ -404,6 +404,7 @@ __waffle_umask_hook
 __waffle_uname_release_hook
 __waffle_unpack_itimerspec
 __wait
+__waitpid_nocancel
 __wake
 __wasi_args_get
 __wasi_args_sizes_get
@@ -1246,10 +1247,12 @@ optopt
 optreset
 pathconf
 pause
+pclose
 perror
 pipe
 pipe2
 poll
+popen
 posix_close
 posix_fadvise
 posix_fallocate

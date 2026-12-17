@@ -135,6 +135,9 @@ __WAFFLE_NOCANCEL ssize_t __pread_nocancel(int fd, void *buf, size_t nbyte,
 __WAFFLE_NOCANCEL ssize_t __writev_nocancel(int fd, const struct iovec *iov,
                                             int iovcnt);
 __WAFFLE_NOCANCEL int __close_nocancel(int fd);
+// pclose's wait. waffle-process.o defines it, so libc.a reaches it weakly.
+__WAFFLE_NOCANCEL pid_t __waitpid_nocancel(pid_t pid, int *status,
+                                           int options);
 #undef __WAFFLE_NOCANCEL
 
 // The preview 1 imports behind point blocks. A point calls them directly:

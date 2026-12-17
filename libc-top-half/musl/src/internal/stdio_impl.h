@@ -40,7 +40,7 @@ struct _IO_FILE {
 	size_t buf_size;
 	FILE *prev, *next;
 	int fd;
-#ifdef __wasilibc_unmodified_upstream // WASI has no popen
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle: popen
 	int pipe_pid;
 #endif
 	long lockcount;
