@@ -91,7 +91,7 @@ main_archive_fallback() {
   local opt=$1
   "${cc[@]}" "${flags[@]}" "$dir/answer.c" -Wl,--why-extract="$dir/why" -o "$dir/none-$opt.wasm"
   # wasm-ld names __main_argc_argv "main" here; the second column is the extracted member.
-  if ! cut -f2 "$dir/why" | grep -Fxq "$libdir/libc.a(__main_argc_argv.c.obj)"; then
+  if ! grep -Fxq "$libdir/libc.a(__main_argc_argv.c.obj)" <<< "$(cut -f2 "$dir/why")"; then
     echo "FAIL: a command without main did not take the libc fallback ($opt)" >&2
     exit 1
   fi
