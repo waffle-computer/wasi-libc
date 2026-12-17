@@ -1,140 +1,177 @@
 // A signal handler ends sem_wait and sem_timedwait with EINTR, as on Linux.
 //
-// Waffle returns a thread's memory.atomic.wait32 with "woken" once the handler
-// has run, and the dispatcher has counted the handler. Wasmtime delivers no
-// signals, so this test does both from another thread: it counts a handler for
-// the waiter and wakes its semaphore word.
+// Wasmtime delivers no signals, so this covers what one thread can force: it
+// scripts the futex wait that sem_timedwait calls, records the wakes, and makes
+// the dispatcher's calls itself. Waffle's pthread conformance programs cover
+// real handlers.
 #include <errno.h>
+#include <limits.h>
 #include <semaphore.h>
-#include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <wasi/libc.h>
+#include <wasi/waffle_wait_signal.h>
 
 #include "pthread_impl.h"
 
-#define FAR_SECONDS 100
-#define RESTARTED_HANDLERS 20
-#define SETTLE_NS 20000000
-#define POLL_NS 1000000
+#define SHORT_NS 1000000
+// About 317 years, more than 64-bit nanoseconds hold.
+#define LONG_SECONDS 10000000000
+#define MAX_WAITS 4
 
-enum handler { RESTARTS, INTERRUPTS };
+typedef int futex_wait(volatile int *, int, clockid_t, const struct timespec *, unsigned,
+                       volatile int *);
+futex_wait __real___wasilibc_futex_wait_cp, __wrap___wasilibc_futex_wait_cp;
+void __real___wake(volatile void *, int, int);
+void __wrap___wake(volatile void *, int, int);
+int __wasilibc_futex_wait_atomic_wait(volatile void *, int, int64_t, volatile int *);
+int __wasilibc_futex_wait_maybe_busy(volatile void *, int, int64_t, volatile int *);
 
-struct waiter {
-  pthread_t thread;
-  sem_t *sem;
-  int timed;
-  atomic_int returned;
-  int error;
-};
+static sem_t sem;
+static struct {
+  int results[MAX_WAITS], posts[MAX_WAITS];
+  int waits, wakes, last_count;
+} script;
+static int64_t waited_ns;
 
-static void fail(const char *what) {
+static void expect(int condition, const char *what) {
+  if (condition) return;
   printf("FAIL: %s\n", what);
   fflush(stdout);
   _Exit(1);
 }
 
-static void expect(int condition, const char *what) {
-  if (!condition) fail(what);
+int __wrap___wasilibc_futex_wait_cp(volatile int *addr, int val, clockid_t clock,
+                                    const struct timespec *at, unsigned flags,
+                                    volatile int *cancel) {
+  expect(addr == sem.__val && script.waits < MAX_WAITS, "an unexpected wait");
+  int wait = script.waits++;
+  if (script.posts[wait]) expect(!sem_post(&sem), "sem_post");
+  return script.results[wait];
 }
 
-static void pause_for(long ns) {
-  nanosleep(&(struct timespec){0, ns}, NULL);
-}
-
-static void count_handler(pthread_t thread, enum handler handler) {
-  struct __pthread *self = (struct __pthread *)thread;
-  self->handlers_run++;
-  if (handler == INTERRUPTS) self->handlers_unrestarted++;
-}
-
-static void *wait_once(void *arg) {
-  struct waiter *waiter = arg;
-  struct timespec deadline;
-  clock_gettime(CLOCK_REALTIME, &deadline);
-  deadline.tv_sec += FAR_SECONDS;
-  int result = waiter->timed ? sem_timedwait(waiter->sem, &deadline) : sem_wait(waiter->sem);
-  waiter->error = result ? errno : 0;
-  atomic_store(&waiter->returned, 1);
-  return NULL;
-}
-
-static void start(struct waiter *waiter, sem_t *sem, int timed) {
-  *waiter = (struct waiter){.sem = sem, .timed = timed};
-  expect(!pthread_create(&waiter->thread, NULL, wait_once, waiter), "pthread_create");
-}
-
-static void join(struct waiter *waiter) {
-  expect(!pthread_join(waiter->thread, NULL), "pthread_join");
-}
-
-// Runs handlers until one ends the wait. One that runs before the wait begins
-// does not.
-static void interrupted(enum handler handler, int timed, const char *what) {
-  sem_t sem;
-  struct waiter waiter;
-  sem_init(&sem, 0, 0);
-  start(&waiter, &sem, timed);
-  while (!atomic_load(&waiter.returned)) {
-    count_handler(waiter.thread, handler);
-    __wake(sem.__val, 1, 1);
-    pause_for(POLL_NS);
+void __wrap___wake(volatile void *addr, int count, int priv) {
+  if (addr == sem.__val) {
+    script.wakes++;
+    script.last_count = count;
   }
-  join(&waiter);
-  expect(waiter.error == EINTR, what);
+  __real___wake(addr, count, priv);
 }
 
-static void restarted(void) {
-  sem_t sem;
-  struct waiter waiter;
+// Every futex wait passes through this hook. It sleeps only for a short one.
+int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns,
+                                     volatile int *cancel) {
+  waited_ns = max_wait_ns;
+  if (max_wait_ns < 0 || max_wait_ns > SHORT_NS) return -ETIMEDOUT;
+  return __wasilibc_futex_wait_atomic_wait(addr, val, max_wait_ns, cancel);
+}
+
+static int value(void) {
+  int units = -1;
+  sem_getvalue(&sem, &units);
+  return units;
+}
+
+static void prepare(void) {
+  script = (typeof(script)){0};
   sem_init(&sem, 0, 0);
-  start(&waiter, &sem, 0);
-  for (int i = 0; i < RESTARTED_HANDLERS; ++i) {
-    pause_for(POLL_NS);
-    count_handler(waiter.thread, RESTARTS);
-    __wake(sem.__val, 1, 1);
-  }
-  pause_for(SETTLE_NS);
-  expect(!atomic_load(&waiter.returned), "a handler with SA_RESTART ended sem_wait");
-  sem_post(&sem);
-  join(&waiter);
-  expect(waiter.error == 0, "sem_wait failed after a handler with SA_RESTART");
+}
+
+static void waits_fail(int (*wait)(void), int posted) {
+  prepare();
+  script.results[0] = -EINTR;
+  script.posts[0] = posted;
+  errno = 0;
+  expect(wait() == -1 && errno == EINTR, "the wait did not fail with EINTR");
+  expect(script.waits == 1, "an interrupted wait slept again");
+  expect(value() == posted, "an interrupted wait took a unit");
+  expect(sem.__val[1] == 0, "an interrupted wait still counts as a waiter");
+  // It may have consumed the post's wake, so it wakes another waiter.
+  expect(script.wakes == posted + 1 && script.last_count == 1, "the wake was not passed on");
+}
+
+static int wait_plain(void) { return sem_wait(&sem); }
+
+static int wait_timed(void) {
+  struct timespec at;
+  clock_gettime(CLOCK_REALTIME, &at);
+  at.tv_sec += LONG_SECONDS;
+  return sem_timedwait(&sem, &at);
+}
+
+static void waits_on_after_a_wake(void) {
+  prepare();
+  script.posts[1] = 1;
+  expect(wait_plain() == 0, "sem_wait did not take the unit");
+  expect(script.waits == 2 && script.wakes == 1, "a wake without a unit ended sem_wait");
+}
+
+static int wait_for(const struct timespec *at) {
+  static volatile int word;
+  return __real___wasilibc_futex_wait_cp(&word, 0, CLOCK_REALTIME, at,
+                                         __WASILIBC_FUTEX_TIMESPEC_ABSOLUTE, NULL);
+}
+
+static void deadlines(void) {
+  struct timespec at;
+  clock_gettime(CLOCK_REALTIME, &at);
+  at.tv_sec += LONG_SECONDS;
+  wait_for(&at);
+  expect(waited_ns == INT64_MAX, "a very long wait is not the longest one");
+  at.tv_sec = INT64_MAX;
+  wait_for(&at);
+  expect(waited_ns == INT64_MAX, "the latest deadline is not the longest wait");
+  waited_ns = 0;
+  at.tv_sec = INT64_MIN;
+  expect(wait_for(&at) == -ETIMEDOUT && waited_ns == 0, "the earliest deadline has not passed");
 }
 
 static void earlier_handler(void) {
-  sem_t sem;
-  struct waiter waiter = {.sem = &sem};
-  sem_init(&sem, 0, 1);
-  count_handler(pthread_self(), INTERRUPTS);
-  wait_once(&waiter);
-  expect(waiter.error == 0, "a handler that ran before sem_wait ended it");
+  __waffle_wait_signal_handled(__waffle_wait_signal_take(), 0);
+  static volatile int word;
+  struct timespec duration = {.tv_nsec = SHORT_NS};
+  int result = __real___wasilibc_futex_wait_cp(&word, 0, CLOCK_REALTIME, &duration, 0, NULL);
+  expect(result == -ETIMEDOUT, "the short wait did not time out");
+  expect(__waffle_wait_signal_take() == WAFFLE_WAIT_SIGNAL_NONE,
+         "a wait kept the mark of an earlier handler");
 }
 
-// The post wakes one waiter, which a handler interrupts at the same time. That
-// waiter leaves the unit, so the other must wake to take it.
-static void passes_the_wake_on(void) {
-  sem_t sem;
-  struct waiter first, second;
-  sem_init(&sem, 0, 0);
-  start(&first, &sem, 0);
-  pause_for(SETTLE_NS);
-  start(&second, &sem, 0);
-  pause_for(SETTLE_NS);
-  count_handler(first.thread, INTERRUPTS);
-  sem_post(&sem);
-  join(&first);
-  if (!first.error) sem_post(&sem);
-  join(&second);
-  expect(second.error == 0, "the second waiter did not take the unit");
+// The first handler that interrupts a wait decides. One that runs inside it, or
+// after it and before the wait resumes, does not.
+static void first_handler_decides(int restarts) {
+  int first = restarts ? WAFFLE_WAIT_SIGNAL_RESTARTS : WAFFLE_WAIT_SIGNAL_INTERRUPTS;
+  __waffle_wait_signal_take();
+  int outer = __waffle_wait_signal_take();
+  __waffle_wait_signal_handled(__waffle_wait_signal_take(), !restarts);
+  __waffle_wait_signal_handled(outer, restarts);
+  __waffle_wait_signal_handled(__waffle_wait_signal_take(), !restarts);
+  expect(__waffle_wait_signal_take() == first, "a later handler decided");
+}
+
+static void results(void) {
+  const int none = WAFFLE_WAIT_SIGNAL_NONE, restarts = WAFFLE_WAIT_SIGNAL_RESTARTS,
+            interrupts = WAFFLE_WAIT_SIGNAL_INTERRUPTS;
+  expect(__waffle_wait_signal_result(none, -1) == 0 && __waffle_wait_signal_result(none, 0) == 0,
+         "a wake is not an interruption");
+  expect(__waffle_wait_signal_result(restarts, -1) == 0, "SA_RESTART without a deadline");
+  expect(__waffle_wait_signal_result(restarts, 0) == -EINTR, "SA_RESTART with a deadline");
+  expect(__waffle_wait_signal_result(interrupts, -1) == -EINTR, "a handler without a deadline");
+  expect(__waffle_wait_signal_result(interrupts, 0) == -EINTR, "a handler with a deadline");
 }
 
 int main(void) {
-  interrupted(INTERRUPTS, 0, "a handler did not end sem_wait");
-  interrupted(INTERRUPTS, 1, "a handler did not end sem_timedwait");
-  interrupted(RESTARTS, 1, "a handler with SA_RESTART did not end sem_timedwait");
-  restarted();
+  for (int posted = 0; posted < 2; ++posted) {
+    waits_fail(wait_plain, posted);
+    waits_fail(wait_timed, posted);
+  }
+  waits_on_after_a_wake();
+  deadlines();
   earlier_handler();
-  passes_the_wake_on();
+  first_handler_decides(0);
+  first_handler_decides(1);
+  results();
   puts("sem eintr ok");
   return 0;
 }

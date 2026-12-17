@@ -15,8 +15,8 @@
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
-#include <wasi/waffle_signal_count.h>
 #include <wasi/waffle_signal_modes.h>
+#include <wasi/waffle_wait_signal.h>
 
 #define WAFFLE_IMPORT(name) \
   __attribute__((__import_module__("runtime_proc"), __import_name__(#name)))
@@ -184,6 +184,7 @@ __waffle_signal_dispatch_impl(void) {
   // The handler runs outside the interrupted cancellation point: its own
   // points act, and a siglongjmp out of it leaves the marker clear.
   int point = __waffle_cancel_swap_marker(0);
+  int earlier = __waffle_wait_signal_take();
   if (local_act.sa_flags & SA_SIGINFO) {
     siginfo_t info;
     __waffle_siginfo_from_raw(&info, sig, &raw);
@@ -196,7 +197,7 @@ __waffle_signal_dispatch_impl(void) {
       SIG_SETMASK | WAFFLE_SIGMASK_NO_DISPATCH, &old_mask, NULL);
   if (restore_rc > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
   __waffle_cancel_swap_marker(point);
-  __waffle_signal_handler_ran(local_act.sa_flags & SA_RESTART);
+  __waffle_wait_signal_handled(earlier, local_act.sa_flags & SA_RESTART);
 
   // A cancel that can act withholds SA_RESTART, so the point sees EINTR.
   int restart =

@@ -3,7 +3,8 @@
 # guest runs.
 check_sem_eintr() {
   "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -pthread \
-    "${musl_internal_includes[@]}" -Wl,--fatal-warnings \
+    "${musl_internal_includes[@]}" -I "$repo_root/libc-bottom-half/headers/private" \
+    -Wl,--fatal-warnings -Wl,--wrap=__wasilibc_futex_wait_cp,--wrap=__wake \
     -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=268435456 \
     "$repo_root/scripts/sem-eintr.c" -o "$work/sem-eintr.wasm"
   if [[ -z ${WASMTIME_THREADS:-} ]]; then return; fi

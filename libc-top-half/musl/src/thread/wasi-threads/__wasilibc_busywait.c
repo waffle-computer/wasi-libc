@@ -1,6 +1,8 @@
 #include <stdint.h>
 #include <time.h>
 #include <errno.h>
+#include <wasi/waffle_wait_signal.h>
+#include "pthread_impl.h"
 
 #define DEFINE_GLOBAL_GETTER(name, core_type, c_type) \
     static inline c_type name##_get(void) { \
@@ -41,7 +43,9 @@ int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_
                                       volatile int *cancel);
 
 // Waffle: a nonzero `cancel` is a cancellation point's request flag, tested on
-// every iteration.
+// every iteration. A signal handler ends the wait as it ends the wait
+// instruction. Handlers run in this loop on the main thread only: a secondary
+// thread takes its signals at waits, so one that spins here sees none.
 int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns,
                                      volatile int *cancel)
 {
@@ -57,7 +61,14 @@ int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_w
     // If we can't get the current time, we can't wait with a timeout.
     if (r) return r;
 
+    pthread_t self = __pthread_self();
+    self->wait_signal = WAFFLE_WAIT_SIGNAL_NONE;
     while (1) {
+        int mark = self->wait_signal;
+        if (mark != WAFFLE_WAIT_SIGNAL_NONE) {
+            return __waffle_wait_signal_result(mark, max_wait_ns);
+        }
+
         // Check timeout if it's a positive value
         if (max_wait_ns >= 0) {
             struct timespec now;
