@@ -169,6 +169,9 @@ __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_ppoll_hook(const __wasi_subscription_t *subscriptions,
                     __wasi_event_t *events, __wasi_size_t nsubscriptions,
                     __wasi_size_t *nevents, const uint64_t *sigmask);
+// Blocks every application signal on an exiting main thread in a program that
+// calls ppoll or pselect (wasi/waffle_exit_mask.h).
+__WAFFLE_HOOK extern void __waffle_block_exit_hook(void);
 
 int __waffle_chmod(const char *path, mode_t mode, int flag);
 int __waffle_nocwd_fchmodat(int dirfd, const char *path, mode_t mode, int flag);

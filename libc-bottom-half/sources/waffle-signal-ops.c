@@ -1,9 +1,9 @@
-// Signal mask, pending, raise, sigqueue, sigsuspend and pause over
+// Signal pending, raise, sigqueue, pause and sigsetjmp's mask over
 // Waffle's runtime_proc imports.
 //
 // Kept separate from waffle-signal.c / waffle-signal-dispatch.c so programs
-// that only inspect or modify signal masks or call raise() never pull the
-// exported __waffle_signal_dispatch thunk or runtime_proc.claim_signal.
+// that only inspect signals or call raise() never pull the exported
+// __waffle_signal_dispatch thunk or runtime_proc.claim_signal.
 
 #include <errno.h>
 #include <signal.h>
@@ -50,18 +50,6 @@ static int check_fork_landing(int rc) {
 // Defined with pthread_kill, so raise links it on the threads target.
 __attribute__((__visibility__("hidden"))) int __waffle_raise_on_thread(int sig);
 #endif
-
-int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
-  keep_abort_linked();
-  if (set && how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK) return EINVAL;
-  uint64_t bits = set ? __waffle_application_sigset(set) : 0;
-  uint64_t previous = 0;
-  // The host dispatches any newly unblocked handled signals before returning.
-  int result = check_fork_landing(__waffle_runtime_signal_mask(how, set ? &bits : 0, &previous));
-  if (result < 0) return -result;
-  if (old) __waffle_store_application_sigset(old, previous);
-  return 0;
-}
 
 int sigpending(sigset_t *set) {
   if (!set) {
@@ -113,9 +101,11 @@ int sigqueue(pid_t pid, int sig, const union sigval value) {
   return result < 0 ? fail(result) : 0;
 }
 
-// The block of the sigsuspend and pause cancellation points. It returns once
-// a handler has run, and SIGCANCEL counts as one inside a point.
-static int suspend_point(const uint64_t *mask, uint32_t mask_len) {
+// The block of the sigsuspend (waffle-sigsuspend.c) and pause cancellation
+// points. It returns once a handler has run, and SIGCANCEL counts as one inside
+// a point.
+__attribute__((__visibility__("hidden"))) int
+__waffle_suspend_point(const uint64_t *mask, uint32_t mask_len) {
   int outer = __waffle_cancel_point_enter();
   int result =
       WAFFLE_CANCEL_WINDOW(-EINTR, __waffle_runtime_sigsuspend(mask, mask_len));
@@ -124,16 +114,7 @@ static int suspend_point(const uint64_t *mask, uint32_t mask_len) {
                                       fail(result < 0 ? result : -EINTR));
 }
 
-int sigsuspend(const sigset_t *mask) {
-  if (!mask) {
-    errno = EFAULT;
-    return -1;
-  }
-  uint64_t bits = __waffle_application_sigset(mask);
-  return suspend_point(&bits, (uint32_t)sizeof bits);
-}
-
-int pause(void) { return suspend_point(0, 0u); }
+int pause(void) { return __waffle_suspend_point(0, 0u); }
 
 void __waffle_sigsetjmp_save(unsigned long *fl, unsigned long *ss,
                              unsigned long ss_size, int savemask) {

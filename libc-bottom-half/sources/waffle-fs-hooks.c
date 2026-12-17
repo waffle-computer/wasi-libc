@@ -12,6 +12,7 @@
 // This object defines the profile hooks, so it declares them strong.
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_cancel.h>
+#include <wasi/waffle_exit_mask.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_posix.h>
 
@@ -273,3 +274,7 @@ __wasi_errno_t __waffle_ppoll_hook(const __wasi_subscription_t *subscriptions,
   if (__waffle_fork_longjmp) __waffle_fork_longjmp();
   return __WASI_ERRNO_NOSYS;
 }
+
+#ifdef __wasm_atomics__
+void __waffle_block_exit_hook(void) { __waffle_block_application_signals(); }
+#endif
