@@ -8,7 +8,6 @@
 #include <wasi/file_utils.h>
 #include <wasi/waffle_cancel.h>
 #include <wasi/waffle_poll.h>
-#include <wasi/waffle_posix.h>
 #include <wasi/report-error.h>
 
 #if !defined(__wasip1__)
@@ -16,6 +15,8 @@
 #endif
 
 #if defined(__wasip1__)
+#include <wasi/waffle_posix.h>
+
 // Waffle: a marked event carries the descriptor's state as Linux's poll
 // computes it, so a drained pipe or pseudoterminal master whose peer left
 // reports POLLHUP alone, and a terminal whose master left reports POLLIN,

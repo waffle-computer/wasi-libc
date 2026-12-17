@@ -7,6 +7,22 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/select.h>
+#include <wasi/api.h>
+
+int32_t __real___imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out,
+                                                             int32_t count, int32_t ready);
+
+static uint64_t last_timeout;
+
+// Records the wait's clock, then waits in the host.
+int32_t __wrap___imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out,
+                                                             int32_t count, int32_t ready) {
+  const __wasi_subscription_t *subscriptions = (const __wasi_subscription_t *)in;
+  for (int32_t i = 0; i < count; i++)
+    if (subscriptions[i].u.tag == __WASI_EVENTTYPE_CLOCK)
+      last_timeout = subscriptions[i].u.u.clock.timeout;
+  return __real___imported_wasi_snapshot_preview1_poll_oneoff(in, out, count, ready);
+}
 
 int main(void) {
   struct timespec zero = {0, 0};
@@ -21,10 +37,11 @@ int main(void) {
   struct pollfd negative = {.fd = -1, .events = POLLIN};
   errno = 0;
   if (poll(&negative, 1, -1) != -1 || errno != ENOTSUP) return 6;
-  // The host accepts the clamped timeout.
+  // The timeout is clamped, and the host accepts it.
   struct timespec longest = {INT64_MAX, 999999999};
   struct pollfd output = {.fd = 1, .events = POLLOUT};
   if (ppoll(&output, 1, &longest, NULL) != 1 || output.revents != POLLOUT) return 7;
+  if (last_timeout != UINT64_MAX) return 8;
   puts("ppoll mask stock ok");
   return 0;
 }
