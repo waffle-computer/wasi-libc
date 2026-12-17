@@ -16,7 +16,7 @@ Waffle reserves the last two wasm32 table indices for `SIG_IGN` (−2) and `SIG_
 
 Any other open flag bit that libc does not define fails with `EINVAL`. Linux ignores unknown flags, but here they would reach the host as Preview 1 or Waffle open bits. A path-only open drops them with the rest, as Linux does.
 
-`<sys/resource.h>` declares `rlim_t`, `struct rlimit` and the `RLIM_*` and `RLIMIT_*` constants without `_WASI_EMULATED_PROCESS_CLOCKS`. `getrusage` and `struct rusage` still need that flag and `-lwasi-emulated-process-clocks`. `getrlimit` and `setrlimit` are not declared. `<dirent.h>` does not declare `opendirat`, so a program can define its own; `libc.a` still defines it for language bindings.
+`<sys/resource.h>` declares `rlim_t`, `struct rlimit` and the `RLIM_*` and `RLIMIT_*` constants without `_WASI_EMULATED_PROCESS_CLOCKS`. `getrusage` and `struct rusage` still need that flag and `-lwasi-emulated-process-clocks`. `getrlimit` and `setrlimit` are declared on the Preview 1 targets only. `<dirent.h>` does not declare `opendirat`, so a program can define its own; `libc.a` still defines it for language bindings.
 
 For a bare executable name, `posix_spawnp` searches the caller's `PATH`. To use a child's search path, link `waffle-process.o`, include `<spawn.h>` and call `__waffle_spawnp_with_path` with the same arguments plus the path value after `envp`. Pass `NULL` for an absent `PATH` to search `/bin:/usr/bin`. Empty entries search the child's working directory after file actions. A slash in the name bypasses the search. Only `envp` sets the child's environment.
 
