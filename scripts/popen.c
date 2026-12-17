@@ -16,6 +16,7 @@
 #include <wasi/api.h>
 #include <wasi/waffle_posix.h>
 #include <wasi/waffle_process.h>
+#include <wasi/version.h>
 
 enum {
   PREOPEN_FD = 3,
@@ -138,8 +139,11 @@ static int run_child(struct child *c, const char *request) {
   c->stdin_pipe = -1;
   c->status = 0;
   if (strcmp(c->command, "echo hello") == 0) {
+    // The stand-in kernel writes for the child, so a pending cancel never reaches it.
     static const char line[] = "hello\n";
-    if (out < 0 || write(out, line, sizeof line - 1) != sizeof line - 1)
+    __wasi_ciovec_t iov = {(const uint8_t *)line, sizeof line - 1};
+    size_t wrote = 0;
+    if (out < 0 || __wasi_fd_write(out, &iov, 1, &wrote) != 0 || wrote != sizeof line - 1)
       return -EIO;
     return 0;
   }
@@ -325,6 +329,51 @@ static void failures_leave_nothing(void) {
   check("failed spawn closes both ends", !is_open(last_pipe[0]) && !is_open(last_pipe[1]));
 }
 
+#ifdef __wasi_pthread_exit__
+// Stand-ins for pthread_cancel.o's hooks: a cancel is pending while cancel_pending is set, and
+// acting on it counts instead of exiting the thread. popen and pclose are not cancellation
+// points, as in musl, so their closes and wait must finish under a pending cancel.
+static int cancel_marker, cancel_pending, cancel_acted;
+
+int __waffle_cancel_mark(int marker) {
+  int previous = cancel_marker;
+  cancel_marker = marker;
+  return previous;
+}
+
+int __waffle_cancel_requested(void) { return cancel_marker && cancel_pending; }
+
+int __waffle_cancel_leave(int outer, int error) {
+  cancel_marker = outer;
+  if (outer || error != EINTR || !cancel_pending)
+    return error;
+  cancel_acted++;
+  return ECANCELED;
+}
+
+void __testcancel(void) {
+  if (cancel_pending)
+    cancel_acted++;
+}
+
+static void pending_cancel(void) {
+  char line[NAME_SIZE] = "";
+  int status;
+  cancel_pending = 1;
+  FILE *f = popen("echo hello", "r");
+  check("popen under a pending cancel", f != NULL);
+  if (!f)
+    return;
+  check("read under a pending cancel", fgets(line, sizeof line, f) && !strcmp(line, "hello\n"));
+  check("pclose under a pending cancel", pclose(f) == 0);
+  check("popen and pclose never act on a pending cancel", cancel_acted == 0);
+  errno = 0;
+  check("waitpid acts on a pending cancel",
+        waitpid(FIRST_PID, &status, 0) == -1 && errno == ECANCELED && cancel_acted == 1);
+  cancel_pending = 0;
+}
+#endif
+
 int main(void) {
   read_mode();
   write_mode();
@@ -332,6 +381,9 @@ int main(void) {
   close_on_exec();
   concurrent();
   failures_leave_nothing();
+#ifdef __wasi_pthread_exit__
+  pending_cancel();
+#endif
   check("pclose retried an interrupted wait", interrupted_waits > 1);
   if (failures)
     return 1;

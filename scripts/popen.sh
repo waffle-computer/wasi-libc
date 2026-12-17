@@ -4,8 +4,9 @@
 #   pipe installed as its stdin or stdout, closes that end in the parent, clears close-on-exec on
 #   its own end unless the mode has e, closes every other popen stream in the child, and cleans up
 #   after a failed spawn; pclose closes the stream and returns the child's wait status, retrying
-#   an interrupted wait. The guest wraps the kernel calls, so with WASMTIME set it runs against a
-#   stand-in kernel whose pipes are files in a scratch directory;
+#   an interrupted wait. On wasm32-wasip1-threads neither acts on a pending cancel, as in musl,
+#   while waitpid does. The guest wraps the kernel calls and the cancellation hooks, so with
+#   WASMTIME set it runs against a stand-in kernel whose pipes are files in a scratch directory;
 # - a stock link reaches posix_spawn and waitpid weakly and imports nothing from runtime_proc:
 #   popen fails with ENOSYS before it creates anything, and pclose fails with ENOSYS and leaves
 #   the stream open.

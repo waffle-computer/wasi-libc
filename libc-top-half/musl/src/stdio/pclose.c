@@ -13,21 +13,23 @@ int pclose(FILE *f)
 	return status;
 }
 #else
-/* Waffle: waitpid is in waffle-process.o, so libc.a reaches it weakly. Without
- * it no popen stream exists, and pclose fails with ENOSYS before it closes
- * anything. WASI has no raw wait4. */
-__attribute__((__weak__)) pid_t waitpid(pid_t, int *, int);
+#include <wasi/waffle_cancel.h>
+
+/* Waffle: musl's raw wait4 becomes the wait that never acts on a cancel. It is
+ * in waffle-process.o, so libc.a reaches it weakly. Without it no popen stream
+ * exists, and pclose fails with ENOSYS before it closes anything. */
+__attribute__((__weak__)) pid_t __waitpid_nocancel(pid_t, int *, int);
 
 int pclose(FILE *f)
 {
 	int status, r;
 	pid_t pid = f->pipe_pid;
-	if (!waitpid) {
+	if (!__waitpid_nocancel) {
 		errno = ENOSYS;
 		return -1;
 	}
 	fclose(f);
-	while ((r=waitpid(pid, &status, 0)) < 0 && errno == EINTR);
+	while ((r=__waitpid_nocancel(pid, &status, 0)) < 0 && errno == EINTR);
 	if (r<0) return -1;
 	return status;
 }

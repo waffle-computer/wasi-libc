@@ -453,6 +453,10 @@ pid_t waitpid(pid_t pid, int *status, int options) {
                                       waitpid_point(pid, status, options));
 }
 
+pid_t __waitpid_nocancel(pid_t pid, int *status, int options) {
+  return waitpid_point(pid, status, options);
+}
+
 pid_t wait(int *status) { return waitpid(-1, status, 0); }
 
 struct waffle_raw_timespec {
