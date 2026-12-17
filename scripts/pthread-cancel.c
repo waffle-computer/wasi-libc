@@ -11,7 +11,8 @@
 // without reaching the host, SIGCANCEL interrupts a blocked read, a disabled
 // or masked cancel does not, a committed result is returned, handlers run in
 // LIFO order and pthread_join reads PTHREAD_CANCELED. It also checks the
-// futex points, the dispatcher's answers and the continuation fork reset.
+// futex points, the dispatcher's answers and the continuation fork reset, and
+// that every canceled thread has announced its exit when its join returns.
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -37,6 +38,9 @@
 #define NSEC_PER_SEC 1000000000L
 #define EXIT_POLL_NS 1000000L
 #define EXIT_POLL_TRIES 10000
+// Long enough that a joiner woken before the announcement returns would see
+// it missing.
+#define ANNOUNCE_DELAY_NS 20000000L
 #define BYTE 'x'
 
 enum read_mode { READ_DISPATCH, READ_COMMIT_FIRST };
@@ -120,6 +124,21 @@ int __waffle_thread_kill_hook(int local, int sig) {
 }
 
 extern int32_t __waffle_signal_dispatch(void);
+
+static int announced;
+static pthread_t announcer;
+
+// The exit announcement waffle-process.o makes over runtime_proc.thread_exit,
+// which frees the thread's place in the kernel's thread limits. A canceled
+// thread still carries its request here, so the sleep, itself a point, also
+// checks that the exit path cannot be canceled.
+int __waffle_thread_exit_hook(void) {
+  struct timespec delay = {0, ANNOUNCE_DELAY_NS};
+  nanosleep(&delay, NULL);
+  announcer = pthread_self();
+  __atomic_add_fetch(&announced, 1, __ATOMIC_SEQ_CST);
+  return 0;
+}
 
 static int32_t deliver(int32_t iovs, int32_t nread) {
   struct iovec *iov = (struct iovec *)iovs;
@@ -300,12 +319,15 @@ static void expect_canceled(pthread_t thread, const char *what) {
   void *result = NULL;
   expect(pthread_join(thread, &result) == 0, "pthread_join");
   expect(result == PTHREAD_CANCELED, what);
+  expect(__atomic_load_n(&announced, __ATOMIC_SEQ_CST) == 1 && pthread_equal(announcer, thread),
+         "pthread_join returned before the canceled thread announced its exit");
 }
 
 static pthread_t start(void *(*fn)(void *)) {
   reset_host();
   canceled = 0;
   waiting = 0;
+  __atomic_store_n(&announced, 0, __ATOMIC_SEQ_CST);
   pthread_t thread;
   expect(pthread_create(&thread, NULL, fn, NULL) == 0, "pthread_create");
   return thread;
