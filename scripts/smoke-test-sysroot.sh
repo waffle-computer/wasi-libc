@@ -1948,6 +1948,7 @@ source "$repo_root/scripts/main-archive.sh"
 source "$repo_root/scripts/long-double.sh"
 source "$repo_root/scripts/inverse-trig.sh"
 source "$repo_root/scripts/popen.sh"
+source "$repo_root/scripts/pipe2.sh"
 source "$repo_root/scripts/ppoll-mask.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
