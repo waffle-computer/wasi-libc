@@ -121,6 +121,7 @@ __waffle_rp_signal
 __waffle_rp_signalfd
 __waffle_rp_spawn
 __waffle_rp_start_status
+__waffle_rp_thread_exit
 __waffle_rp_thread_id
 __waffle_rp_thread_id_of
 __waffle_rp_thread_kill

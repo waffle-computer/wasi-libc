@@ -43,6 +43,7 @@ RUNTIME_PROC("thread_id_of") extern int32_t
     __waffle_rp_thread_id_of(int32_t local);
 RUNTIME_PROC("thread_kill") extern int32_t
     __waffle_rp_thread_kill(int32_t local, int32_t signal);
+RUNTIME_PROC("thread_exit") extern int32_t __waffle_rp_thread_exit(void);
 #endif
 RUNTIME_PROC("parent_process_id") extern int32_t
     __waffle_rp_parent_process_id(void);
@@ -217,6 +218,11 @@ int __waffle_thread_id_of_hook(int local) {
 int __waffle_thread_kill_hook(int local, int sig) {
   return __waffle_rp_thread_kill(local, sig);
 }
+
+// Announces that the calling secondary thread is finishing, so the kernel
+// frees its place in the thread limits before libc wakes a joiner. Returns 0
+// or a negative errno. libc.a's thread exit reaches it weakly and ignores it.
+int __waffle_thread_exit_hook(void) { return __waffle_rp_thread_exit(); }
 #endif
 
 static int kill_group_dispatch(int32_t pgid, int sig) {

@@ -79,6 +79,7 @@ if [[ "$target" == *-threads ]]; then
     -Wl,--wrap=__lock,--wrap=__unlock,--wrap=__waffle_runtime_signal,--wrap=__waffle_rp_fd_cloexec \
     -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_prestat_dir_name,--wrap=__wasi_fd_fdstat_get \
     -Wl,--wrap=__wasi_fd_close,--wrap=__wasi_fd_renumber,--wrap=__waffle_rp_fd_dup \
+    -Wl,--wrap=__waffle_rp_thread_exit \
     "$repo_root/scripts/preopen-race.c" "$libdir/waffle-process.o" -o "$work/preopen-race.wasm"
   if [[ -n "${WASMTIME_THREADS:-}" ]]; then
     timeout 120 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \

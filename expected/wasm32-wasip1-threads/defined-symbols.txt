@@ -427,6 +427,7 @@ __waffle_stdio_ofl_lock
 __waffle_sync_hook
 __waffle_sysinfo_hook
 __waffle_syslog_lock
+__waffle_thread_exit_hook
 __waffle_thread_id_of_hook
 __waffle_thread_kill_hook
 __waffle_tl_atfork
