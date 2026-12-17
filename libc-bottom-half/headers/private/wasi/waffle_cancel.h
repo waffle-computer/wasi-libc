@@ -129,9 +129,14 @@ __WAFFLE_NOCANCEL int __open_nocancel(const char *path, int oflag, mode_t mode);
 __WAFFLE_NOCANCEL ssize_t __read_nocancel(int fd, void *buf, size_t nbyte);
 __WAFFLE_NOCANCEL ssize_t __readv_nocancel(int fd, const struct iovec *iov,
                                            int iovcnt);
-// The caller has checked that `offset` is not negative.
-__WAFFLE_NOCANCEL ssize_t __pread_nocancel(int fd, void *buf, size_t nbyte,
-                                           off_t offset);
+// The caller has checked that `offset` is not negative. libc.so exports it for
+// mmap, which is in libwasi-emulated-mman.so.
+#ifdef __PIC__
+__attribute__((__visibility__("default")))
+#else
+__WAFFLE_NOCANCEL
+#endif
+ssize_t __pread_nocancel(int fd, void *buf, size_t nbyte, off_t offset);
 __WAFFLE_NOCANCEL ssize_t __writev_nocancel(int fd, const struct iovec *iov,
                                             int iovcnt);
 __WAFFLE_NOCANCEL int __close_nocancel(int fd);
