@@ -1238,10 +1238,12 @@ optopt
 optreset
 pathconf
 pause
+pclose
 perror
 pipe
 pipe2
 poll
+popen
 posix_close
 posix_fadvise
 posix_fallocate

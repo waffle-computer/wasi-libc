@@ -158,7 +158,7 @@ FILE *tmpfile(void);
 FILE *fmemopen(void *__restrict, size_t, const char *__restrict);
 FILE *open_memstream(char **, size_t *);
 FILE *fdopen(int, const char *);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no popen */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) /* Waffle: popen needs waffle-process.o */
 FILE *popen(const char *, const char *);
 int pclose(FILE *);
 #endif
