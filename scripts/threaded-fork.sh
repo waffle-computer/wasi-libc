@@ -88,17 +88,17 @@ for mode in gc nogc; do
     FUNC=pthread_key_create: FUNC=__pthread_key_atfork: \
     FUNC=__ofl_lock: FUNC=__pthread_create: FUNC=__waffle_tl_atfork: \
     EXPORT=0:wasi_thread_start:; do
-    if printf '%s\n' "$min_info" | grep -Fq "$forbidden"; then
+    if grep -Fq "$forbidden" <<< "$min_info"; then
       echo "FAIL: minimal threaded fork ($mode) unexpectedly retained $forbidden" >&2
       exit 1
     fi
   done
-  if printf '%s\n' "$min_info" | grep -Fq 'IMPORT=wasi.thread-spawn:'; then
+  if grep -Fq 'IMPORT=wasi.thread-spawn:' <<< "$min_info"; then
     echo "FAIL: minimal threaded fork ($mode) unexpectedly retained IMPORT=wasi.thread-spawn:" >&2
     exit 1
   fi
   for required in FUNC=__fork_lock: FUNC=__inhibit_ptc: FUNC=__malloc_atfork:; do
-    if ! printf '%s\n' "$min_info" | grep -Fq "$required"; then
+    if ! grep -Fq "$required" <<< "$min_info"; then
       echo "FAIL: minimal threaded fork ($mode) missing mandatory $required" >&2
       exit 1
     fi
@@ -106,7 +106,7 @@ for mode in gc nogc; do
 done
 
 # Confirm threaded links with pthread_create resolve __waffle_tl_atfork strongly.
-if ! inspect_wasm "$work/threaded-locks.wasm" | grep -Fq 'FUNC=__waffle_tl_atfork:'; then
+if ! grep -Fq 'FUNC=__waffle_tl_atfork:' <<< "$(inspect_wasm "$work/threaded-locks.wasm")"; then
   echo "FAIL: threaded-locks.wasm missing strong __waffle_tl_atfork from pthread_exit_core.c" >&2
   exit 1
 fi

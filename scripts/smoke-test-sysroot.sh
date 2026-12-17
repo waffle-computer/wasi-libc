@@ -162,6 +162,15 @@ PY
 }
 
 readonly repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# grep -q exits at its first match. A command still writing to it then dies of SIGPIPE, and
+# pipefail turns that match into a miss. Give grep -q a here-string or a file instead.
+# The pattern also covers a pipe whose grep is on the next line.
+if grep -lPz '(?<!\|)\|[\s\\]*grep( -[A-Za-z]+)* (-[A-Za-z]*q|--quiet)' "$repo_root"/scripts/*.sh; then
+  echo "FAIL: a pipe into grep -q can miss a match under pipefail" >&2
+  exit 1
+fi
+
 readonly modes_header="$repo_root/libc-bottom-half/headers/private/wasi/waffle_signal_modes.h"
 rp_mode() {
   sed -n "s/^#define $1 \([0-9][0-9]*\)\$/\1/p" "$modes_header"
@@ -201,7 +210,7 @@ if printf '%s\n' "$stock_info" | grep -E '^IMPORT=runtime_(proc|fs|net)\.'; then
   echo "FAIL: stock WASI guest unexpectedly imported runtime_*" >&2
   exit 1
 fi
-if printf '%s\n' "$stock_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+if grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$stock_info"; then
   echo "FAIL: stock WASI guest unexpectedly exported __waffle_signal_dispatch" >&2
   exit 1
 fi
@@ -209,7 +218,7 @@ if ! "$objdump" --disassemble-symbols=__wasilibc_populate_preopens "$work/stock.
   echo "FAIL: stock WASI guest missing __wasilibc_populate_preopens" >&2
   exit 1
 fi
-if ! printf '%s\n' "$stock_info" | grep -qx 'IMPORT=wasi_snapshot_preview1.fd_fdstat_get:(i32,i32)->(i32)'; then
+if ! grep -qx 'IMPORT=wasi_snapshot_preview1.fd_fdstat_get:(i32,i32)->(i32)' <<< "$stock_info"; then
   echo "FAIL: stock WASI guest missing wasi_snapshot_preview1.fd_fdstat_get import" >&2
   exit 1
 fi
@@ -640,7 +649,7 @@ if ! grep -Fxq 'IMPORT=runtime_fs.path_mkfifo:(i32,i32,i32,i32)->(i32)' <<< "$fi
   exit 1
 fi
 # --gc-sections drops the hook, and its import, from a profile guest that never creates a FIFO.
-if printf '%s\n' "$profile_info" | grep -q '^IMPORT=runtime_fs\.path_mkfifo:'; then
+if grep -q '^IMPORT=runtime_fs\.path_mkfifo:' <<< "$profile_info"; then
   echo "FAIL: the profile guest imported runtime_fs.path_mkfifo without calling mkfifo" >&2
   exit 1
 fi
@@ -1080,7 +1089,7 @@ if ! grep -Fxq 'IMPORT=runtime_fs.path_truncate:(i32,i32,i32,i64)->(i32)' <<< "$
   exit 1
 fi
 # --gc-sections drops the hook, and its import, from a profile guest that never truncates by path.
-if printf '%s\n' "$profile_info" | grep -q '^IMPORT=runtime_fs\.path_truncate:'; then
+if grep -q '^IMPORT=runtime_fs\.path_truncate:' <<< "$profile_info"; then
   echo "FAIL: the profile guest imported runtime_fs.path_truncate without calling truncate" >&2
   exit 1
 fi
@@ -1888,16 +1897,16 @@ for spec in \
   "fork_exit:(i32)->(i32)" \
   "fork_restore:()->(i32)" \
   "waitid:(i32,i32,i32,i32)->(i32)"; do
-  if ! printf '%s\n' "$fork_info" | grep -qx "IMPORT=runtime_proc.$spec"; then
+  if ! grep -qx "IMPORT=runtime_proc.$spec" <<< "$fork_info"; then
     echo "FAIL: fork-profile guest missing runtime_proc.$spec import" >&2
     exit 1
   fi
 done
-if printf '%s\n' "$fork_info" | grep -Eq '^IMPORT=runtime_proc\.(wait|wait_pid):'; then
+if grep -Eq '^IMPORT=runtime_proc\.(wait|wait_pid):' <<< "$fork_info"; then
   echo "FAIL: fork-profile guest still imported retired runtime_proc.wait/wait_pid" >&2
   exit 1
 fi
-if ! printf '%s\n' "$fork_info" | grep -Eq '^TAGS=[1-9]'; then
+if ! grep -Eq '^TAGS=[1-9]' <<< "$fork_info"; then
   echo "FAIL: fork-profile guest missing Wasm exception tag" >&2
   exit 1
 fi
@@ -1983,7 +1992,7 @@ if [[ "$continuation_runtime_imports" != "$expected_continuation_imports" ]]; th
   printf '%s\n' "$continuation_runtime_imports" >&2
   exit 1
 fi
-if ! printf '%s\n' "$continuation_object_info" | grep -qx 'SEGMENT=.bss.__waffle_fork_arena:16'; then
+if ! grep -qx 'SEGMENT=.bss.__waffle_fork_arena:16' <<< "$continuation_object_info"; then
   echo "FAIL: waffle-continuation-fork.o has no 16-byte-aligned .bss.__waffle_fork_arena segment" >&2
   exit 1
 fi
@@ -2007,8 +2016,8 @@ readonly musl_internal_includes=(-I "$repo_root/libc-top-half/musl/src/include"
   "${musl_internal_includes[@]}" \
   -D__WAFFLE_TEST_FORK_ARENA_BYTES=4096 \
   -c "$repo_root/libc-bottom-half/sources/waffle-continuation-fork.c" -o "$work/test-arena.o"
-if ! "$sdk/bin/llvm-nm" --print-size "$work/test-arena.o" |
-  grep -Eq '^[0-9a-f]+ 00001000 [DdBb] __waffle_fork_arena$'; then
+test_arena_symbols=$("$sdk/bin/llvm-nm" --print-size "$work/test-arena.o")
+if ! grep -Eq '^[0-9a-f]+ 00001000 [DdBb] __waffle_fork_arena$' <<< "$test_arena_symbols"; then
   echo "FAIL: __WAFFLE_TEST_FORK_ARENA_BYTES does not size the test arena" >&2
   exit 1
 fi
@@ -2037,12 +2046,12 @@ for spec in \
   "runtime_proc.fork_reserve:()->(i32)" \
   "runtime_proc.fork_resume:()->(i32)" \
   "wafflify.suspend:(i32,i32)->(i32)"; do
-  if ! printf '%s\n' "$continuation_info" | grep -qx "IMPORT=$spec"; then
+  if ! grep -qx "IMPORT=$spec" <<< "$continuation_info"; then
     echo "FAIL: continuation-profile guest missing $spec import" >&2
     exit 1
   fi
 done
-if printf '%s\n' "$continuation_info" | grep -Eq '^IMPORT=runtime_proc\.fork_(begin|exit|restore):'; then
+if grep -Eq '^IMPORT=runtime_proc\.fork_(begin|exit|restore):' <<< "$continuation_info"; then
   echo "FAIL: continuation-profile guest imported a Phase 1 fork call" >&2
   exit 1
 fi
@@ -2288,7 +2297,7 @@ fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
   -Wl,--gc-sections -Wl,--max-memory=268435456 -Wl,-Map="$work/sockets-unused.map" \
   "$work/stock.c" "$libdir/waffle-sockets.o" -o "$work/sockets-unused.wasm"
-if inspect_wasm "$work/sockets-unused.wasm" | grep -q '^IMPORT=runtime_net\.'; then
+if grep -q '^IMPORT=runtime_net\.' <<< "$(inspect_wasm "$work/sockets-unused.wasm")"; then
   echo "FAIL: unused waffle-sockets.o leaked runtime_net imports under --gc-sections" >&2
   exit 1
 fi
@@ -2326,7 +2335,7 @@ message_imports=(
 for spec in \
   "socketpair:(i32,i32,i32,i32)->(i32)" \
   "${message_imports[@]}"; do
-  if ! printf '%s\n' "$sock_info" | grep -qx "IMPORT=runtime_net.$spec"; then
+  if ! grep -qx "IMPORT=runtime_net.$spec" <<< "$sock_info"; then
     echo "FAIL: sockets guest missing runtime_net.$spec import" >&2
     exit 1
   fi
@@ -2383,16 +2392,16 @@ for spec in \
   "socket:(i32,i32,i32,i32)->(i32)" \
   "sendto:(i32,i32,i32,i32,i32,i32,i32)->(i32)" \
   "recvfrom:(i32,i32,i32,i32,i32,i32,i32,i32)->(i32)"; do
-  if ! printf '%s\n' "$udp_info" | grep -qx "IMPORT=runtime_net.$spec"; then
+  if ! grep -qx "IMPORT=runtime_net.$spec" <<< "$udp_info"; then
     echo "FAIL: UDP sockets guest missing runtime_net.$spec import" >&2
     exit 1
   fi
 done
-if printf '%s\n' "$sock_info" | grep -q '^IMPORT=runtime_proc\.'; then
+if grep -q '^IMPORT=runtime_proc\.' <<< "$sock_info"; then
   echo "FAIL: buffered sockets guest without signals leaked runtime_proc imports" >&2
   exit 1
 fi
-if printf '%s\n' "$sock_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+if grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$sock_info"; then
   echo "FAIL: buffered sockets guest without signals exported __waffle_signal_dispatch" >&2
   exit 1
 fi
@@ -2547,12 +2556,12 @@ for spec in \
   "socket:(i32,i32,i32,i32)->(i32)" \
   "sendto:(i32,i32,i32,i32,i32,i32,i32)->(i32)" \
   "${message_imports[@]}"; do
-  if ! printf '%s\n' "$resolver_info" | grep -qx "IMPORT=runtime_net.$spec"; then
+  if ! grep -qx "IMPORT=runtime_net.$spec" <<< "$resolver_info"; then
     echo "FAIL: resolver guest missing runtime_net.$spec import" >&2
     exit 1
   fi
 done
-if printf '%s\n' "$resolver_info" | grep -q '^IMPORT=runtime_proc\.'; then
+if grep -q '^IMPORT=runtime_proc\.' <<< "$resolver_info"; then
   echo "FAIL: resolver guest leaked runtime_proc imports" >&2
   exit 1
 fi
@@ -2612,7 +2621,7 @@ fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 "${h_errno_flags[@]}" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/h-errno.c" -o "$work/h-errno.wasm"
-if inspect_wasm "$work/h-errno.wasm" | grep -q '^IMPORT=runtime_net\.'; then
+if grep -q '^IMPORT=runtime_net\.' <<< "$(inspect_wasm "$work/h-errno.wasm")"; then
   echo "FAIL: a stock herror/h_errno guest imported runtime_net" >&2
   exit 1
 fi
@@ -2665,22 +2674,22 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/abort-only.c" "$libdir/waffle-process.o" -o "$work/abort-only.wasm"
 abort_info=$(inspect_wasm "$work/abort-only.wasm")
-if printf '%s\n' "$abort_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+if grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$abort_info"; then
   echo "FAIL: abort-only command unexpectedly exported __waffle_signal_dispatch" >&2
   exit 1
 fi
-if printf '%s\n' "$abort_info" | grep -q '^IMPORT=runtime_proc\.claim_signal'; then
+if grep -q '^IMPORT=runtime_proc\.claim_signal' <<< "$abort_info"; then
   echo "FAIL: abort-only command unexpectedly imported runtime_proc.claim_signal" >&2
   exit 1
 fi
 # abort() is RAISE then ABORT over runtime_proc.signal: it never touches the
 # mask or the action table, so it imports signal and nothing else from the
 # signal surface, and libc.a keeps no helper that resets SIGABRT.
-if ! printf '%s\n' "$abort_info" | grep -qx 'IMPORT=runtime_proc.signal:(i32,i32)->(i32)'; then
+if ! grep -qx 'IMPORT=runtime_proc.signal:(i32,i32)->(i32)' <<< "$abort_info"; then
   echo "FAIL: abort-only command does not import runtime_proc.signal:(i32,i32)->(i32)" >&2
   exit 1
 fi
-if printf '%s\n' "$abort_info" | grep -q '^IMPORT=runtime_proc\.signal_mask'; then
+if grep -q '^IMPORT=runtime_proc\.signal_mask' <<< "$abort_info"; then
   echo "FAIL: abort-only command unexpectedly imported runtime_proc.signal_mask" >&2
   exit 1
 fi
@@ -2734,11 +2743,11 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/raise-only.c" -o "$work/raise-only.wasm"
 raise_info=$(inspect_wasm "$work/raise-only.wasm")
-if printf '%s\n' "$raise_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+if grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$raise_info"; then
   echo "FAIL: raise-only guest unexpectedly exported __waffle_signal_dispatch" >&2
   exit 1
 fi
-if printf '%s\n' "$raise_info" | grep -q '^IMPORT=runtime_proc\.claim_signal'; then
+if grep -q '^IMPORT=runtime_proc\.claim_signal' <<< "$raise_info"; then
   echo "FAIL: raise-only guest unexpectedly imported runtime_proc.claim_signal" >&2
   exit 1
 fi
@@ -2760,12 +2769,12 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/signal-func-only.c" -o "$work/signal-func-only.wasm"
 sigfn_info=$(inspect_wasm "$work/signal-func-only.wasm")
-if ! printf '%s\n' "$sigfn_info" | grep -qx 'EXPORT=0:__waffle_signal_dispatch:()->(i32)'; then
+if ! grep -qx 'EXPORT=0:__waffle_signal_dispatch:()->(i32)' <<< "$sigfn_info"; then
   echo "FAIL: signal()-only guest missing exact __waffle_signal_dispatch:()->(i32) export" >&2
   exit 1
 fi
 for spec in "signal:(i32,i32)->(i32)" "signal_mask:(i32,i32,i32)->(i32)" "claim_signal:(i32)->(i32)"; do
-  if ! printf '%s\n' "$sigfn_info" | grep -qx "IMPORT=runtime_proc.$spec"; then
+  if ! grep -qx "IMPORT=runtime_proc.$spec" <<< "$sigfn_info"; then
     echo "FAIL: signal()-only guest missing runtime_proc.$spec import" >&2
     exit 1
   fi
@@ -2804,7 +2813,7 @@ EOF
   -Wl,-mllvm,-wasm-enable-sjlj -Wl,-mllvm,-wasm-use-legacy-eh=false \
   "$work/sigaction-used.c" -lsetjmp -o "$work/sigaction-used.wasm"
 sig_info=$(inspect_wasm "$work/sigaction-used.wasm")
-if ! printf '%s\n' "$sig_info" | grep -qx 'EXPORT=0:__waffle_signal_dispatch:()->(i32)'; then
+if ! grep -qx 'EXPORT=0:__waffle_signal_dispatch:()->(i32)' <<< "$sig_info"; then
   echo "FAIL: sigaction guest missing exact __waffle_signal_dispatch:()->(i32) export" >&2
   exit 1
 fi
@@ -2813,16 +2822,16 @@ for spec in \
   "signal_mask:(i32,i32,i32)->(i32)" \
   "claim_signal:(i32)->(i32)" \
   "sigsuspend:(i32,i32)->(i32)"; do
-  if ! printf '%s\n' "$sig_info" | grep -qx "IMPORT=runtime_proc.$spec"; then
+  if ! grep -qx "IMPORT=runtime_proc.$spec" <<< "$sig_info"; then
     echo "FAIL: sigaction/sigsuspend guest missing runtime_proc.$spec import" >&2
     exit 1
   fi
 done
-if ! printf '%s\n' "$sig_info" | grep -Eq '^TAGS=[1-9]'; then
+if ! grep -Eq '^TAGS=[1-9]' <<< "$sig_info"; then
   echo "FAIL: sigsetjmp/siglongjmp guest missing Wasm exception tag" >&2
   exit 1
 fi
-if printf '%s\n' "$sig_info" | grep -q '^IMPORT=runtime_proc\.sigtimedwait:'; then
+if grep -q '^IMPORT=runtime_proc\.sigtimedwait:' <<< "$sig_info"; then
   echo "FAIL: sigaction/sigsuspend guest unexpectedly imported runtime_proc.sigtimedwait" >&2
   exit 1
 fi
@@ -2849,15 +2858,15 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/sigprocmask-only.c" -o "$work/sigprocmask-only.wasm"
 sigmask_info=$(inspect_wasm "$work/sigprocmask-only.wasm")
-if ! printf '%s\n' "$sigmask_info" | grep -qx 'IMPORT=runtime_proc.signal_mask:(i32,i32,i32)->(i32)'; then
+if ! grep -qx 'IMPORT=runtime_proc.signal_mask:(i32,i32,i32)->(i32)' <<< "$sigmask_info"; then
   echo "FAIL: sigprocmask-only guest missing runtime_proc.signal_mask import" >&2
   exit 1
 fi
-if printf '%s\n' "$sigmask_info" | grep -q '^IMPORT=runtime_proc\.sigtimedwait:'; then
+if grep -q '^IMPORT=runtime_proc\.sigtimedwait:' <<< "$sigmask_info"; then
   echo "FAIL: sigprocmask-only guest unexpectedly imported runtime_proc.sigtimedwait" >&2
   exit 1
 fi
-if printf '%s\n' "$sigmask_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+if grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$sigmask_info"; then
   echo "FAIL: sigprocmask-only guest unexpectedly exported __waffle_signal_dispatch" >&2
   exit 1
 fi
@@ -2882,15 +2891,15 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/sigtimedwait-used.c" -o "$work/sigtimedwait-used.wasm"
 sigwait_info=$(inspect_wasm "$work/sigtimedwait-used.wasm")
-if ! printf '%s\n' "$sigwait_info" | grep -qx 'IMPORT=runtime_proc.sigtimedwait:(i32,i32,i32,i32)->(i32)'; then
+if ! grep -qx 'IMPORT=runtime_proc.sigtimedwait:(i32,i32,i32,i32)->(i32)' <<< "$sigwait_info"; then
   echo "FAIL: sigtimedwait/sigwaitinfo/sigwait guest missing runtime_proc.sigtimedwait:(i32,i32,i32,i32)->(i32)" >&2
   exit 1
 fi
-if printf '%s\n' "$sigwait_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+if grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$sigwait_info"; then
   echo "FAIL: sigtimedwait guest unexpectedly exported __waffle_signal_dispatch" >&2
   exit 1
 fi
-if printf '%s\n' "$sigwait_info" | grep -q '^IMPORT=runtime_proc\.claim_signal'; then
+if grep -q '^IMPORT=runtime_proc\.claim_signal' <<< "$sigwait_info"; then
   echo "FAIL: sigtimedwait guest unexpectedly imported runtime_proc.claim_signal" >&2
   exit 1
 fi
@@ -3087,12 +3096,12 @@ for spec in \
   "waitid:(i32,i32,i32,i32)->(i32)" \
   "start_status:(i32)->(i32)" \
   "release_start_status:(i32)->(i32)"; do
-  if ! printf '%s\n' "$wait_info" | grep -qx "IMPORT=runtime_proc.$spec"; then
+  if ! grep -qx "IMPORT=runtime_proc.$spec" <<< "$wait_info"; then
     echo "FAIL: wait/spawn guest missing runtime_proc.$spec import" >&2
     exit 1
   fi
 done
-if printf '%s\n' "$wait_info" | grep -Eq '^IMPORT=runtime_proc\.(wait|wait_pid):'; then
+if grep -Eq '^IMPORT=runtime_proc\.(wait|wait_pid):' <<< "$wait_info"; then
   echo "FAIL: wait/spawn guest still imported retired runtime_proc.wait/wait_pid" >&2
   exit 1
 fi
@@ -3225,7 +3234,7 @@ for spec in \
   "timer_gettime:(i32,i32)->(i32)" \
   "timer_getoverrun:(i32)->(i32)" \
   "timer_delete:(i32)->(i32)"; do
-  if ! printf '%s\n' "$timers_info" | grep -qx "IMPORT=runtime_proc.$spec"; then
+  if ! grep -qx "IMPORT=runtime_proc.$spec" <<< "$timers_info"; then
     echo "FAIL: timers guest missing runtime_proc.$spec import" >&2
     exit 1
   fi
@@ -3254,7 +3263,7 @@ if grep -Fq 'IMPORT=runtime_fs.' <<< "$sleep_proc_info"; then
   echo "FAIL: sleep-only process guest retained unused filesystem hooks" >&2
   exit 1
 fi
-if ! printf '%s\n' "$sleep_proc_info" | grep -qx 'IMPORT=runtime_proc.clock_nanosleep:(i32,i32,i32,i32)->(i32)'; then
+if ! grep -qx 'IMPORT=runtime_proc.clock_nanosleep:(i32,i32,i32,i32)->(i32)' <<< "$sleep_proc_info"; then
   echo "FAIL: sleep-only process guest missing runtime_proc.clock_nanosleep import" >&2
   exit 1
 fi
@@ -3269,11 +3278,11 @@ fi
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/sleep-only.c" -o "$work/sleep-stock.wasm"
 sleep_stock_info=$(inspect_wasm "$work/sleep-stock.wasm")
-if ! printf '%s\n' "$sleep_stock_info" | grep -qx 'IMPORT=wasi_snapshot_preview1.poll_oneoff:(i32,i32,i32,i32)->(i32)'; then
+if ! grep -qx 'IMPORT=wasi_snapshot_preview1.poll_oneoff:(i32,i32,i32,i32)->(i32)' <<< "$sleep_stock_info"; then
   echo "FAIL: stock WASI sleep guest missing wasi_snapshot_preview1.poll_oneoff import" >&2
   exit 1
 fi
-if printf '%s\n' "$sleep_stock_info" | grep -q '^IMPORT=runtime_proc\.'; then
+if grep -q '^IMPORT=runtime_proc\.' <<< "$sleep_stock_info"; then
   echo "FAIL: stock WASI sleep guest unexpectedly imported runtime_proc.*" >&2
   exit 1
 fi
@@ -3303,15 +3312,15 @@ EOF
     -Wl,--max-memory=268435456 "$work/threads.c" "$libdir/waffle-process.o" \
     -o "$work/threads.wasm"
   threads_info=$(inspect_wasm "$work/threads.wasm")
-  if ! printf '%s\n' "$threads_info" | grep -qx 'IMPORT=wasi.thread-spawn:(i32)->(i32)'; then
+  if ! grep -qx 'IMPORT=wasi.thread-spawn:(i32)->(i32)' <<< "$threads_info"; then
     echo "FAIL: threads guest missing wasi.thread-spawn import" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$threads_info" | grep -qx 'EXPORT=0:wasi_thread_start:(i32,i32)->()'; then
+  if ! grep -qx 'EXPORT=0:wasi_thread_start:(i32,i32)->()' <<< "$threads_info"; then
     echo "FAIL: threads guest missing wasi_thread_start export" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$threads_info" | grep -q '^EXPORT=0:__waffle_signal_dispatch'; then
+  if ! grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$threads_info"; then
     echo "FAIL: threads guest linking sigaction() missing __waffle_signal_dispatch export" >&2
     exit 1
   fi
@@ -3589,7 +3598,7 @@ for spec in \
   "runtime_proc.fork_reserve:()->(i32)" \
   "runtime_proc.fork_resume:()->(i32)" \
   "wafflify.suspend:(i32,i32)->(i32)"; do
-  if ! printf '%s\n' "$vfork_info" | grep -qx "IMPORT=$spec"; then
+  if ! grep -qx "IMPORT=$spec" <<< "$vfork_info"; then
     echo "FAIL: continuation vfork guest missing $spec import" >&2
     exit 1
   fi
@@ -3715,7 +3724,7 @@ EOF
   -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
   "$work/sync-stock.c" -o "$work/sync-stock.wasm"
 sync_stock_info=$(inspect_wasm "$work/sync-stock.wasm")
-if printf '%s\n' "$sync_stock_info" | grep -Eq '^IMPORT=runtime_'; then
+if grep -Eq '^IMPORT=runtime_' <<< "$sync_stock_info"; then
   echo "FAIL: stock sync() guest unexpectedly imported runtime_*" >&2
   exit 1
 fi
