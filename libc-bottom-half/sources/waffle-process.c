@@ -115,9 +115,20 @@ static int descriptor_result(int32_t result) {
   return result < 0 ? fail(result) : result;
 }
 
-// Only O_CLOEXEC is supported. O_NONBLOCK is refused before anything is allocated.
+// Makes both ends of a new pipe nonblocking. No other code has the descriptors
+// yet, so nobody sees a pipe that still blocks.
+static int set_nonblocking(const int32_t pair[2]) {
+  __wasi_errno_t error =
+      __wasi_fd_fdstat_set_flags(pair[0], __WASI_FDFLAGS_NONBLOCK);
+  if (error == 0)
+    error = __wasi_fd_fdstat_set_flags(pair[1], __WASI_FDFLAGS_NONBLOCK);
+  return error;
+}
+
+// Any flag but O_CLOEXEC and O_NONBLOCK fails before a pipe is created, also
+// O_EXCL, which asks Linux for a notification pipe. <fcntl.h> has no O_DIRECT.
 int pipe2(int fd[2], int flags) {
-  if ((flags & ~O_CLOEXEC) != 0) {
+  if ((flags & ~(O_CLOEXEC | O_NONBLOCK)) != 0) {
     errno = EINVAL;
     return -1;
   }
@@ -126,6 +137,13 @@ int pipe2(int fd[2], int flags) {
       __waffle_rp_pipe2(pair, (flags & O_CLOEXEC) != 0 ? RP_CLOEXEC : 0);
   if (result < 0)
     return fail(result);
+  int error = (flags & O_NONBLOCK) != 0 ? set_nonblocking(pair) : 0;
+  if (error != 0) {
+    __close_nocancel(pair[0]);
+    __close_nocancel(pair[1]);
+    errno = error;
+    return -1;
+  }
   fd[0] = pair[0];
   fd[1] = pair[1];
   return 0;
