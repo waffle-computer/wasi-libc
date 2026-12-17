@@ -56,6 +56,9 @@ struct pthread {
 	/* Set while the thread is inside a cancellation point
 	 * (wasi/waffle_cancel.h); read by its own dispatcher. */
 	volatile unsigned char cancelpoint;
+	/* The signal handler that ended the thread's current futex wait
+	 * (wasi/waffle_wait_signal.h); written by its own dispatcher. */
+	volatile unsigned char wait_signal;
 #endif
 	unsigned char *map_base;
 	size_t map_size;

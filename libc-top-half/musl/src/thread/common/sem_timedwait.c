@@ -25,6 +25,10 @@ int sem_timedwait(sem_t *restrict sem, const struct timespec *restrict at)
 		r = __timedwait_cp(sem->__val, 0x80000000, CLOCK_REALTIME, at, priv);
 		pthread_cleanup_pop(1);
 		if (r) {
+#ifdef __wasi_pthread_exit__
+			/* The interrupted wait may have consumed a post's wake. */
+			if (r == EINTR) __wake(sem->__val, 1, priv);
+#endif
 			errno = r;
 			return -1;
 		}

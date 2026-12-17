@@ -456,6 +456,7 @@ __waffle_tz_lock
 __waffle_umask_hook
 __waffle_uname_release_hook
 __waffle_unpack_itimerspec
+__waffle_wait_signal_swap
 __wait
 __waitpid_nocancel
 __wake

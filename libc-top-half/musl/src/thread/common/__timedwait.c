@@ -55,7 +55,7 @@ static int wait_cp(volatile int *addr, int val, clockid_t clk,
 		__WASILIBC_FUTEX_TIMESPEC_ABSOLUTE, cancel);
 	if (!cancel) return r;
 	if (r != ECANCELED && !__atomic_load_n(cancel, __ATOMIC_ACQUIRE)) return r;
-	if (!r) __wake(addr, 1, priv);
+	if (!r || r == EINTR) __wake(addr, 1, priv);
 	return -__cancel();
 }
 #endif

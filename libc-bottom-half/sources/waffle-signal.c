@@ -16,6 +16,7 @@
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
 #include <wasi/waffle_signal_modes.h>
+#include <wasi/waffle_wait_signal.h>
 
 #define WAFFLE_IMPORT(name) \
   __attribute__((__import_module__("runtime_proc"), __import_name__(#name)))
@@ -178,6 +179,9 @@ __waffle_signal_dispatch_impl(void) {
   }
 
   unlock_sigaction();
+  // Taken in the critical section: once it ends, a checkpoint can deliver a
+  // second signal, and that one must find the mark already taken.
+  int earlier = __waffle_wait_signal_take();
   __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_EXIT);
 
   // The handler runs outside the interrupted cancellation point: its own
@@ -195,6 +199,7 @@ __waffle_signal_dispatch_impl(void) {
       SIG_SETMASK | WAFFLE_SIGMASK_NO_DISPATCH, &old_mask, NULL);
   if (restore_rc > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
   __waffle_cancel_swap_marker(point);
+  __waffle_wait_signal_handled(earlier, local_act.sa_flags & SA_RESTART);
 
   // A cancel that can act withholds SA_RESTART, so the point sees EINTR.
   int restart =

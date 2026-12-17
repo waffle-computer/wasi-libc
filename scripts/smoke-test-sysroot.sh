@@ -3491,6 +3491,7 @@ fi
 # 10c. Real secondary return and creation exclusion with scripted host outcomes.
 if [[ "$target" == *-threads ]]; then
   source "$repo_root/scripts/threaded-fork.sh"
+  source "$repo_root/scripts/sem-eintr.sh"
 fi
 
 # 10d. Entry shapes (0-arg, 2-arg, 3-arg with waffle-main-envp.o, reactor) under plain and LTO,
