@@ -1,10 +1,11 @@
 # Sourced by smoke-test-sysroot.sh. Checks:
 # - with waffle-process.o, ppoll and pselect with a mask wait in runtime_proc.ppoll under that mask
 #   without signals 32 to 34, also with nothing to watch, and without one in poll_oneoff. poll and
-#   ppoll with nothing to watch and no timeout hold a clock that never fires, and a timeout past
-#   64-bit nanoseconds is clamped. On wasm32-wasip1-threads a pending cancel ends a wait before it
-#   starts, and one that arrives during it acts only on EINTR. With WASMTIME set the guest runs
-#   against stand-ins for both imports;
+#   ppoll with nothing to watch and no timeout hold a clock that never fires, a timeout past
+#   64-bit nanoseconds is clamped, and select carries a second or more of microseconds into its
+#   seconds. On wasm32-wasip1-threads a pending cancel ends a wait before it starts, and one that
+#   arrives during it acts only on EINTR. With WASMTIME set the guest runs against stand-ins for
+#   both imports;
 # - a profile program that calls only poll and select does not import runtime_proc.ppoll;
 # - a stock link imports nothing from runtime_proc, ignores the mask and fails with ENOTSUP when
 #   nothing could end the wait.
@@ -17,14 +18,13 @@ check_ppoll_mask() {
     if [[ $target == *-threads ]]; then engine+=(-W threads=y,shared-memory=y); fi
   fi
 
-  local wraps=()
-  for call in __waffle_rp_ppoll __imported_wasi_snapshot_preview1_poll_oneoff \
-    __waffle_runtime_sigsuspend; do
-    wraps+=("-Wl,--wrap=$call")
-  done
+  local record_wait=-Wl,--wrap=__imported_wasi_snapshot_preview1_poll_oneoff
+  local wraps=("$record_wait")
+  for call in __waffle_rp_ppoll __waffle_runtime_sigsuspend; do wraps+=("-Wl,--wrap=$call"); done
   "${cc[@]}" "${wraps[@]}" "$repo_root/scripts/ppoll-mask.c" "$libdir/waffle-process.o" \
     -o "$work/ppoll-mask.wasm"
-  "${cc[@]}" "$repo_root/scripts/ppoll-mask-stock.c" -o "$work/ppoll-mask-stock.wasm"
+  "${cc[@]}" "$record_wait" "$repo_root/scripts/ppoll-mask-stock.c" \
+    -o "$work/ppoll-mask-stock.wasm"
   if grep -E '^IMPORT=runtime_proc\.' <<< "$(inspect_wasm "$work/ppoll-mask-stock.wasm")"; then
     echo "FAIL: a stock ppoll and pselect import runtime_proc" >&2
     exit 1
@@ -34,7 +34,7 @@ check_ppoll_mask() {
     diff -u <(echo 'ppoll mask stock ok') <("${engine[@]}" "$work/ppoll-mask-stock.wasm")
   fi
 
-  "${cc[@]}" "$repo_root/scripts/ppoll-mask-stock.c" "$libdir/waffle-process.o" \
+  "${cc[@]}" "$record_wait" "$repo_root/scripts/ppoll-mask-stock.c" "$libdir/waffle-process.o" \
     -o "$work/ppoll-mask-profile.wasm"
   info=$(inspect_wasm "$work/ppoll-mask-profile.wasm")
   if ! grep -Fxq 'IMPORT=runtime_proc.ppoll:(i32,i32,i32,i32,i32)->(i32)' <<< "$info"; then

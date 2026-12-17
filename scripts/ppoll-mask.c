@@ -196,14 +196,13 @@ static void masked_pselect(void) {
 // A timeout past 64-bit nanoseconds waits for as long as a clock can.
 static void long_timeouts(void) {
   sigset_t mask = mask_with_reserved();
-  struct timespec fits = {FIRST_OVERFLOWING_SECOND - 1, 709551615};
+  struct timespec fits = {FIRST_OVERFLOWING_SECOND - 1, 709551614};
   struct timespec seconds_overflow = {FIRST_OVERFLOWING_SECOND, 0};
   struct timespec sum_overflows = {FIRST_OVERFLOWING_SECOND - 1, 709551616};
   struct timeval longest_select = {INT64_MAX, 999999};
   reset(-EINTR);
   ppoll(NULL, 0, &fits, NULL);
-  check("the longest timeout that fits is exact",
-        held_one_clock((FIRST_OVERFLOWING_SECOND - 1) * NSEC_PER_SEC + 709551615));
+  check("a timeout just below the clamp is exact", held_one_clock(UINT64_MAX - 1));
   reset(-EINTR);
   ppoll(NULL, 0, &seconds_overflow, NULL);
   check("ppoll clamps seconds that overflow", plain_waits == 1 && held_one_clock(UINT64_MAX));
@@ -224,6 +223,30 @@ static void long_timeouts(void) {
   poll(NULL, 0, INT32_MAX);
   check("poll's longest timeout is exact",
         plain_waits == 1 && held_one_clock(INT32_MAX * UINT64_C(1000000)));
+}
+
+// select carries whole seconds in tv_usec into tv_sec instead of refusing them.
+static void select_microseconds(void) {
+  struct timeval second = {0, 1000000};
+  struct timeval carried = {1, 2500001};
+  struct timeval overflows = {INT64_MAX, 1000000};
+  struct timeval invalid[] = {{0, -1}, {-1, 0}, {-1, 1000000}};
+  reset(-EINTR);
+  select(0, NULL, NULL, NULL, &second);
+  check("select takes a second of microseconds", plain_waits == 1 && held_one_clock(NSEC_PER_SEC));
+  reset(-EINTR);
+  select(0, NULL, NULL, NULL, &carried);
+  check("select adds its seconds and microseconds",
+        plain_waits == 1 && held_one_clock(UINT64_C(3500001000)));
+  check("select leaves its timeout alone", carried.tv_sec == 1 && carried.tv_usec == 2500001);
+  reset(-EINTR);
+  select(0, NULL, NULL, NULL, &overflows);
+  check("select clamps seconds that overflow", plain_waits == 1 && held_one_clock(UINT64_MAX));
+  for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+    reset(0);
+    check("select refuses a negative timeout",
+          select(0, NULL, NULL, NULL, &invalid[i]) == -1 && errno == EINVAL && plain_waits == 0);
+  }
 }
 
 static void null_mask(void) {
@@ -305,7 +328,31 @@ static void cancel_during_wait(void) {
         cancel_pending == 1 && ppoll(&entry, 1, NULL, &mask) == -1 && errno == ECANCELED &&
             masked_waits == 1 && cancel_acted == 3);
   cancel_pending = 0;
-  check("an interrupted point restores the marker", cancel_marker == 0);
+
+  entry.revents = 0;
+  reset(0);
+  cancel_in_wait = 1;
+  check("a committed poll returns its result",
+        poll(&entry, 1, -1) == 1 && entry.revents == POLLIN && plain_waits == 1 &&
+            cancel_pending == 1 && cancel_acted == 3);
+  cancel_pending = 0;
+
+  fd_set reads;
+  FD_ZERO(&reads);
+  FD_SET(FD, &reads);
+  reset(-EINTR);
+  cancel_in_wait = 1;
+  check("a cancel that interrupts a masked pselect acts",
+        pselect(FD + 1, &reads, NULL, NULL, NULL, &mask) == -1 && errno == ECANCELED &&
+            masked_waits == 1 && cancel_acted == 4);
+  cancel_pending = 0;
+  reset(0);
+  cancel_in_wait = 1;
+  check("a committed masked pselect returns its result",
+        pselect(FD + 1, &reads, NULL, NULL, NULL, &mask) == 1 && FD_ISSET(FD, &reads) &&
+            masked_waits == 1 && cancel_pending == 1 && cancel_acted == 4);
+  cancel_pending = 0;
+  check("every point restores the marker", cancel_marker == 0);
 }
 #else
 static void cancellation(void) {}
@@ -317,6 +364,7 @@ int main(void) {
   signals_alone();
   masked_pselect();
   long_timeouts();
+  select_microseconds();
   null_mask();
   cancellation();
   cancel_during_wait();
