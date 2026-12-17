@@ -27,7 +27,7 @@ fi
   -o "$work/stock-poll.wasm"
 "${routing_cc[@]}" "$repo_root/scripts/process-fallbacks.c" -DWITH_PROFILE \
   -Wl,--wrap=__imported_wasi_snapshot_preview1_poll_oneoff,--wrap=__waffle_rp_clock_nanosleep \
-  -Wl,--wrap=__waffle_rp_fd_dup,--wrap=__waffle_rp_fd_cloexec \
+  -Wl,--wrap=__waffle_rp_dup,--wrap=__waffle_rp_fd_dup,--wrap=__waffle_rp_fd_cloexec \
   "$libdir/waffle-process.o" -o "$work/process-fallbacks.wasm"
 
 if [[ -n "${WASMTIME:-}" ]]; then

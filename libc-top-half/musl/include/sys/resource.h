@@ -69,11 +69,24 @@ int prlimit(pid_t, int, const struct rlimit *, struct rlimit *);
 #define RUSAGE_SELF     0
 #define RUSAGE_CHILDREN (-1)
 #define RUSAGE_THREAD   1
-#elif defined(_WASI_EMULATED_PROCESS_CLOCKS)
+#else
+#if defined(__wasip1__)
+/* Waffle: waffle-process.o keeps the calling process's limits through
+ * runtime_proc.prlimit. Without it these fail with ENOSYS. */
+int getrlimit (int, struct rlimit *);
+int setrlimit (int, const struct rlimit *);
+
+#ifdef _GNU_SOURCE
+int prlimit(pid_t, int, const struct rlimit *, struct rlimit *);
+#define prlimit64 prlimit
+#endif
+#endif
+#if defined(_WASI_EMULATED_PROCESS_CLOCKS)
 /* getrusage emulates process time with the wall clock, so it needs
  * -D_WASI_EMULATED_PROCESS_CLOCKS and -lwasi-emulated-process-clocks. The
  * resource limit types and constants need neither. */
 #include <__header_sys_resource.h>
+#endif
 #endif
 
 #define RLIM_INFINITY (~0ULL)
@@ -106,7 +119,7 @@ int prlimit(pid_t, int, const struct rlimit *, struct rlimit *);
 #define RLIM64_INFINITY RLIM_INFINITY
 #define RLIM64_SAVED_CUR RLIM_SAVED_CUR
 #define RLIM64_SAVED_MAX RLIM_SAVED_MAX
-#ifdef __wasilibc_unmodified_upstream /* No getrlimit or setrlimit yet */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 #define getrlimit64 getrlimit
 #define setrlimit64 setrlimit
 #endif

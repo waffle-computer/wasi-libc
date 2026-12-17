@@ -187,6 +187,7 @@ if (WASI STREQUAL "p1")
     sources/waffle_statfs.c
     sources/waffle_sync.c
     sources/waffle_sysinfo.c
+    sources/waffle_rlimit.c
     sources/waffle-tty.c
     sources/waffle-tty-hooks.c
   )

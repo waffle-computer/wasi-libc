@@ -22,7 +22,7 @@ __wasi_errno_t __wrap___imported_wasi_snapshot_preview1_poll_oneoff(
 }
 
 #ifdef WITH_PROFILE
-static int sleep_result, sleeps, dup_result;
+static int sleep_result, sleeps, dup_result, plain_dup_result;
 int32_t __wrap___waffle_rp_clock_nanosleep(int32_t clock, int flags,
                                            const void *req, void *rem) {
   sleeps++;
@@ -37,6 +37,8 @@ int32_t __wrap___waffle_rp_clock_nanosleep(int32_t clock, int flags,
   return sleep_result;
 }
 
+int32_t __wrap___waffle_rp_dup(uint32_t fd) { return plain_dup_result; }
+
 int32_t __wrap___waffle_rp_fd_dup(uint32_t fd, uint32_t target,
                                   uint32_t flags) {
   return dup_result;
@@ -47,7 +49,7 @@ int32_t __wrap___waffle_rp_fd_cloexec(uint32_t fd, int32_t mode) {
 }
 
 static void duplication(void) {
-  dup_result = -ENOTSUP;
+  dup_result = plain_dup_result = -ENOTSUP;
   assert(fcntl(1, F_DUPFD, 0) == -1 && errno == EINVAL);
   assert(fcntl(1, F_DUPFD_CLOEXEC, 0) == -1 && errno == EINVAL);
   assert(dup(1) == -1 && errno == ENOTSUP);
@@ -59,6 +61,11 @@ static void duplication(void) {
   assert(fcntl(1, F_DUPFD_CLOEXEC, 3) == -1 && errno == EMFILE);
   dup_result = 4;
   assert(fcntl(1, F_DUPFD, 3) == 4);
+  // What a kernel answers with RLIMIT_NOFILE at 0: the two calls differ.
+  dup_result = -EINVAL;
+  plain_dup_result = -EMFILE;
+  assert(fcntl(1, F_DUPFD, 0) == -1 && errno == EINVAL);
+  assert(dup(1) == -1 && errno == EMFILE);
 }
 #endif
 

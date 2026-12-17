@@ -1,7 +1,8 @@
 // Waffle's POSIX process surface over the runtime_proc kernel imports.
 // Linking waffle-process.o replaces libc.a's stock WASI pipe, dup and
 // close-on-exec behaviour and adds getpid, getppid, gettid, kill, reboot,
-// wait, waitpid, waitid, wait3, wait4, posix_spawn and the exec family.
+// wait, waitpid, waitid, wait3, wait4, posix_spawn, the exec family and the
+// resource limits behind libc.a's getrlimit and setrlimit.
 #define _GNU_SOURCE
 #include <wasi/api.h>
 #if !defined(__wasip1__)
@@ -16,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -31,6 +33,7 @@
 
 RUNTIME_PROC("pipe2") extern int32_t __waffle_rp_pipe2(int32_t *fds,
                                                        uint32_t flags);
+RUNTIME_PROC("dup") extern int32_t __waffle_rp_dup(uint32_t fd);
 RUNTIME_PROC("fd_dup") extern int32_t
     __waffle_rp_fd_dup(uint32_t fd, uint32_t target, uint32_t flags);
 RUNTIME_PROC("fill_stdio") extern int32_t __waffle_rp_fill_stdio(int32_t fd);
@@ -47,6 +50,9 @@ RUNTIME_PROC("thread_exit") extern int32_t __waffle_rp_thread_exit(void);
 #endif
 RUNTIME_PROC("parent_process_id") extern int32_t
     __waffle_rp_parent_process_id(void);
+RUNTIME_PROC("prlimit") extern int32_t
+    __waffle_rp_prlimit(int32_t pid, int32_t resource,
+                        const struct rlimit *next, struct rlimit *old);
 RUNTIME_PROC("kill") extern int32_t __waffle_rp_kill(int32_t pid,
                                                      int32_t signal);
 RUNTIME_PROC("kill_group") extern int32_t __waffle_rp_kill_group(int32_t pgid,
@@ -132,7 +138,9 @@ int dup(int fd) {
     errno = EBADF;
     return -1;
   }
-  return descriptor_result(__waffle_rp_fd_dup(fd, 0, 0));
+  // Not fd_dup from 0, which is F_DUPFD: with RLIMIT_NOFILE at 0 that is EINVAL
+  // and dup is EMFILE.
+  return descriptor_result(__waffle_rp_dup(fd));
 }
 
 __attribute__((__weak__)) int32_t
@@ -193,8 +201,8 @@ int __waffle_fd_dupfd(int fd, int minfd, int cloexec) {
     return -1;
   }
   int32_t result = __waffle_rp_fd_dup(fd, minfd, cloexec ? RP_CLOEXEC : 0);
-  // fcntl reports an unsupported command as EINVAL. dup uses the same wire
-  // call but keeps the host's ENOTSUP.
+  // fcntl reports an unsupported command as EINVAL. dup keeps the host's
+  // ENOTSUP.
   return descriptor_result(result == -ENOTSUP ? -EINVAL : result);
 }
 
@@ -204,6 +212,14 @@ pid_t getppid(void) { return __waffle_rp_parent_process_id(); }
 
 // The pthread startup ID is local to the image. Procfs uses the public task ID.
 pid_t gettid(void) { return __waffle_rp_thread_id(); }
+
+// Reads and changes the calling process's resource limits as Linux's prlimit64
+// does, with struct rlimit's layout. Returns 0 or a negative errno. libc.a's
+// getrlimit, setrlimit, prlimit and sysconf reach it weakly.
+int __waffle_prlimit_hook(pid_t pid, int resource, const struct rlimit *next,
+                          struct rlimit *old) {
+  return __waffle_rp_prlimit(pid, resource, next, old);
+}
 
 #ifdef _REENTRANT
 // Another thread's task ID from its local thread number, or a negative errno.
