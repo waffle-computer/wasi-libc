@@ -59,7 +59,7 @@ IMPORTS
   "${cc[@]}" -DWITH_PROFILE "$source" "$profile" -lwasi-emulated-mman \
     -Wl,--wrap=__waffle_runtime_fs_memfd_create,--wrap=__waffle_runtime_fs_fd_get_seals \
     -Wl,--wrap=__waffle_runtime_fs_fd_add_seals,--wrap=__waffle_runtime_fs_mmap_shared_attach \
-    -Wl,--wrap=__waffle_runtime_fs_mmap_shared_detach,--wrap=free,--wrap=pread \
+    -Wl,--wrap=__waffle_runtime_fs_mmap_shared_detach,--wrap=free,--wrap=__pread_nocancel \
     -o "$work/shm-profile.wasm"
   if [[ -n "${WASMTIME:-}" ]]; then
     local engine=("$WASMTIME" run)

@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_signal_modes.h>
@@ -112,20 +113,27 @@ int sigqueue(pid_t pid, int sig, const union sigval value) {
   return result < 0 ? fail(result) : 0;
 }
 
+// The block of the sigsuspend and pause cancellation points. It returns once
+// a handler has run, and SIGCANCEL counts as one inside a point.
+static int suspend_point(const uint64_t *mask, uint32_t mask_len) {
+  int outer = __waffle_cancel_point_enter();
+  int result =
+      WAFFLE_CANCEL_WINDOW(-EINTR, __waffle_runtime_sigsuspend(mask, mask_len));
+  result = check_fork_landing(result);
+  return __waffle_cancel_point_finish(outer,
+                                      fail(result < 0 ? result : -EINTR));
+}
+
 int sigsuspend(const sigset_t *mask) {
   if (!mask) {
     errno = EFAULT;
     return -1;
   }
   uint64_t bits = __waffle_application_sigset(mask);
-  int result = check_fork_landing(__waffle_runtime_sigsuspend(&bits, (uint32_t)sizeof bits));
-  return fail(result < 0 ? result : -EINTR);
+  return suspend_point(&bits, (uint32_t)sizeof bits);
 }
 
-int pause(void) {
-  int result = check_fork_landing(__waffle_runtime_sigsuspend(0, 0u));
-  return fail(result < 0 ? result : -EINTR);
-}
+int pause(void) { return suspend_point(0, 0u); }
 
 void __waffle_sigsetjmp_save(unsigned long *fl, unsigned long *ss,
                              unsigned long ss_size, int savemask) {

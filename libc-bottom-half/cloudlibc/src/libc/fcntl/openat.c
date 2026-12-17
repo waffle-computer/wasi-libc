@@ -9,6 +9,7 @@
 #include <wasi/api.h>
 #include <wasi/libc.h>
 #include <wasi/report-error.h>
+#include <wasi/waffle_cancel.h>
 
 #if defined(__wasip2__) || defined(__wasip3__)
 #include <stddefer.h>
@@ -93,6 +94,21 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
   return openat_p1(fd, path, oflag, false, 0);
 }
 
+// __wasi_path_open as an open's block: a FIFO open waits for its peer, and
+// open and openat are cancellation points.
+static __wasi_errno_t open_block(__wasi_fd_t fd, __wasi_lookupflags_t dirflags,
+                                 const char *path, __wasi_oflags_t oflags,
+                                 __wasi_rights_t fs_rights_base,
+                                 __wasi_rights_t fs_rights_inheriting,
+                                 __wasi_fdflags_t fdflags, __wasi_fd_t *opened) {
+  size_t path_len = strlen(path);
+  return WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR,
+      __imported_wasi_snapshot_preview1_path_open(
+          (int32_t)fd, dirflags, (int32_t)path, (int32_t)path_len, oflags,
+          fs_rights_base, fs_rights_inheriting, fdflags, (int32_t)opened));
+}
+
 // Waffle: a creating open asks `mode` through the profile's hook; the kernel
 // applies the process umask and creates the file with that mode in one step.
 int __waffle_nocwd_openat_mode(int fd, const char *path, int oflag,
@@ -170,9 +186,8 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
                                     fs_rights_base, fs_rights_inheriting,
                                     fs_flags, mode & 07777, &newfd);
   else
-    error = __wasi_path_open(fd, lookup_flags, path, base_oflags,
-                             fs_rights_base, fs_rights_inheriting, fs_flags,
-                             &newfd);
+    error = open_block(fd, lookup_flags, path, base_oflags, fs_rights_base,
+                       fs_rights_inheriting, fs_flags, &newfd);
   if (error != 0) {
     errno = error;
     return -1;

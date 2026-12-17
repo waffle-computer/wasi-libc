@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <sys/epoll.h>
 #include <time.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_posix.h>
 
@@ -47,6 +48,7 @@ static int32_t check_fork_landing(int32_t rc) {
   return rc;
 }
 
+// The cancellation point of epoll_wait, epoll_pwait and epoll_pwait2.
 static int run_epoll_pwait(int epfd, struct epoll_event *events, int maxevents,
                            int64_t timeout_ns, const sigset_t *sigmask) {
   uint64_t wire_mask = 0;
@@ -56,13 +58,16 @@ static int run_epoll_pwait(int epfd, struct epoll_event *events, int maxevents,
     mask_ptr = &wire_mask;
   }
   int32_t out_count = 0;
-  int32_t rc = check_fork_landing(__waffle_rp_epoll_pwait(
-      epfd, events, maxevents, timeout_ns, mask_ptr, &out_count));
+  int outer = __waffle_cancel_point_enter();
+  int32_t rc = WAFFLE_CANCEL_WINDOW(
+      -EINTR, __waffle_rp_epoll_pwait(epfd, events, maxevents, timeout_ns,
+                                      mask_ptr, &out_count));
+  rc = check_fork_landing(rc);
   if (rc != 0) {
     errno = rc < 0 ? -rc : ENOSYS;
-    return -1;
+    return __waffle_cancel_point_finish(outer, -1);
   }
-  return (int)out_count;
+  return __waffle_cancel_point_finish(outer, out_count);
 }
 
 int epoll_create1(int flags) {

@@ -80,6 +80,7 @@ static void repair_child_thread_state(void)
 	self->detach_state = DT_JOINABLE;
 	self->result = 0;
 	self->cancel = 0;
+	self->cancelpoint = 0;
 	self->timer_id = 0;
 	self->killlock = 0;
 	self->robust_list.head = &self->robust_list.head;
