@@ -8,12 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <wasi/libc-nocwd.h>
 #include <wasi/waffle_cancel.h>
 
 int __wasilibc_nocwd_scandirat(int dirfd, const char *dir, struct dirent ***res,
                                int (*sel)(const struct dirent *),
                                int (*cmp)(const struct dirent **, const struct dirent **)) {
-        dirfd = openat(dirfd, dir, O_RDONLY | O_DIRECTORY);
+        // scandir is not a cancellation point, so neither is its open.
+        dirfd = __wasilibc_nocwd_openat_nomode(dirfd, dir, O_RDONLY | O_DIRECTORY);
         if (dirfd < 0) {
             return -1;
         }

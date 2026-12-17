@@ -13,12 +13,14 @@
 // LIFO order and pthread_join reads PTHREAD_CANCELED. It also checks the
 // futex points, the dispatcher's answers and the continuation fork reset, and
 // that every canceled thread has announced its exit when its join returns.
-// It also checks that the opens and closes libc makes inside tmpfile, mknod and
-// truncate never act on a request, and that an empty writev does. It needs /tmp.
+// It also checks that the opens and closes libc makes inside tmpfile, mknod,
+// truncate, opendir, closedir and scandir never act on a request, and that an
+// empty writev does. It needs /tmp.
 //
 // "unsent", built with CANCEL_WITHOUT_THREAD_KILL as a link without
 // waffle-process.o, checks that canceling another thread fails with ENOSYS
 // and changes nothing.
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -160,9 +162,11 @@ static int32_t deliver(int32_t iovs, int32_t nread) {
   return WASI_ERRNO_SUCCESS;
 }
 
-// A signal pending during a blocked read: the read's answer, or KEEP_WAITING.
-// READ_COMMIT_FIRST delivers the byte before the signal is dispatched.
+// A blocked read's answer to a pending signal, or KEEP_WAITING when none is
+// pending or the dispatcher restarts the read. READ_COMMIT_FIRST delivers the
+// byte before the signal is dispatched.
 static int32_t read_signaled(int32_t iovs, int32_t nread) {
+  if (!__atomic_load_n(&pending, __ATOMIC_SEQ_CST)) return KEEP_WAITING;
   if (mode == READ_COMMIT_FIRST) return deliver(iovs, nread);
   int32_t result = __waffle_signal_dispatch();
   if ((result & RP_DISPATCH_RAN) && !(result & RP_DISPATCH_SA_RESTART)) return WASI_ERRNO_INTR;
@@ -178,11 +182,8 @@ int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int3
   for (;;) {
     int seen = __atomic_load_n(&state, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&data_ready, __ATOMIC_SEQ_CST)) return deliver(iovs, nread);
-    if (__atomic_load_n(&pending, __ATOMIC_SEQ_CST)) {
-      int32_t result = read_signaled(iovs, nread);
-      if (result != KEEP_WAITING) return result;
-      continue;
-    }
+    int32_t result = read_signaled(iovs, nread);
+    if (result != KEEP_WAITING) return result;
     // Announcing the block changes `state`, so look again before waiting.
     if (!__atomic_load_n(&blocked, __ATOMIC_SEQ_CST)) {
       set_flag(&blocked, 1);
@@ -349,8 +350,9 @@ static void *idle(void *arg) { return arg; }
 
 static int helpers_done;
 
-// tmpfile, mknod and truncate are not points, so their own opens and closes
-// finish under a pending cancel, and the next point acts.
+// tmpfile, mknod, truncate, opendir, closedir and scandir are not points, so
+// their own opens and closes finish under a pending cancel, and the next point
+// acts.
 static void *helpers(void *arg) {
   (void)arg;
   expect(pthread_cancel(pthread_self()) == 0, "self-cancel");
@@ -360,6 +362,14 @@ static void *helpers(void *arg) {
   expect(mknod(NODE_PATH, S_IFREG | NODE_MODE, 0) == 0, "mknod failed under a pending cancel");
   expect(truncate(NODE_PATH, 1) == 0, "truncate failed under a pending cancel");
   expect(unlink(NODE_PATH) == 0, "unlink");
+  DIR *dir = opendir("/tmp");
+  expect(dir != NULL, "opendir failed under a pending cancel");
+  expect(closedir(dir) == 0, "closedir failed under a pending cancel");
+  struct dirent **names = NULL;
+  int count = scandir("/tmp", &names, NULL, NULL);
+  expect(count >= 0, "scandir failed under a pending cancel");
+  while (count > 0) free(names[--count]);
+  free(names);
   helpers_done = 1;
   pthread_testcancel();
   fail("pthread_testcancel did not act after the helpers");
