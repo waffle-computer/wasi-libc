@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 
 int __wasilibc_nocwd_scandirat(int dirfd, const char *dir, struct dirent ***res,
                                int (*sel)(const struct dirent *),
@@ -24,7 +25,7 @@ int __wasilibc_nocwd_scandirat(int dirfd, const char *dir, struct dirent ***res,
 	int old_errno = errno;
 
 	if (!d) {
-		close(dirfd);
+		__close_nocancel(dirfd);
 		errno = old_errno;
 		return -1;
 	}

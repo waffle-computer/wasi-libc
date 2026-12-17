@@ -1,5 +1,8 @@
 #include "stdio_impl.h"
 #include <sys/uio.h>
+#ifndef __wasilibc_unmodified_upstream
+#include <wasi/waffle_cancel.h>
+#endif
 
 size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
 {

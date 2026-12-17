@@ -2,6 +2,7 @@
 #else
 #include <unistd.h>
 #include <wasi/libc.h>
+#include <wasi/waffle_cancel.h>
 #endif
 #include "stdio_impl.h"
 #include <fcntl.h>

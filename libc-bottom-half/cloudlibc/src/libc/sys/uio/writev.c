@@ -52,6 +52,11 @@ static bool iovecs_empty(const struct iovec *iov, int iovcnt) {
 // whose sends are shut an empty fd_write fails EPIPE and raises SIGPIPE. Answer
 // here instead, after the check Linux makes first.
 static ssize_t writev_nothing(int fildes) {
+  // The entry test write(fd, "", 0) makes in its window.
+  if (__waffle_cancel_interrupts()) {
+    errno = EINTR;
+    return -1;
+  }
   __wasi_fdstat_t fds;
   __wasi_errno_t error = __wasi_fd_fdstat_get(fildes, &fds);
   if (error == 0 && (fds.fs_filetype == __WASI_FILETYPE_DIRECTORY ||

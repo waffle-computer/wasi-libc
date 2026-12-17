@@ -75,6 +75,12 @@ int pthread_kill(pthread_t t, int sig)
 	return send_signal(t, sig);
 }
 
+/* Whether pthread_cancel can reach another thread. */
+hidden int __waffle_pthread_cancel_can_send(void)
+{
+	return __waffle_thread_kill_hook != 0;
+}
+
 /* pthread_cancel's send, which pthread_kill refuses. */
 hidden int __waffle_pthread_cancel_send(pthread_t t)
 {

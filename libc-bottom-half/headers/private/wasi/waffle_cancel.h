@@ -31,7 +31,10 @@
 
 #include <errno.h>
 #include <stdint.h>
+#include <sys/types.h>
 #include <wasi/version.h>
+
+struct iovec;
 
 #ifdef __wasi_pthread_exit__
 // pthread_cancel.c defines the hooks and includes this header with
@@ -116,6 +119,23 @@ static inline void __waffle_cancel_test_entry(void) {}
 
 #define WAFFLE_CANCEL_WINDOW(interrupted, block) (block)
 #endif
+
+// libc's own calls inside functions that are not cancellation points, such as
+// stdio, tmpfile, getaddrinfo, mknod, truncate, closedir and mmap. Each is its
+// point's work without the point, as musl's raw syscalls are, so a descriptor
+// or lock libc holds is never left behind by a cancel.
+#define __WAFFLE_NOCANCEL __attribute__((__visibility__("hidden")))
+__WAFFLE_NOCANCEL int __open_nocancel(const char *path, int oflag, mode_t mode);
+__WAFFLE_NOCANCEL ssize_t __read_nocancel(int fd, void *buf, size_t nbyte);
+__WAFFLE_NOCANCEL ssize_t __readv_nocancel(int fd, const struct iovec *iov,
+                                           int iovcnt);
+// The caller has checked that `offset` is not negative.
+__WAFFLE_NOCANCEL ssize_t __pread_nocancel(int fd, void *buf, size_t nbyte,
+                                           off_t offset);
+__WAFFLE_NOCANCEL ssize_t __writev_nocancel(int fd, const struct iovec *iov,
+                                            int iovcnt);
+__WAFFLE_NOCANCEL int __close_nocancel(int fd);
+#undef __WAFFLE_NOCANCEL
 
 // The preview 1 imports behind point blocks. A point calls them directly:
 // libc's __wasi_* wrappers are defined functions, whose entry would put an

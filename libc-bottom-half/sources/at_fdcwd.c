@@ -26,6 +26,13 @@
 #define O_TMPFILE 0
 #endif
 
+static int openat_mode(int dirfd, const char *pathname, int flags,
+                       mode_t mode) {
+  if (dirfd == AT_FDCWD || pathname[0] == '/')
+    return __open_nocancel(pathname, flags, mode);
+  return __waffle_nocwd_openat_mode(dirfd, pathname, flags, mode);
+}
+
 int openat(int dirfd, const char *pathname, int flags, ...) {
   mode_t mode = 0;
   if ((flags & O_CREAT) != 0) {
@@ -36,10 +43,8 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
   }
 
   int outer = __waffle_cancel_point_enter();
-  int fd = dirfd == AT_FDCWD || pathname[0] == '/'
-               ? open(pathname, flags, mode)
-               : __waffle_nocwd_openat_mode(dirfd, pathname, flags, mode);
-  return __waffle_cancel_point_finish(outer, fd);
+  return __waffle_cancel_point_finish(
+      outer, openat_mode(dirfd, pathname, flags, mode));
 }
 
 int symlinkat(const char *target, int dirfd, const char *linkpath) {
@@ -76,11 +81,13 @@ int mkfifoat(int dirfd, const char *pathname, mode_t mode) {
 }
 
 // Like Linux, type 0 or S_IFREG creates an empty regular file without opening it.
+// mknod is not a cancellation point, so neither is its open or close.
 static int mknod_regular(int dirfd, const char *pathname, mode_t mode) {
-  int fd = openat(dirfd, pathname, O_RDONLY | O_CREAT | O_EXCL, mode & 07777);
+  int fd = openat_mode(dirfd, pathname, O_RDONLY | O_CREAT | O_EXCL,
+                       mode & 07777);
   if (fd < 0)
     return -1;
-  close(fd);
+  __close_nocancel(fd);
   return 0;
 }
 

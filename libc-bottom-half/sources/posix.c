@@ -38,6 +38,11 @@ int open(const char *path, int oflag, ...) {
   return __waffle_cancel_point_finish(outer, open_mode(path, oflag, mode));
 }
 
+// open without its cancellation point, for libc's own opens.
+int __open_nocancel(const char *path, int oflag, mode_t mode) {
+  return open_mode(path, oflag, mode);
+}
+
 // See the documentation in libc.h. Creation uses fopen's mode, 0666. fopen's
 // open is not a cancellation point, as musl's is not.
 int __wasilibc_open_nomode(const char *path, int oflag) {

@@ -80,9 +80,17 @@ C
   fi
 
   "${cc[@]}" "$repo_root/scripts/pthread-cancel.c" -o "$work/cancel-host.wasm"
+  # Without the thread_kill hook, as a link without waffle-process.o.
+  "${cc[@]}" -DCANCEL_WITHOUT_THREAD_KILL "$repo_root/scripts/pthread-cancel.c" \
+    -o "$work/cancel-unsent.wasm"
   if [[ -n ${WASMTIME_THREADS:-} ]]; then
-    diff -u <(echo 'pthread_cancel ok') <(timeout 120 "$WASMTIME_THREADS" run -S threads \
-      -W threads=y,shared-memory=y,exceptions=y "$work/cancel-host.wasm" cancel)
+    local run=(timeout 120 "$WASMTIME_THREADS" run -S threads
+               -W threads=y,shared-memory=y,exceptions=y)
+    rm -rf "$work/cancel-tmp"
+    mkdir "$work/cancel-tmp"
+    diff -u <(echo 'pthread_cancel ok') \
+      <("${run[@]}" --dir "$work/cancel-tmp::/tmp" "$work/cancel-host.wasm" cancel)
+    diff -u <(echo 'pthread_cancel unsent ok') <("${run[@]}" "$work/cancel-unsent.wasm" unsent)
   fi
 }
 

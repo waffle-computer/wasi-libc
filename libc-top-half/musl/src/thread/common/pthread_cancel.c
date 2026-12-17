@@ -128,6 +128,7 @@ int __waffle_runtime_signal(int signal, int mode);
 extern int32_t __waffle_signal_dispatch(void);
 static int32_t (*const dispatch_anchor)(void) = __waffle_signal_dispatch;
 
+hidden int __waffle_pthread_cancel_can_send(void);
 hidden int __waffle_pthread_cancel_send(pthread_t);
 
 static int pending(pthread_t self)
@@ -192,10 +193,14 @@ static int install(void)
 
 int pthread_cancel(pthread_t t)
 {
+	pthread_t self = __pthread_self();
+	/* Another thread is reached only through waffle-process.o. Without it
+	 * the request is refused before anything changes. */
+	if (t != self && !__waffle_pthread_cancel_can_send()) return ENOSYS;
 	int r = install();
 	if (r) return r;
 	__atomic_store_n(&t->cancel, 1, __ATOMIC_SEQ_CST);
-	if (t == __pthread_self()) {
+	if (t == self) {
 		if (t->canceldisable == PTHREAD_CANCEL_ENABLE && t->cancelasync)
 			pthread_exit(PTHREAD_CANCELED);
 		return 0;

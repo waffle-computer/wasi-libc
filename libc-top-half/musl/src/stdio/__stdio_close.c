@@ -1,6 +1,7 @@
 #ifdef __wasilibc_unmodified_upstream // WASI has no syscall
 #else
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 #endif
 #include "stdio_impl.h"
 #include "aio_impl.h"

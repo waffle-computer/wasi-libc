@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <wasi/libc.h>
+#include <wasi/waffle_cancel.h>
 #ifdef __wasip1__
 #include <wasi/waffle_posix.h>
 #endif
@@ -28,10 +29,10 @@ int truncate(const char *path, off_t length) {
   int result = ftruncate(fd, length);
   if (result != 0) {
     int save_errno = errno;
-    (void)close(fd);
+    (void)__close_nocancel(fd);
     errno = save_errno;
     return -1;
   }
 
-  return close(fd);
+  return __close_nocancel(fd);
 }

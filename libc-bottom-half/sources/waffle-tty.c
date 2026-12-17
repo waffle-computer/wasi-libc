@@ -176,8 +176,8 @@ int openpty(int *amaster, int *aslave, char *name,
 fail: {
   int saved = errno;
   if (slave >= 0)
-    close(slave);
-  close(master);
+    __close_nocancel(slave);
+  __close_nocancel(master);
   errno = saved;
   return -1;
 }
@@ -191,7 +191,7 @@ int login_tty(int fd) {
   if (dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(fd, 2) < 0)
     return -1;
   if (fd > 2)
-    close(fd);
+    __close_nocancel(fd);
   return 0;
 }
 #endif

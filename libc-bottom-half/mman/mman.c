@@ -70,7 +70,7 @@ static int read_snapshot(struct map *map, int fd, off_t offset) {
   char *body = map->addr;
   size_t remaining = map->requested_len;
   while (remaining) {
-    ssize_t n = pread(fd, body, remaining, offset);
+    ssize_t n = __pread_nocancel(fd, body, remaining, offset);
     if (n < 0 && errno == EINTR)
       continue;
     if (n < 0)

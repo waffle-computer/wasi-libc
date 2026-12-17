@@ -17,11 +17,4 @@ hidden int __mkostemps(char *, int, int);
 hidden int __execvpe(const char *, char *const *, char *const *);
 hidden off_t __lseek(int, off_t, int);
 
-#ifndef __wasilibc_unmodified_upstream
-/* Waffle: libc's own reads and closes are never cancellation points, as
- * musl's raw syscalls are not. stdio holds the FILE lock across them. */
-hidden ssize_t __read_nocancel(int, void *, size_t);
-hidden int __close_nocancel(int);
-#endif
-
 #endif

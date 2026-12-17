@@ -13,6 +13,12 @@
 // LIFO order and pthread_join reads PTHREAD_CANCELED. It also checks the
 // futex points, the dispatcher's answers and the continuation fork reset, and
 // that every canceled thread has announced its exit when its join returns.
+// It also checks that the opens and closes libc makes inside tmpfile, mknod and
+// truncate never act on a request, and that an empty writev does. It needs /tmp.
+//
+// "unsent", built with CANCEL_WITHOUT_THREAD_KILL as a link without
+// waffle-process.o, checks that canceling another thread fails with ENOSYS
+// and changes nothing.
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -21,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
@@ -34,7 +41,7 @@
 #define WASI_ERRNO_INTR 27
 #define WAIT_FOREVER (-1)
 #define HANDLER_COUNT 3
-#define SEM_WAIT_NS 300000000L
+#define SEM_SLICE_NS 10000000L
 #define NSEC_PER_SEC 1000000000L
 #define EXIT_POLL_NS 1000000L
 #define EXIT_POLL_TRIES 10000
@@ -42,6 +49,9 @@
 // it missing.
 #define ANNOUNCE_DELAY_NS 20000000L
 #define BYTE 'x'
+#define KEEP_WAITING (-1)
+#define NODE_PATH "/tmp/pthread-cancel-node"
+#define NODE_MODE 0600
 
 enum read_mode { READ_DISPATCH, READ_COMMIT_FIRST };
 
@@ -115,6 +125,7 @@ int __waffle_runtime_claim_signal(void *info) {
   }
 }
 
+#ifndef CANCEL_WITHOUT_THREAD_KILL
 int __waffle_thread_kill_hook(int local, int sig) {
   (void)local;
   if (sig == SIGCANCEL_NUMBER) ++sends;
@@ -122,6 +133,7 @@ int __waffle_thread_kill_hook(int local, int sig) {
   bump();
   return 0;
 }
+#endif
 
 extern int32_t __waffle_signal_dispatch(void);
 
@@ -148,6 +160,15 @@ static int32_t deliver(int32_t iovs, int32_t nread) {
   return WASI_ERRNO_SUCCESS;
 }
 
+// A signal pending during a blocked read: the read's answer, or KEEP_WAITING.
+// READ_COMMIT_FIRST delivers the byte before the signal is dispatched.
+static int32_t read_signaled(int32_t iovs, int32_t nread) {
+  if (mode == READ_COMMIT_FIRST) return deliver(iovs, nread);
+  int32_t result = __waffle_signal_dispatch();
+  if ((result & RP_DISPATCH_RAN) && !(result & RP_DISPATCH_SA_RESTART)) return WASI_ERRNO_INTR;
+  return KEEP_WAITING;
+}
+
 // A pipe read that blocks until data arrives or a handler interrupts it.
 int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int32_t iovs_len,
                                                   int32_t nread) {
@@ -157,15 +178,16 @@ int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int3
   for (;;) {
     int seen = __atomic_load_n(&state, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&data_ready, __ATOMIC_SEQ_CST)) return deliver(iovs, nread);
-    int signaled = __atomic_load_n(&pending, __ATOMIC_SEQ_CST) != 0;
-    if (signaled && mode == READ_COMMIT_FIRST) return deliver(iovs, nread);
-    if (signaled) {
-      int32_t result = __waffle_signal_dispatch();
-      if ((result & RP_DISPATCH_RAN) && !(result & RP_DISPATCH_SA_RESTART))
-        return WASI_ERRNO_INTR;
+    if (__atomic_load_n(&pending, __ATOMIC_SEQ_CST)) {
+      int32_t result = read_signaled(iovs, nread);
+      if (result != KEEP_WAITING) return result;
       continue;
     }
-    set_flag(&blocked, 1);
+    // Announcing the block changes `state`, so look again before waiting.
+    if (!__atomic_load_n(&blocked, __ATOMIC_SEQ_CST)) {
+      set_flag(&blocked, 1);
+      continue;
+    }
     __builtin_wasm_memory_atomic_wait32(&state, seen, WAIT_FOREVER);
   }
 }
@@ -290,17 +312,27 @@ static void *cond_waiter(void *arg) {
 static sem_t sem;
 static int waiting;
 
-static void *sem_waiter(void *arg) {
-  (void)arg;
+static struct timespec deadline_after(long ns) {
   struct timespec at;
   clock_gettime(CLOCK_REALTIME, &at);
-  at.tv_nsec += SEM_WAIT_NS;
+  at.tv_nsec += ns;
   if (at.tv_nsec >= NSEC_PER_SEC) {
     at.tv_nsec -= NSEC_PER_SEC;
     ++at.tv_sec;
   }
+  return at;
+}
+
+// Wasmtime does not interrupt a futex wait, so the cancel acts when a wait
+// starts or ends. Every timed wait is a point, and short ones keep the thread
+// waiting until the cancel lands, whenever it is sent.
+static void *sem_waiter(void *arg) {
+  (void)arg;
   set_flag(&waiting, 1);
-  (void)sem_timedwait(&sem, &at);
+  for (;;) {
+    struct timespec at = deadline_after(SEM_SLICE_NS);
+    if (sem_timedwait(&sem, &at) == 0 || errno != ETIMEDOUT) break;
+  }
   fail("sem_timedwait with a cancel did not act");
   return NULL;
 }
@@ -314,6 +346,42 @@ static void *async_self(void *arg) {
 }
 
 static void *idle(void *arg) { return arg; }
+
+static int helpers_done;
+
+// tmpfile, mknod and truncate are not points, so their own opens and closes
+// finish under a pending cancel, and the next point acts.
+static void *helpers(void *arg) {
+  (void)arg;
+  expect(pthread_cancel(pthread_self()) == 0, "self-cancel");
+  FILE *file = tmpfile();
+  expect(file != NULL, "tmpfile failed under a pending cancel");
+  expect(fclose(file) == 0, "fclose failed under a pending cancel");
+  expect(mknod(NODE_PATH, S_IFREG | NODE_MODE, 0) == 0, "mknod failed under a pending cancel");
+  expect(truncate(NODE_PATH, 1) == 0, "truncate failed under a pending cancel");
+  expect(unlink(NODE_PATH) == 0, "unlink");
+  helpers_done = 1;
+  pthread_testcancel();
+  fail("pthread_testcancel did not act after the helpers");
+  return NULL;
+}
+
+// An empty writev is a point, as write(fd, "", 0) is.
+static void *empty_writev(void *arg) {
+  (void)arg;
+  struct iovec none = {&byte, 0};
+  expect(pthread_cancel(pthread_self()) == 0, "self-cancel");
+  (void)writev(1, &none, 1);
+  fail("an empty writev with a pending cancel returned");
+  return NULL;
+}
+
+static void *unsent_target(void *arg) {
+  (void)arg;
+  wait_for(&canceled);
+  pthread_testcancel();
+  return &byte;
+}
 
 static void expect_canceled(pthread_t thread, const char *what) {
   void *result = NULL;
@@ -429,6 +497,25 @@ static void self_and_exited(void) {
   expect(pthread_join(gone, NULL) == 0, "pthread_join");
 }
 
+static void internal_calls(void) {
+  helpers_done = 0;
+  expect_canceled(start(helpers), "the helpers' thread did not cancel");
+  expect(helpers_done, "a helper acted on a pending cancel");
+  expect_canceled(start(empty_writev), "an empty writev did not act");
+}
+
+// Without waffle-process.o, canceling another thread fails before it marks the
+// thread or installs SIGCANCEL.
+static void unsent(void) {
+  pthread_t thread = start(unsent_target);
+  expect(pthread_cancel(thread) == ENOSYS, "canceling without thread_kill did not fail ENOSYS");
+  set_flag(&canceled, 1);
+  void *result = NULL;
+  expect(pthread_join(thread, &result) == 0, "pthread_join");
+  expect(result == &byte, "a refused cancel canceled its target");
+  expect(installs == 0, "a refused cancel installed SIGCANCEL");
+}
+
 // A continuation fork child's leader clears the request and the marker.
 static void fork_reset(void) {
   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
@@ -442,6 +529,11 @@ static void fork_reset(void) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "unsent")) {
+    unsent();
+    printf("pthread_cancel unsent ok\n");
+    return 0;
+  }
   if (argc < 2 || strcmp(argv[1], "cancel")) fail("unknown mode");
   interrupted_read();
   entry_test();
@@ -451,6 +543,7 @@ int main(int argc, char **argv) {
   handler();
   futex_points();
   self_and_exited();
+  internal_calls();
   expect(installs == 1, "SIGCANCEL was installed more than once");
   fork_reset();
   printf("pthread_cancel ok\n");

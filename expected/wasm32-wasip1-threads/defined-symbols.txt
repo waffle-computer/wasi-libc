@@ -199,6 +199,7 @@ __nl_langinfo_l
 __ofl_add
 __ofl_lock
 __ofl_unlock
+__open_nocancel
 __optpos
 __optreset
 __overflow
@@ -210,6 +211,7 @@ __polevll
 __posix_getopt
 __pow_log_data
 __powf_log2_data
+__pread_nocancel
 __private_cond_signal
 __procfdname
 __progname
@@ -408,6 +410,7 @@ __waffle_path_truncate_hook
 __waffle_poll_fd_state_hook
 __waffle_preopens_lock
 __waffle_proc_tty_hooks_link
+__waffle_pthread_cancel_can_send
 __waffle_pthread_cancel_send
 __waffle_pthread_kill_atfork
 __waffle_raise_main
