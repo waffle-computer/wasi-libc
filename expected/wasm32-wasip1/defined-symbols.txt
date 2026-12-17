@@ -377,6 +377,7 @@ __waffle_path_open_hook
 __waffle_path_statfs_hook
 __waffle_path_truncate_hook
 __waffle_poll_fd_state_hook
+__waffle_prlimit_hook
 __waffle_proc_tty_hooks_link
 __waffle_raise_main
 __waffle_select_pause_hook
@@ -951,6 +952,7 @@ getpwnam_r
 getpwuid
 getpwuid_r
 getrandom
+getrlimit
 getrusage
 getservbyname
 getservbyname_r
@@ -1278,6 +1280,7 @@ ppoll
 pread
 preadv
 printf
+prlimit
 program_invocation_name
 program_invocation_short_name
 pselect
@@ -1488,6 +1491,7 @@ setprotoent
 setpwent
 setregid
 setreuid
+setrlimit
 setservent
 setsid
 setsockopt

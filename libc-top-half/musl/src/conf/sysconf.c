@@ -1,7 +1,7 @@
 #include <unistd.h>
 #include <limits.h>
 #include <errno.h>
-#ifdef __wasilibc_unmodified_upstream // WASI has no process-level accounting
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle keeps rlimits
 #include <sys/resource.h>
 #endif
 #ifdef __wasilibc_unmodified_upstream // WASI has no realtime signals
@@ -49,7 +49,8 @@ long sysconf(int name)
 #endif
 		[_SC_CLK_TCK] = 100,
 		[_SC_NGROUPS_MAX] = 32,
-#ifdef __wasilibc_unmodified_upstream // WASI has no rlimit
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
+		// Waffle: RLIMIT_NOFILE through waffle-process.o, -1 without it.
 		[_SC_OPEN_MAX] = RLIM(NOFILE),
 #else
 		// Rlimit is not supported on wasi.
@@ -227,9 +228,19 @@ long sysconf(int name)
 	} else if (values[name] >= -1) {
 		return values[name];
 	} else if (values[name] < -256) {
-#ifdef __wasilibc_unmodified_upstream // WASI has no getrlimit
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 		struct rlimit lim;
+#ifdef __wasilibc_unmodified_upstream
 		getrlimit(values[name]&16383, &lim);
+#else
+		// Without waffle-process.o the limit is indeterminate, as before,
+		// and errno is left alone.
+		int saved = errno;
+		if (getrlimit(values[name]&16383, &lim) != 0) {
+			errno = saved;
+			return -1;
+		}
+#endif
 		if (lim.rlim_cur == RLIM_INFINITY)
 			return -1;
 		return lim.rlim_cur > LONG_MAX ? LONG_MAX : lim.rlim_cur;
