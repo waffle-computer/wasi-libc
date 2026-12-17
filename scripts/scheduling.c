@@ -236,17 +236,20 @@ static void check_memalign(void) {
     p[0] = p[99] = 1;
     free(p);
   }
-  // An alignment that is not a power of two is rounded up.
-  void *rounded = memalign(48, 100);
-  CHECK(rounded && (uintptr_t)rounded % 64 == 0);
-  free(rounded);
   errno = 0;
   CHECK(!memalign(64, PTRDIFF_MAX) && errno == ENOMEM);
-  // There is no power of two to round these up to.
+  // Volatile, because clang refuses a constant that is not a power of two.
+  volatile size_t alignment = 48;
+  void *rounded = memalign(alignment, 100);
+  CHECK(rounded && (uintptr_t)rounded % 64 == 0);
+  free(rounded);
+  // No power of two is large enough to round these up to.
+  alignment = SIZE_MAX / 2 + 2;
   errno = 0;
-  CHECK(!memalign(SIZE_MAX / 2 + 2, 1) && errno == EINVAL);
+  CHECK(!memalign(alignment, 1) && errno == EINVAL);
+  alignment = SIZE_MAX;
   errno = 0;
-  CHECK(!memalign(SIZE_MAX, 1) && errno == EINVAL);
+  CHECK(!memalign(alignment, 1) && errno == EINVAL);
 }
 
 #if !defined(__wasi__) || defined(_REENTRANT)
