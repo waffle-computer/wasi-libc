@@ -1,5 +1,6 @@
 // The mask a main thread leaves behind when it calls pthread_exit, through
-// libc's own __waffle_signal_block_exit.
+// libc's own __waffle_signal_block_exit, or __waffle_poll_block_exit for ppoll
+// and pselect.
 //
 // Wasmtime's wasi-threads mode cannot stub host imports, so this program
 // stands in for the host and defines the runtime_proc signal imports libc
@@ -110,7 +111,7 @@ int32_t __waffle_rp_ppoll(const __wasi_subscription_t *subscriptions, __wasi_eve
 // waffle-process.o announces a worker's exit through this.
 int32_t __waffle_rp_thread_exit(void) { return 0; }
 
-// Both also link abort(), which imports this.
+// These links also pull in abort(), which imports this.
 int __waffle_runtime_signal(int signal, int mode) {
   (void)signal;
   if (!pthread_equal(pthread_self(), initial)) return 0;
