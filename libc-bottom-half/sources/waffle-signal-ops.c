@@ -1,9 +1,9 @@
-// Signal mask, pending, raise, sigqueue, sigsuspend and pause over
+// Signal pending, raise, sigqueue, sigsuspend, pause and sigsetjmp's mask over
 // Waffle's runtime_proc imports.
 //
 // Kept separate from waffle-signal.c / waffle-signal-dispatch.c so programs
-// that only inspect or modify signal masks or call raise() never pull the
-// exported __waffle_signal_dispatch thunk or runtime_proc.claim_signal.
+// that only inspect signals or call raise() never pull the exported
+// __waffle_signal_dispatch thunk or runtime_proc.claim_signal.
 
 #include <errno.h>
 #include <signal.h>
@@ -50,18 +50,6 @@ static int check_fork_landing(int rc) {
 // Defined with pthread_kill, so raise links it on the threads target.
 __attribute__((__visibility__("hidden"))) int __waffle_raise_on_thread(int sig);
 #endif
-
-int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
-  keep_abort_linked();
-  if (set && how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK) return EINVAL;
-  uint64_t bits = set ? __waffle_application_sigset(set) : 0;
-  uint64_t previous = 0;
-  // The host dispatches any newly unblocked handled signals before returning.
-  int result = check_fork_landing(__waffle_runtime_signal_mask(how, set ? &bits : 0, &previous));
-  if (result < 0) return -result;
-  if (old) __waffle_store_application_sigset(old, previous);
-  return 0;
-}
 
 int sigpending(sigset_t *set) {
   if (!set) {
