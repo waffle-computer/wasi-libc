@@ -56,6 +56,10 @@ struct pthread {
 	/* Set while the thread is inside a cancellation point
 	 * (wasi/waffle_cancel.h); read by its own dispatcher. */
 	volatile unsigned char cancelpoint;
+	/* Signal handlers the thread has run, and those of them without
+	 * SA_RESTART. The thread's dispatcher writes them, even while the
+	 * thread is inside a wait instruction. */
+	volatile unsigned handlers_run, handlers_unrestarted;
 #endif
 	unsigned char *map_base;
 	size_t map_size;

@@ -15,6 +15,7 @@
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
+#include <wasi/waffle_signal_count.h>
 #include <wasi/waffle_signal_modes.h>
 
 #define WAFFLE_IMPORT(name) \
@@ -195,6 +196,7 @@ __waffle_signal_dispatch_impl(void) {
       SIG_SETMASK | WAFFLE_SIGMASK_NO_DISPATCH, &old_mask, NULL);
   if (restore_rc > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
   __waffle_cancel_swap_marker(point);
+  __waffle_signal_handler_ran(local_act.sa_flags & SA_RESTART);
 
   // A cancel that can act withholds SA_RESTART, so the point sees EINTR.
   int restart =

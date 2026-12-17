@@ -2,9 +2,28 @@
 #include "assert.h"
 
 #include <wasi/libc.h>
+#include <wasi/waffle_signal_count.h>
 
 weak int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns,
                                           volatile int *cancel);
+
+void __waffle_signal_count(int restart)
+{
+    pthread_t self = __pthread_self();
+    self->handlers_run++;
+    if (!restart) {
+        self->handlers_unrestarted++;
+    }
+}
+
+// The count of handlers that end a wait, as Linux's futex wait: any handler
+// ends one with a deadline, and only a handler without SA_RESTART ends one
+// without.
+static unsigned interrupting_handlers(int64_t max_wait_ns)
+{
+    pthread_t self = __pthread_self();
+    return max_wait_ns < 0 ? self->handlers_unrestarted : self->handlers_run;
+}
 
 // Use WebAssembly's `wait` instruction to implement a futex. Note that `op` is
 // unused but retained as a parameter to match the original signature of the
@@ -15,6 +34,11 @@ weak int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t 
 // it is the last step before the wait instruction, so an interrupt checkpoint
 // cannot consume SIGCANCEL between the test and the wait.
 //
+// Waffle: a signal makes the instruction return "ok" once its handler has run,
+// which the handler count tells from a wake. A wake can arrive with the signal,
+// so -EINTR does not say that none was consumed. The count is read next to the
+// instruction because a handler that ran before the wait does not end it.
+//
 // Adapted from Emscripten: see
 // https://github.com/emscripten-core/emscripten/blob/058a9fff/system/lib/pthread/emscripten_futex_wait.c#L111-L150.
 int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_wait_ns,
@@ -23,6 +47,7 @@ int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_
     if (cancel && __atomic_load_n(cancel, __ATOMIC_ACQUIRE)) {
         return -ECANCELED;
     }
+    unsigned handlers = interrupting_handlers(max_wait_ns);
     int ret = __builtin_wasm_memory_atomic_wait32((int *)addr, val, max_wait_ns);
 
     // memory.atomic.wait32 returns:
@@ -36,7 +61,7 @@ int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_
         return -ETIMEDOUT;
     }
     assert(ret == 0);
-    return 0;
+    return handlers == interrupting_handlers(max_wait_ns) ? 0 : -EINTR;
 }
 
 static int futex_wait(volatile int *addr, int val, clockid_t clk,
@@ -88,10 +113,12 @@ static int futex_wait(volatile int *addr, int val, clockid_t clk,
 int __wasilibc_futex_wait(volatile int *addr, int val, clockid_t clk,
 	                  const struct timespec *at, unsigned flags)
 {
-  return futex_wait(addr, val, clk, at, flags, 0);
+  int r = futex_wait(addr, val, clk, at, flags, 0);
+  return r == -EINTR ? 0 : r;
 }
 
-/* __timedwait_cp's wait: -ECANCELED when `cancel` is set before it sleeps. */
+/* __timedwait_cp's wait: -ECANCELED when `cancel` is set before it sleeps, and
+ * -EINTR when a signal handler ended it. */
 hidden int __wasilibc_futex_wait_cp(volatile int *addr, int val, clockid_t clk,
                                     const struct timespec *at, unsigned flags,
                                     volatile int *cancel)
