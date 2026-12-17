@@ -30,18 +30,22 @@ struct sched_param {
 	int __reserved3;
 };
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no CPU scheduling support. */
+/* WASI has no CPU scheduling support. On Preview 1, Waffle's calls report
+ * SCHED_OTHER at priority 0 and refuse every other policy. */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int    sched_get_priority_max(int);
 int    sched_get_priority_min(int);
 int    sched_getparam(pid_t, struct sched_param *);
 int    sched_getscheduler(pid_t);
+#ifdef __wasilibc_unmodified_upstream
 int    sched_rr_get_interval(pid_t, struct timespec *);
+#endif
 int    sched_setparam(pid_t, const struct sched_param *);
 int    sched_setscheduler(pid_t, int, const struct sched_param *);
 #endif
 int     sched_yield(void);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no CPU scheduling support. */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 #define SCHED_OTHER 0
 #define SCHED_FIFO 1
 #define SCHED_RR 2
@@ -49,7 +53,9 @@ int     sched_yield(void);
 #define SCHED_IDLE 5
 #define SCHED_DEADLINE 6
 #define SCHED_RESET_ON_FORK 0x40000000
+#endif
 
+#ifdef __wasilibc_unmodified_upstream /* WASI has no clone and no CPU affinity. */
 #ifdef _GNU_SOURCE
 #define CSIGNAL		0x000000ff
 #define CLONE_NEWTIME	0x00000080

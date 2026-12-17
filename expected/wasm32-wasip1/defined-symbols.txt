@@ -388,6 +388,8 @@ __waffle_ppoll_hook
 __waffle_prlimit_hook
 __waffle_proc_tty_hooks_link
 __waffle_raise_main
+__waffle_sched_check
+__waffle_sched_target
 __waffle_select_pause_hook
 __waffle_select_point
 __waffle_signal_abort_link
@@ -1164,6 +1166,7 @@ mbsnrtowcs
 mbsrtowcs
 mbstowcs
 mbtowc
+memalign
 memccpy
 memchr
 memcmp
@@ -1303,13 +1306,19 @@ pthread_atfork
 pthread_attr_destroy
 pthread_attr_getdetachstate
 pthread_attr_getguardsize
+pthread_attr_getinheritsched
 pthread_attr_getschedparam
+pthread_attr_getschedpolicy
+pthread_attr_getscope
 pthread_attr_getstack
 pthread_attr_getstacksize
 pthread_attr_init
 pthread_attr_setdetachstate
 pthread_attr_setguardsize
+pthread_attr_setinheritsched
 pthread_attr_setschedparam
+pthread_attr_setschedpolicy
+pthread_attr_setscope
 pthread_attr_setstack
 pthread_attr_setstacksize
 pthread_barrier_destroy
@@ -1336,6 +1345,7 @@ pthread_create
 pthread_detach
 pthread_equal
 pthread_getattr_np
+pthread_getconcurrency
 pthread_getcpuclockid
 pthread_getschedparam
 pthread_getspecific
@@ -1469,6 +1479,12 @@ scalbnl
 scandir
 scandirat
 scanf
+sched_get_priority_max
+sched_get_priority_min
+sched_getparam
+sched_getscheduler
+sched_setparam
+sched_setscheduler
 sched_yield
 seed48
 seekdir

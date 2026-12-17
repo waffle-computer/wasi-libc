@@ -1,5 +1,8 @@
 #include "pthread_impl.h"
 #include "lock.h"
+#ifdef __wasip1__
+#include "waffle_sched.h"
+#endif
 
 int pthread_setschedprio(pthread_t t, int prio)
 {
@@ -12,6 +15,9 @@ int pthread_setschedprio(pthread_t t, int prio)
 	UNLOCK(t->killlock);
 	__restore_sigs(&set);
 	return r;
+#elif defined(__wasip1__)
+	if (__waffle_thread_exited(t)) return ESRCH;
+	return __waffle_sched_check(SCHED_OTHER, prio);
 #else
         return ENOTSUP;
 #endif

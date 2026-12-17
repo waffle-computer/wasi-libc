@@ -85,6 +85,11 @@ int posix_memalign(void **memptr, size_t alignment, size_t size) {
 }
 
 void* aligned_alloc(size_t alignment, size_t bytes) {
+    // dlmalloc rounds up to a power of two, and above the largest one it never stops.
+    if (alignment > HALF_MAX_SIZE_T + 1) {
+        errno = EINVAL;
+        return NULL;
+    }
     return dlmemalign(alignment, bytes);
 }
 

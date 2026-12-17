@@ -116,7 +116,9 @@ void pthread_testcancel(void);
 int pthread_cancel(pthread_t);
 #endif
 
-#ifdef __wasi_cooperative_threads__ /* WASI has no CPU scheduling support. */
+/* WASI has no CPU scheduling support. On Preview 1, Waffle's calls report
+   SCHED_OTHER at priority 0 and refuse every other policy. */
+#if defined(__wasi_cooperative_threads__) || defined(__wasip1__)
 int pthread_getschedparam(pthread_t, int *__restrict, struct sched_param *__restrict);
 int pthread_setschedparam(pthread_t, int, const struct sched_param *);
 #endif
@@ -182,7 +184,7 @@ int pthread_attr_getscope(const pthread_attr_t *__restrict, int *__restrict);
 int pthread_attr_setscope(pthread_attr_t *, int);
 int pthread_attr_getschedpolicy(const pthread_attr_t *__restrict, int *__restrict);
 int pthread_attr_setschedpolicy(pthread_attr_t *, int);
-#ifdef __wasi_cooperative_threads__ /* WASI has no CPU scheduling support. */
+#if defined(__wasi_cooperative_threads__) || defined(__wasip1__)
 int pthread_attr_getschedparam(const pthread_attr_t *__restrict, struct sched_param *__restrict);
 int pthread_attr_setschedparam(pthread_attr_t *__restrict, const struct sched_param *__restrict);
 #endif
@@ -190,13 +192,17 @@ int pthread_attr_getinheritsched(const pthread_attr_t *__restrict, int *__restri
 int pthread_attr_setinheritsched(pthread_attr_t *, int);
 
 int pthread_mutexattr_destroy(pthread_mutexattr_t *);
+#ifndef __wasip1__ /* musl defines neither of these two. */
 int pthread_mutexattr_getprioceiling(const pthread_mutexattr_t *__restrict, int *__restrict);
+#endif
 int pthread_mutexattr_getprotocol(const pthread_mutexattr_t *__restrict, int *__restrict);
 int pthread_mutexattr_getpshared(const pthread_mutexattr_t *__restrict, int *__restrict);
 int pthread_mutexattr_getrobust(const pthread_mutexattr_t *__restrict, int *__restrict);
 int pthread_mutexattr_gettype(const pthread_mutexattr_t *__restrict, int *__restrict);
 int pthread_mutexattr_init(pthread_mutexattr_t *);
+#ifndef __wasip1__
 int pthread_mutexattr_setprioceiling(pthread_mutexattr_t *, int);
+#endif
 int pthread_mutexattr_setprotocol(pthread_mutexattr_t *, int);
 int pthread_mutexattr_setpshared(pthread_mutexattr_t *, int);
 int pthread_mutexattr_setrobust(pthread_mutexattr_t *, int);
@@ -239,9 +245,11 @@ void _pthread_cleanup_pop(struct __ptcb *, int);
 #define pthread_cleanup_pop(r) _pthread_cleanup_pop(&__cb, (r)); } while(0)
 
 #ifdef _GNU_SOURCE
+#ifndef __wasip1__ /* There is no CPU affinity. */
 struct cpu_set_t;
 int pthread_getaffinity_np(pthread_t, size_t, struct cpu_set_t *);
 int pthread_setaffinity_np(pthread_t, size_t, const struct cpu_set_t *);
+#endif
 int pthread_getattr_np(pthread_t, pthread_attr_t *);
 int pthread_setname_np(pthread_t, const char *);
 int pthread_getname_np(pthread_t, char *, size_t);

@@ -10,6 +10,7 @@
 #include <stddef.h>
 #ifndef __wasilibc_unmodified_upstream
 #include <stdatomic.h>
+#include "waffle_sched.h"
 #endif
 
 #include <stdalign.h>
@@ -158,6 +159,13 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 
 #ifdef __wasilibc_unmodified_upstream
 	if (!libc.can_do_threads) return ENOSYS;
+#else
+	/* Linux refuses the policy after it made the thread and ends it again.
+	 * The answer is known here before there is anything to undo. */
+	if (attrp && !c11 && attrp->_a_sched) {
+		ret = __waffle_sched_check(attrp->_a_policy, attrp->_a_prio);
+		if (ret) return ret;
+	}
 #endif
 	/* Exclude a fork from first-thread setup through handle publication
 	 * or complete rollback. The owner answers spawn before user entry. */
