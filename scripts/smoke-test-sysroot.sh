@@ -1342,8 +1342,8 @@ fi
 #     poll reports that state masked to the requested events, keeping POLLOUT beside POLLHUP.
 #     select counts a hangup or an error as readable and an error as writable, for the sets it
 #     was asked about, as Linux's select does, on every host. In poll, an unmarked event, a
-#     stock host's, keeps Preview 1's mapping. The guest wraps __wasi_poll_oneoff to answer with the events it
-#     chooses, so it runs under any Preview 1 host.
+#     stock host's, keeps Preview 1's mapping. The guest wraps the poll_oneoff import to answer
+#     with the events it chooses, so it runs under any Preview 1 host.
 cat > "$work/poll-revents.c" <<'EOF'
 #include <errno.h>
 #include <poll.h>
@@ -1361,8 +1361,9 @@ cat > "$work/poll-revents.c" <<'EOF'
 // The answer for each fd subscription: its flags, and its errno.
 static __wasi_eventrwflags_t read_flags, write_flags;
 static __wasi_errno_t answer_error;
-__wasi_errno_t __wrap___wasi_poll_oneoff(const __wasi_subscription_t *in, __wasi_event_t *out,
-                                         __wasi_size_t count, __wasi_size_t *ready) {
+__wasi_errno_t __wrap___imported_wasi_snapshot_preview1_poll_oneoff(
+    const __wasi_subscription_t *in, __wasi_event_t *out, __wasi_size_t count,
+    __wasi_size_t *ready) {
   __wasi_size_t n = 0;
   for (__wasi_size_t i = 0; i < count; i++) {
     __wasi_eventtype_t type = in[i].u.tag;
@@ -1448,7 +1449,8 @@ int main(void) {
 }
 EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -Wl,--gc-sections \
-  -I "$repo_root/libc-bottom-half/headers/private" -Wl,--wrap=__wasi_poll_oneoff \
+  -I "$repo_root/libc-bottom-half/headers/private" \
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_poll_oneoff \
   -Wl,--max-memory=268435456 "$work/poll-revents.c" -o "$work/poll-revents.wasm"
 if [[ -n "${WASMTIME:-}" ]]; then
   poll_wasmtime=()
@@ -1487,23 +1489,26 @@ static __wasi_errno_t stat_error, write_error;
 static __wasi_filetype_t filetype;
 static __wasi_rights_t rights;
 static int writes;
-__wasi_errno_t __real___wasi_fd_write(__wasi_fd_t, const __wasi_ciovec_t *, size_t,
-                                      __wasi_size_t *);
-__wasi_errno_t __real___wasi_fd_pwrite(__wasi_fd_t, const __wasi_ciovec_t *, size_t,
-                                       __wasi_filesize_t, __wasi_size_t *);
+// fd_write and fd_pwrite are the imports, which write and pwrite call directly.
+__wasi_errno_t __real___imported_wasi_snapshot_preview1_fd_write(
+    __wasi_fd_t, const __wasi_ciovec_t *, size_t, __wasi_size_t *);
+__wasi_errno_t __real___imported_wasi_snapshot_preview1_fd_pwrite(
+    __wasi_fd_t, const __wasi_ciovec_t *, size_t, __wasi_filesize_t, __wasi_size_t *);
 __wasi_errno_t __real___wasi_fd_fdstat_get(__wasi_fd_t, __wasi_fdstat_t *);
-__wasi_errno_t __wrap___wasi_fd_write(__wasi_fd_t fd, const __wasi_ciovec_t *iovs, size_t count,
-                                      __wasi_size_t *written) {
-  if (fd != FD) return __real___wasi_fd_write(fd, iovs, count, written);
+__wasi_errno_t __wrap___imported_wasi_snapshot_preview1_fd_write(
+    __wasi_fd_t fd, const __wasi_ciovec_t *iovs, size_t count, __wasi_size_t *written) {
+  if (fd != FD) return __real___imported_wasi_snapshot_preview1_fd_write(fd, iovs, count, written);
   writes++;
   *written = 0;
   for (size_t i = 0; i < count; i++) *written += iovs[i].buf_len;
   return write_error;
 }
-__wasi_errno_t __wrap___wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *iovs, size_t count,
-                                       __wasi_filesize_t offset, __wasi_size_t *written) {
-  if (fd != FD) return __real___wasi_fd_pwrite(fd, iovs, count, offset, written);
-  return __wrap___wasi_fd_write(fd, iovs, count, written);
+__wasi_errno_t __wrap___imported_wasi_snapshot_preview1_fd_pwrite(
+    __wasi_fd_t fd, const __wasi_ciovec_t *iovs, size_t count, __wasi_filesize_t offset,
+    __wasi_size_t *written) {
+  if (fd != FD)
+    return __real___imported_wasi_snapshot_preview1_fd_pwrite(fd, iovs, count, offset, written);
+  return __wrap___imported_wasi_snapshot_preview1_fd_write(fd, iovs, count, written);
 }
 __wasi_errno_t __wrap___wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *stat) {
   if (fd != FD) return __real___wasi_fd_fdstat_get(fd, stat);
@@ -1607,7 +1612,8 @@ int main(void) {
 }
 EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -Wl,--gc-sections \
-  -Wl,--wrap=__wasi_fd_write -Wl,--wrap=__wasi_fd_pwrite -Wl,--wrap=__wasi_fd_fdstat_get \
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_fd_write \
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_fd_pwrite -Wl,--wrap=__wasi_fd_fdstat_get \
   -Wl,--max-memory=268435456 "$work/writev-empty.c" -o "$work/writev-empty.wasm"
 if [[ -n "${WASMTIME:-}" ]]; then
   writev_wasmtime=()
@@ -1657,8 +1663,9 @@ __wasi_errno_t __wrap___wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *stat
   *stat = (__wasi_fdstat_t){0};
   return answer_error;
 }
-__wasi_errno_t __wrap___wasi_poll_oneoff(const __wasi_subscription_t *in, __wasi_event_t *out,
-                                         __wasi_size_t count, __wasi_size_t *ready) {
+__wasi_errno_t __wrap___imported_wasi_snapshot_preview1_poll_oneoff(
+    const __wasi_subscription_t *in, __wasi_event_t *out, __wasi_size_t count,
+    __wasi_size_t *ready) {
   // A repeated wait on a level-triggered hangup would spin. Bound the script
   // and make any second call visible to the assertion.
   if (++waits > 1) return __WASI_ERRNO_INTR;
@@ -1832,7 +1839,8 @@ for variant in profile stock; do
     variant_flags+=(-DPROFILE)
   fi
   "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -Wl,--gc-sections \
-    -I "$repo_root/libc-bottom-half/headers/private" -Wl,--wrap=__wasi_poll_oneoff \
+    -I "$repo_root/libc-bottom-half/headers/private" \
+    -Wl,--wrap=__imported_wasi_snapshot_preview1_poll_oneoff \
     -Wl,--wrap=__wasi_fd_fdstat_get "${variant_flags[@]}" -Wl,--max-memory=268435456 \
     "$work/poll-fd-state.c" -o "$work/poll-fd-state-$variant.wasm"
 done
@@ -1920,6 +1928,7 @@ source "$repo_root/scripts/fsinfo.sh"
 source "$repo_root/scripts/c11-threads.sh"
 source "$repo_root/scripts/rt-signals.sh"
 source "$repo_root/scripts/pthread-kill.sh"
+source "$repo_root/scripts/pthread-cancel.sh"
 source "$repo_root/scripts/thread-exit.sh"
 source "$repo_root/scripts/open-path.sh"
 source "$repo_root/scripts/pty.sh"
@@ -4010,9 +4019,8 @@ __wasi_eventtype_t __waffle_poll_fd_state_hook(void) { return 3; }
 
 static size_t last_poll_nsubs;
 static __wasi_eventtype_t last_poll_tags[4];
-__wasi_errno_t __wrap___wasi_poll_oneoff(const __wasi_subscription_t *in,
-                                         __wasi_event_t *out, size_t nsubs,
-                                         size_t *nevents) {
+__wasi_errno_t __wrap___imported_wasi_snapshot_preview1_poll_oneoff(
+    const __wasi_subscription_t *in, __wasi_event_t *out, size_t nsubs, size_t *nevents) {
   last_poll_nsubs = nsubs;
   for (size_t i = 0; i < nsubs && i < 4; i++) last_poll_tags[i] = in[i].u.tag;
   out[0].userdata = in[0].userdata;
@@ -4139,7 +4147,7 @@ EOF
   -Wl,--wrap=__waffle_rp_epoll_create1 \
   -Wl,--wrap=__waffle_rp_epoll_ctl \
   -Wl,--wrap=__waffle_rp_epoll_pwait \
-  -Wl,--wrap=__wasi_poll_oneoff \
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_poll_oneoff \
   "$work/linux-events-behavior.c" \
   -o "$work/linux-events-behavior.wasm"
 if [[ -n "${WASMTIME:-}" ]]; then

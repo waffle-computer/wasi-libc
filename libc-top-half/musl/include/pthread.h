@@ -110,8 +110,9 @@ int pthread_setcancelstate(int, int *);
 int pthread_setcanceltype(int, int *);
 void pthread_testcancel(void);
 /* wasi-threads takes the approach of not declaring unsupported functions.
-   For greater compatibility, we stub them for cooperative threading. */
-#ifdef __wasi_cooperative_threads__ /* WASI has no cancellation support. */
+   For greater compatibility, we stub them for cooperative threading. Waffle's
+   wasi-threads target has deferred cancellation. */
+#if defined(__wasi_cooperative_threads__) || defined(__wasi_pthread_exit__)
 int pthread_cancel(pthread_t);
 #endif
 

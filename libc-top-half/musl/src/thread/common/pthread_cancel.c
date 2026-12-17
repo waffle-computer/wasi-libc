@@ -105,6 +105,108 @@ int pthread_cancel(pthread_t t)
 	}
 	return pthread_kill(t, SIGCANCEL);
 }
+#elif defined(__wasi_pthread_exit__)
+/* Waffle: deferred cancellation over SIGCANCEL, without musl's PC range.
+ * The request flag is the truth. SIGCANCEL only interrupts a cancellation
+ * point's block, and libc's dispatcher answers it here, without an
+ * application handler. wasi/waffle_cancel.h has the points' rules. The hooks
+ * are defined only here, so a program that never cancels links none of them,
+ * and asynchronous cancellation acts only at points. */
+#include <stdint.h>
+#define __WAFFLE_CANCEL_HOOKS_DEFINED
+#include <wasi/waffle_cancel.h>
+#include <wasi/waffle_fork.h>
+#include <wasi/waffle_reserved_signals.h>
+#include <wasi/waffle_signal_modes.h>
+
+_Static_assert(SIGCANCEL == WAFFLE_SIGCANCEL, "SIGCANCEL is the dispatcher's");
+
+__attribute__((__import_module__("runtime_proc"), __import_name__("signal")))
+int __waffle_runtime_signal(int signal, int mode);
+
+/* Cancellation links the dispatcher export, with or without sigaction. */
+extern int32_t __waffle_signal_dispatch(void);
+static int32_t (*const dispatch_anchor)(void) = __waffle_signal_dispatch;
+
+hidden int __waffle_pthread_cancel_can_send(void);
+hidden int __waffle_pthread_cancel_send(pthread_t);
+
+static int pending(pthread_t self)
+{
+	return __atomic_load_n(&self->cancel, __ATOMIC_ACQUIRE)
+		&& self->canceldisable != PTHREAD_CANCEL_DISABLE;
+}
+
+/* Masked cancellation takes precedence over the asynchronous type, so
+ * pthread_cond_wait relocks its mutex before acting. */
+hidden long __cancel(void)
+{
+	pthread_t self = __pthread_self();
+	if (self->canceldisable == PTHREAD_CANCEL_ENABLE)
+		pthread_exit(PTHREAD_CANCELED);
+	self->canceldisable = PTHREAD_CANCEL_DISABLE;
+	return -ECANCELED;
+}
+
+void __testcancel()
+{
+	pthread_t self = __pthread_self();
+	if (__atomic_load_n(&self->cancel, __ATOMIC_ACQUIRE) && !self->canceldisable)
+		__cancel();
+}
+
+hidden int __waffle_cancel_mark(int marker)
+{
+	pthread_t self = __pthread_self();
+	int previous = self->cancelpoint;
+	self->cancelpoint = marker;
+	return previous;
+}
+
+hidden int __waffle_cancel_requested(void)
+{
+	pthread_t self = __pthread_self();
+	return self->cancelpoint && pending(self);
+}
+
+hidden int __waffle_cancel_leave(int outer, int error)
+{
+	pthread_t self = __pthread_self();
+	self->cancelpoint = outer;
+	if (outer || error != EINTR || !pending(self)) return error;
+	return -__cancel();
+}
+
+/* musl's init_cancellation: SIGCANCEL is caught from the first request on.
+ * Without the disposition a send would take the default action. */
+static int install(void)
+{
+	static volatile int installed;
+	if (__atomic_load_n(&installed, __ATOMIC_ACQUIRE)) return 0;
+	(void)*(int32_t (*const volatile *)(void))&dispatch_anchor;
+	int r = __waffle_runtime_signal(SIGCANCEL, RP_SIGNAL_HANDLE);
+	if (r > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
+	if (r < 0) return -r;
+	__atomic_store_n(&installed, 1, __ATOMIC_RELEASE);
+	return 0;
+}
+
+int pthread_cancel(pthread_t t)
+{
+	pthread_t self = __pthread_self();
+	/* Another thread is reached only through waffle-process.o. Without it
+	 * the request is refused before anything changes. */
+	if (t != self && !__waffle_pthread_cancel_can_send()) return ENOSYS;
+	int r = install();
+	if (r) return r;
+	__atomic_store_n(&t->cancel, 1, __ATOMIC_SEQ_CST);
+	if (t == self) {
+		if (t->canceldisable == PTHREAD_CANCEL_ENABLE && t->cancelasync)
+			pthread_exit(PTHREAD_CANCELED);
+		return 0;
+	}
+	return __waffle_pthread_cancel_send(t);
+}
 #else
 int pthread_cancel(pthread_t t)
 {

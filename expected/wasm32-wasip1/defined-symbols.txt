@@ -21,6 +21,7 @@ __c_locale
 __clock
 __clock_gettime
 __clock_nanosleep
+__close_nocancel
 __cos
 __cosdf
 __cosl
@@ -190,6 +191,7 @@ __nl_langinfo_l
 __ofl_add
 __ofl_lock
 __ofl_unlock
+__open_nocancel
 __optpos
 __optreset
 __overflow
@@ -201,6 +203,7 @@ __polevll
 __posix_getopt
 __pow_log_data
 __powf_log2_data
+__pread_nocancel
 __private_cond_signal
 __procfdname
 __progname
@@ -233,6 +236,8 @@ __putenv
 __qsort_r
 __rand48_step
 __randname
+__read_nocancel
+__readv_nocancel
 __reallocarray
 __register_locked_file
 __release_ptc
@@ -509,6 +514,7 @@ __wcsftime_l
 __wcsxfrm_l
 __wctrans_l
 __wctype_l
+__writev_nocancel
 __xpg_basename
 __xpg_strerror_r
 __year_to_secs

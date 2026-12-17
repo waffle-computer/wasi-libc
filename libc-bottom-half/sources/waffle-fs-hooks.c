@@ -10,6 +10,7 @@
 #include <unistd.h>
 // This object defines the profile hooks, so it declares them strong.
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_posix.h>
 
 // The profile needs getcwd.o's resolver even when the program only calls
@@ -157,9 +158,14 @@ __wasi_errno_t __waffle_path_open_hook(__wasi_fd_t fd, __wasi_lookupflags_t dirf
                                        __wasi_rights_t fs_rights_inheriting,
                                        __wasi_fdflags_t fdflags, uint32_t mode,
                                        __wasi_fd_t *opened) {
-  return (__wasi_errno_t)__waffle_runtime_fs_path_open_mode(
-      fd, dirflags, path, (uint32_t)strlen(path), oflags, fs_rights_base,
-      fs_rights_inheriting, fdflags, mode, opened);
+  // The block of the open and openat cancellation points
+  // (wasi/waffle_cancel.h).
+  uint32_t path_len = (uint32_t)strlen(path);
+  return (__wasi_errno_t)WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR,
+      __waffle_runtime_fs_path_open_mode(fd, dirflags, path, path_len, oflags,
+                                         fs_rights_base, fs_rights_inheriting,
+                                         fdflags, mode, opened));
 }
 
 __wasi_errno_t __waffle_path_create_directory_hook(__wasi_fd_t fd, const char *path,

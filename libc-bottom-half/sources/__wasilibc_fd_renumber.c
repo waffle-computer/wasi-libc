@@ -2,6 +2,7 @@
 #include <unistd.h>
 #include <wasi/api.h>
 #include <wasi/libc.h>
+#include <wasi/waffle_cancel.h>
 
 #ifdef __wasip1__
 #include <wasi/preopen_path.h>
@@ -29,7 +30,8 @@ int __wasilibc_fd_renumber(int fd, int newfd) {
 }
 #endif
 
-int close(int fd) {
+// close without its cancellation point, for stdio.
+int __close_nocancel(int fd) {
 #if defined(__wasip2__) || defined(__wasip3__)
   // Scan the preopen fds before making any changes.
   __wasilibc_populate_preopens();
@@ -49,6 +51,13 @@ int close(int fd) {
 #endif // __wasip2__
 
   return 0;
+}
+
+// close tests for cancellation on entry only, never after the descriptor is
+// released.
+int close(int fd) {
+  __waffle_cancel_test_entry();
+  return __close_nocancel(fd);
 }
 
 #if defined(__wasip2__) || defined(__wasip3__)

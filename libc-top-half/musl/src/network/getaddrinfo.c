@@ -68,8 +68,15 @@ int getaddrinfo(const char *restrict host, const char *restrict serv, const stru
 					PTHREAD_CANCEL_DISABLE, &cs);
 				int r = connect(s, ta[i], tl[i]);
 				int saved_errno = errno;
+#ifdef __wasilibc_unmodified_upstream
 				pthread_setcancelstate(cs, 0);
 				close(s);
+#else
+				/* Waffle: close the probe before cancellation is
+				 * restored, so a pending cancel cannot leak it. */
+				close(s);
+				pthread_setcancelstate(cs, 0);
+#endif
 				if (!r) continue;
 				errno = saved_errno;
 			}

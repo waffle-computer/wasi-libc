@@ -1,6 +1,9 @@
 #include "stdio_impl.h"
 #include <fcntl.h>
 #include <string.h>
+#ifndef __wasilibc_unmodified_upstream
+#include <wasi/waffle_cancel.h>
+#endif
 
 FILE *__fopen_rb_ca(const char *filename, FILE *f, unsigned char *buf, size_t len)
 {
@@ -9,7 +12,7 @@ FILE *__fopen_rb_ca(const char *filename, FILE *f, unsigned char *buf, size_t le
 #ifdef __wasilibc_unmodified_upstream // WASI has no sys_open
 	f->fd = sys_open(filename, O_RDONLY|O_CLOEXEC);
 #else
-	f->fd = open(filename, O_RDONLY|O_CLOEXEC);
+	f->fd = __open_nocancel(filename, O_RDONLY|O_CLOEXEC, 0);
 #endif
 	if (f->fd < 0) return 0;
 #ifdef __wasilibc_unmodified_upstream // WASI has no syscall

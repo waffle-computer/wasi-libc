@@ -30,6 +30,34 @@ static int __futex4_cp(volatile void *addr, int op, int val, const struct timesp
 
 static volatile int dummy = 0;
 weak_alias(dummy, __eintr_valid_flag);
+#elif defined(__wasi_pthread_exit__)
+/* Waffle: pthread_cancel.o defines it, so a program that never cancels
+ * passes no cancellation flag and links no cancellation code. */
+weak hidden long __cancel(void);
+
+/* The request flag the wait tests, unless cancellation is disabled. */
+static volatile int *cancel_flag(void)
+{
+	pthread_t self = __pthread_self();
+	if (!__cancel || self->canceldisable == PTHREAD_CANCEL_DISABLE) return 0;
+	return &self->cancel;
+}
+
+/* musl's order: the futex wait tests the flag last before it sleeps, and the
+ * flag is tested again after any return. A canceled waiter passes on a wake
+ * it may have consumed. Enabled cancellation exits here; masked cancellation
+ * (pthread_cond_wait's) returns ECANCELED. */
+static int wait_cp(volatile int *addr, int val, clockid_t clk,
+	const struct timespec *at, int priv)
+{
+	volatile int *cancel = cancel_flag();
+	int r = -__wasilibc_futex_wait_cp(addr, val, clk, at,
+		__WASILIBC_FUTEX_TIMESPEC_ABSOLUTE, cancel);
+	if (!cancel) return r;
+	if (r != ECANCELED && !__atomic_load_n(cancel, __ATOMIC_ACQUIRE)) return r;
+	if (!r) __wake(addr, 1, priv);
+	return -__cancel();
+}
 #endif
 
 int __timedwait_cp(volatile int *addr, int val,
@@ -58,6 +86,8 @@ int __timedwait_cp(volatile int *addr, int val,
 	}
 
 	r = -__futex4_cp(addr, FUTEX_WAIT|priv, val, top);
+#elif defined(__wasi_pthread_exit__)
+	r = wait_cp(addr, val, clk, at, priv);
 #else
         r = -__wasilibc_futex_wait(addr, val, clk, at, __WASILIBC_FUTEX_TIMESPEC_ABSOLUTE);
 #endif

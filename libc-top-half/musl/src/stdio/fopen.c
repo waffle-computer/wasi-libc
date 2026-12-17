@@ -2,6 +2,7 @@
 #else
 #include <unistd.h>
 #include <wasi/libc.h>
+#include <wasi/waffle_cancel.h>
 #endif
 #include "stdio_impl.h"
 #include <fcntl.h>
@@ -43,7 +44,7 @@ FILE *fopen(const char *restrict filename, const char *restrict mode)
 #ifdef __wasilibc_unmodified_upstream // WASI has no syscall
 	__syscall(SYS_close, fd);
 #else
-	close(fd);
+	__close_nocancel(fd);
 #endif
 	return 0;
 }
