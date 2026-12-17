@@ -11,6 +11,9 @@ weak_alias(dummy_0, __do_orphaned_stdio_locks);
 
 weak hidden void __waffle_signal_defer_enter(void);
 weak hidden int __waffle_signal_defer_exit(void);
+/* Waffle: blocks every application signal on the caller. It is linked with
+ * sigaction; a program without it catches no signal. */
+weak hidden void __waffle_signal_block_exit(void);
 /* Waffle: runtime_proc.thread_exit in waffle-process.o. Without it nothing
  * is imported and the kernel learns of the exit when the thread returns. */
 weak int __waffle_thread_exit_hook(void);
@@ -162,6 +165,11 @@ void __pthread_exit_finish(void)
 	 * The result is ignored: the kernel frees the place when the thread
 	 * returns anyway, and an announcement never changes how it exits. */
 	if (!main_thread && __waffle_thread_exit_hook) __waffle_thread_exit_hook();
+	/* Main parks instead of returning, so the kernel still counts it as a
+	 * thread that can take signals. Block them where musl does, once the
+	 * exit is certain: the kernel then gives a process signal, even one
+	 * already pending here, to a live thread that does not block it. */
+	if (main_thread && __waffle_signal_block_exit) __waffle_signal_block_exit();
 	self->tid = 0;
 	WEAK_UNLOCK(self->killlock);
 
@@ -203,7 +211,7 @@ void __pthread_exit_finish(void)
 	if (!main_thread) return;
 
 	/* Main has static storage. Release the list and stay parked with
-	 * signals deferred until the last live thread terminates the process. */
+	 * signals blocked and deferred until the last live thread terminates the process. */
 	static volatile int parked;
 	__tl_unlock();
 	for (;;) __futexwait(&parked, 0, 1);

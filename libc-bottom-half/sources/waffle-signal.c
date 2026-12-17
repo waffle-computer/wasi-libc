@@ -82,6 +82,15 @@ static void unlock_sigaction(void) {
 }
 
 #ifdef __wasm_atomics__
+// pthread_exit on the main thread, inside its deferral: nothing dispatches here.
+// The result is ignored, as the exit is already certain.
+__attribute__((__visibility__("hidden"))) void
+__waffle_signal_block_exit(void) {
+  uint64_t application = ~WAFFLE_RESERVED_SIGNAL_BITS;
+  (void)__waffle_runtime_signal_mask(SIG_BLOCK | RP_SIGMASK_NO_DISPATCH,
+                                     &application, NULL);
+}
+
 __attribute__((__visibility__("hidden"))) void
 __waffle_signal_atfork(int who) {
   if (who < 0) {

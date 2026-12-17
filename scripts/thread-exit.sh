@@ -1,7 +1,8 @@
 # Sourced by smoke-test-sysroot.sh. On the threads target a secondary thread's exit reaches
 # runtime_proc.thread_exit only through waffle-process.o: libc.a alone imports nothing for it, a
 # threaded profile link imports it exactly once, and a profile link that never exits a secondary
-# thread, or any link on wasm32-wasip1, retains no thread_exit import.
+# thread, or any link on wasm32-wasip1, retains no thread_exit import. Main's pthread_exit blocks
+# its signals only in a program that links sigaction, so the stock links also cover that.
 check_thread_exit() {
   local src="$repo_root/scripts/thread-exit.c" process="$libdir/waffle-process.o"
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
@@ -48,8 +49,10 @@ C
 
   if [[ -n ${WASMTIME_THREADS:-} ]]; then
     "${cc[@]}" -DRECORD_HOOKS "$src" -o "$work/exit-hooks.wasm"
-    diff -u <(echo 'JD2') <(timeout 120 "$WASMTIME_THREADS" run -S threads \
-      -W threads=y,shared-memory=y,exceptions=y "$work/exit-hooks.wasm")
+    local run=(timeout 120 "$WASMTIME_THREADS" run -S threads
+               -W threads=y,shared-memory=y,exceptions=y "$work/exit-hooks.wasm")
+    diff -u <(echo 'JDC21') <("${run[@]}")
+    diff -u <(echo '00') <("${run[@]}" alone)
   fi
 }
 

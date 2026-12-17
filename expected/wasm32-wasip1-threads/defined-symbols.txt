@@ -419,6 +419,7 @@ __waffle_random_lock
 __waffle_select_pause_hook
 __waffle_signal_abort_link
 __waffle_signal_atfork
+__waffle_signal_block_exit
 __waffle_signal_defer_enter
 __waffle_signal_defer_exit
 __waffle_signal_dispatch
