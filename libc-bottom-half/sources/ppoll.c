@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <common/time.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdbool.h>
@@ -113,14 +114,17 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
     *subscription = (__wasi_subscription_t){
         .u.tag = __WASI_EVENTTYPE_CLOCK,
         .u.u.clock.id = __WASI_CLOCKID_REALTIME,
-        .u.u.clock.timeout =
-            (__wasi_timestamp_t)timeout->tv_sec * 1000000000 + timeout->tv_nsec,
     };
+    // ppoll_checked has validated the fields, so this only clamps.
+    (void)timespec_to_timestamp_clamp(timeout,
+                                      &subscription->u.u.clock.timeout);
   }
 
-  // With a mask and nothing to watch, only a signal ends the wait, as on
-  // Linux. A clock that never fires gives the host a subscription to hold.
-  if (mask && nsubscriptions == 0) {
+  // Waffle: with nothing to watch and no timeout, only a signal ends the wait,
+  // as on Linux. Preview 1 rejects an empty poll_oneoff, so a clock that never
+  // fires gives the host a subscription to hold. A stock host delivers no
+  // signals, so there the empty call keeps failing below.
+  if (__waffle_poll_fd_state_hook && nsubscriptions == 0) {
     subscriptions[nsubscriptions++] = (__wasi_subscription_t){
         .u.tag = __WASI_EVENTTYPE_CLOCK,
         .u.u.clock.id = __WASI_CLOCKID_MONOTONIC,
@@ -145,7 +149,7 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
     // `EINVAL`. Since a `poll` with nothing to wait for is valid in POSIX,
     // return `ENOTSUP` to indicate that we don't support that case.
     //
-    // Wasm has no signal handling, so if none of the user-provided `pollfd`
+    // Stock WASI has no signals, so if none of the user-provided `pollfd`
     // elements, nor the timeout, led us to producing even one subscription
     // to wait for, there would be no way for the poll to wake up. WASI
     // returns `EINVAL` in this case, but for users of `poll`, `ENOTSUP` is
@@ -351,9 +355,8 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
   poll_own_pollable_t timeout_pollable = {0};
   size_t pollable_count = state.len;
   if (timeout) {
-    monotonic_clock_duration_t timeout_ns =
-        ((monotonic_clock_duration_t)timeout->tv_sec * 1000000000) +
-        timeout->tv_nsec;
+    monotonic_clock_duration_t timeout_ns;
+    (void)timespec_to_instant_clamp(timeout, &timeout_ns);
     timeout_pollable = monotonic_clock_subscribe_duration(timeout_ns);
     pollables[pollable_count++] = poll_borrow_pollable(timeout_pollable);
   }
@@ -563,8 +566,8 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
   // Note that in `out`, the exit of this function, the subtask is cleaned up
   // if it's still in-progress.
   if (timeout) {
-    uint64_t timeout_ns =
-        (uint64_t)timeout->tv_sec * 1000000000 + timeout->tv_nsec;
+    uint64_t timeout_ns;
+    (void)timespec_to_instant_clamp(timeout, &timeout_ns);
     wasip3_subtask_status_t status = monotonic_clock_wait_for(timeout_ns);
     if (WASIP3_SUBTASK_STATE(status) == WASIP3_SUBTASK_RETURNED) {
       timeout = &zero_timeout;
