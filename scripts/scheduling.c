@@ -183,6 +183,43 @@ static void check_processes(void) {
 static void check_processes(void) {}
 #endif
 
+static void init_explicit(pthread_attr_t *attr) {
+  CHECK(pthread_attr_init(attr) == 0);
+  CHECK(pthread_attr_setinheritsched(attr, PTHREAD_EXPLICIT_SCHED) == 0);
+}
+
+static void check_attributes(void) {
+  pthread_attr_t attr;
+  int value = UNTOUCHED;
+  struct sched_param param = {.sched_priority = UNTOUCHED};
+  CHECK(pthread_attr_init(&attr) == 0);
+  CHECK(pthread_attr_getinheritsched(&attr, &value) == 0 && value == PTHREAD_INHERIT_SCHED);
+  CHECK(pthread_attr_getschedpolicy(&attr, &value) == 0 && value == SCHED_OTHER);
+  CHECK(pthread_attr_getschedparam(&attr, &param) == 0 && param.sched_priority == 0);
+  CHECK(pthread_attr_getscope(&attr, &value) == 0 && value == PTHREAD_SCOPE_SYSTEM);
+
+  CHECK(pthread_attr_setinheritsched(&attr, 2) == EINVAL);
+  CHECK(pthread_attr_setinheritsched(&attr, -1) == EINVAL);
+  CHECK(pthread_attr_setscope(&attr, PTHREAD_SCOPE_SYSTEM) == 0);
+  CHECK(pthread_attr_setscope(&attr, PTHREAD_SCOPE_PROCESS) == ENOTSUP);
+  CHECK(pthread_attr_setscope(&attr, 2) == EINVAL);
+  CHECK(pthread_attr_destroy(&attr) == 0);
+
+  param.sched_priority = 7;
+  init_explicit(&attr);
+  CHECK(pthread_attr_setschedpolicy(&attr, SCHED_RR) == 0);
+  CHECK(pthread_attr_setschedparam(&attr, &param) == 0);
+  param.sched_priority = UNTOUCHED;
+  CHECK(pthread_attr_getinheritsched(&attr, &value) == 0 && value == PTHREAD_EXPLICIT_SCHED);
+  CHECK(pthread_attr_getschedpolicy(&attr, &value) == 0 && value == SCHED_RR);
+  CHECK(pthread_attr_getschedparam(&attr, &param) == 0 && param.sched_priority == 7);
+  CHECK(pthread_attr_destroy(&attr) == 0);
+
+  CHECK(pthread_getconcurrency() == 0);
+  CHECK(pthread_setconcurrency(0) == 0);
+  CHECK(pthread_setconcurrency(-1) == EINVAL);
+}
+
 static void check_memalign(void) {
   for (size_t alignment = 16; alignment <= 65536; alignment *= 2) {
     char *p = memalign(alignment, 100);
@@ -255,6 +292,70 @@ static void check_other_thread(void) {
   CHECK(pthread_join(thread, NULL) == 0);
 }
 
+static _Atomic int started;
+
+static void *count_start(void *policy) {
+  started++;
+  return report_policy(policy);
+}
+
+// glibc's setters already refuse what its pthread_create would.
+static int attributes_refused(pthread_attr_t *attr, size_t i) {
+  struct sched_param param = {.sched_priority = cases[i].priority};
+  int error = pthread_attr_setschedpolicy(attr, cases[i].policy);
+  if (!error) error = pthread_attr_setschedparam(attr, &param);
+#ifdef __GLIBC__
+  CHECK(!error || error == EINVAL);
+#else
+  CHECK(!error);
+#endif
+  return error;
+}
+
+static void check_explicit_create(size_t i) {
+  pthread_attr_t attr;
+  pthread_t thread;
+  int policy = UNTOUCHED;
+  init_explicit(&attr);
+  started = 0;
+  if (!attributes_refused(&attr, i)) {
+    CHECK(pthread_create(&thread, &attr, count_start, &policy) == cases[i].error);
+    if (!cases[i].error) CHECK(pthread_join(thread, NULL) == 0 && policy == cases[i].policy);
+    CHECK(started == !cases[i].error);
+  }
+  CHECK(pthread_attr_destroy(&attr) == 0);
+}
+
+// The stacks of REFUSALS failed creates do not fit in the program's memory together.
+enum { REFUSALS = 512, REFUSED_STACK = 1 << 20 };
+
+static void check_create(void) {
+  pthread_attr_t attr;
+  pthread_t thread;
+  int policy = UNTOUCHED;
+  struct sched_param param = {.sched_priority = 1};
+  for (size_t i = 0; i < CASES; i++)
+    check_explicit_create(i);
+
+  // Attributes that would be refused are ignored unless the thread asks for them.
+  CHECK(pthread_attr_init(&attr) == 0);
+  CHECK(pthread_attr_setschedpolicy(&attr, SCHED_FIFO) == 0);
+  CHECK(pthread_attr_setschedparam(&attr, &param) == 0);
+  CHECK(pthread_create(&thread, &attr, report_policy, &policy) == 0);
+  CHECK(pthread_join(thread, NULL) == 0 && policy == SCHED_OTHER);
+
+  started = 0;
+  CHECK(pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED) == 0);
+  CHECK(pthread_attr_setstacksize(&attr, REFUSED_STACK) == 0);
+  for (int i = 0; i < REFUSALS; i++)
+    CHECK(pthread_create(&thread, &attr, count_start, &policy) == EPERM);
+  CHECK(started == 0);
+  CHECK(pthread_attr_setinheritsched(&attr, PTHREAD_INHERIT_SCHED) == 0);
+  CHECK(pthread_create(&thread, &attr, report_policy, &policy) == 0);
+  CHECK(pthread_join(thread, NULL) == 0);
+  CHECK(pthread_attr_destroy(&attr) == 0);
+}
+
 // Linux never lets an unprivileged thread leave SCHED_IDLE, so each case has its own thread.
 static void check_cases(void) {
   for (size_t i = 0; i < 2 * CASES; i++) {
@@ -266,6 +367,7 @@ static void check_cases(void) {
   CHECK(pthread_create(&thread, NULL, check_inheritance, NULL) == 0);
   CHECK(pthread_join(thread, NULL) == 0);
   check_other_thread();
+  check_create();
 }
 #else
 static void check_cases(void) {
@@ -285,6 +387,7 @@ int main(void) {
   check_priority_only();
   check_arguments();
   check_processes();
+  check_attributes();
   check_cases();
   check_memalign();
   puts("scheduling ok");

@@ -553,12 +553,17 @@ if (WASI STREQUAL "p1")
   # Every thread is SCHED_OTHER at priority 0. These report it and refuse any
   # other policy as Linux refuses an unprivileged thread.
   list(APPEND top_half_sources
+    musl/src/thread/common/pthread_attr_setinheritsched.c
+    musl/src/thread/common/pthread_attr_setschedpolicy.c
+    musl/src/thread/common/pthread_attr_setscope.c
+    musl/src/thread/common/pthread_getconcurrency.c
     musl/src/sched/sched_get_priority_max.c
     musl/src/sched/sched_getparam.c
     musl/src/sched/sched_getscheduler.c
     musl/src/sched/sched_setparam.c
     musl/src/sched/sched_setscheduler.c
-    musl/src/sched/waffle_sched.c
+    musl/src/sched/waffle_sched_check.c
+    musl/src/sched/waffle_sched_target.c
   )
 
   # Its own member, so a program that defines memalign itself still links.

@@ -15,7 +15,9 @@ int pthread_attr_getguardsize(const pthread_attr_t *restrict a, size_t *restrict
 	return 0;
 }
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no CPU scheduling support. */
+/* WASI has no CPU scheduling support. On Preview 1, the attributes are kept
+ * for Waffle's pthread_create to check. */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int pthread_attr_getinheritsched(const pthread_attr_t *restrict a, int *restrict inherit)
 {
 	*inherit = a->_a_sched;

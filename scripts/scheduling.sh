@@ -1,11 +1,13 @@
 # Sourced by smoke-test-sysroot.sh. Checks:
-# - scheduling.c's table for the pthread and sched_* scheduling calls, and memalign. The same
-#   program passes on Linux for an unprivileged user: cc -pthread scripts/scheduling.c;
+# - scheduling.c's table for the pthread and sched_* scheduling calls, thread attributes and
+#   pthread_create, and memalign. The same program passes on Linux for an unprivileged user:
+#   cc -pthread scripts/scheduling.c;
 # - libc.a alone imports nothing for any of them, and a profile link that uses only the pthread
 #   and priority range calls gains no process import;
 # - a program that defines memalign itself still links;
 # - the Open POSIX programs for these calls that pass on Linux for an unprivileged user, except
-#   those that fork, send signals or name process 1.
+#   those that fork, send signals or name process 1, and pthread_attr_setschedpolicy/4-1: musl
+#   keeps an unknown policy in the attributes, and pthread_create refuses it.
 check_scheduling() {
   local src="$repo_root/scripts/scheduling.c" process="$libdir/waffle-process.o"
   local suite="$repo_root/test/open-posix-test-suite"
@@ -17,7 +19,12 @@ check_scheduling() {
     if [[ -n ${WASMTIME_THREADS:-} ]]; then
       engine=("$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y)
     fi
-    programs=(interfaces/pthread_getschedparam/1-1)
+    programs=(
+      interfaces/pthread_getschedparam/1-1
+      interfaces/pthread_attr_setinheritsched/2-1
+      interfaces/pthread_attr_setsched{param/1-1,param/1-2,policy/1-1}
+      interfaces/pthread_attr_setscope/1-1
+    )
   elif [[ -n ${WASMTIME:-} ]]; then
     engine=("$WASMTIME" run)
   fi
@@ -67,15 +74,21 @@ C
     interfaces/sched_getparam/{1-1,2-1,3-1}
     interfaces/sched_getscheduler/{1-1,3-1,4-1}
     interfaces/sched_setscheduler/{17-1,19-1,19-5}
+    interfaces/pthread_attr_getinheritsched/1-1
+    interfaces/pthread_attr_getsched{param/1-1,policy/2-1}
+    interfaces/pthread_attr_getscope/1-1
+    interfaces/pthread_attr_setinheritsched/{1-1,4-1}
+    interfaces/pthread_attr_setscope/4-1
   )
   for program in "${programs[@]}"; do
     if ! grep -q 'main *(' "$suite/conformance/$program.c"; then
       "${cc[@]}" -w -I"$suite/include" -c "$suite/conformance/$program.c" -o "$work/open-posix.o"
       continue
     fi
-    # One start function is defined without its parameter, which a WebAssembly call traps on.
+    # Some start functions are defined without their parameter, which a WebAssembly call traps on.
     "${cc[@]}" -std=gnu17 -w -D_WASI_EMULATED_GETPID -I"$suite/include" \
       "-Da_thread_func()=a_thread_func(void *unused)" \
+      "-Dthread_func()=thread_func(void *unused)" \
       "$suite/conformance/$program.c" -lwasi-emulated-getpid -o "$work/open-posix.wasm"
     if (( ${#engine[@]} )) &&
         ! timeout 120 "${engine[@]}" "$work/open-posix.wasm" > "$work/open-posix.out" 2>&1; then
