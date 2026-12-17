@@ -42,7 +42,7 @@ float acosf(float x)
 	if (ix >= 0x3f800000) {
 		if (ix == 0x3f800000) {
 			if (hx >> 31)
-				return 2*pio2_hi + 0x1p-120f;
+				return 2*(pio2_hi + pio2_lo);
 			return 0;
 		}
 		return 0/(x-x);
@@ -50,7 +50,7 @@ float acosf(float x)
 	/* |x| < 0.5 */
 	if (ix < 0x3f000000) {
 		if (ix <= 0x32800000) /* |x| < 2**-26 */
-			return pio2_hi + 0x1p-120f;
+			return pio2_hi + pio2_lo;
 		return pio2_hi - (x - (pio2_lo-x*R(x*x)));
 	}
 	/* x < -0.5 */

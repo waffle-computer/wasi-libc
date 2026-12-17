@@ -50,7 +50,7 @@ float atanf(float x)
 	if (ix >= 0x4c800000) {  /* if |x| >= 2**26 */
 		if (isnan(x))
 			return x;
-		z = atanhi[3] + 0x1p-120f;
+		z = atanhi[3] + atanlo[3];
 		return sign ? -z : z;
 	}
 	if (ix < 0x3ee00000) {   /* |x| < 0.4375 */

@@ -1946,6 +1946,7 @@ source "$repo_root/scripts/pty.sh"
 source "$repo_root/scripts/getrandom.sh"
 source "$repo_root/scripts/main-archive.sh"
 source "$repo_root/scripts/long-double.sh"
+source "$repo_root/scripts/inverse-trig.sh"
 source "$repo_root/scripts/popen.sh"
 source "$repo_root/scripts/ppoll-mask.sh"
 
