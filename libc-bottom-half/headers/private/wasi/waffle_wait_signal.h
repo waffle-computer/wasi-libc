@@ -10,9 +10,10 @@
 //
 // The first handler that interrupts a wait decides, as on Linux, where the
 // kernel chooses to restart the call before it enters that handler. The
-// dispatcher takes the mark before a handler and writes it once the handler has
-// returned, so nothing the handler does, such as a raise() or a wait of its own,
-// changes what the interrupted wait reads. A siglongjmp out of the handler
+// dispatcher takes the mark while signals are still deferred and writes it once
+// the handler has returned. A signal delivered in between, a raise() in the
+// handler or a wait of its own therefore changes nothing for the interrupted
+// wait. A siglongjmp out of the handler
 // abandons that wait, and the next one clears the mark.
 //
 // futex.o defines the mark's accessor on wasm32-wasip1-threads, so a program

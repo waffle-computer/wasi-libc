@@ -7,11 +7,14 @@
 #include <errno.h>
 #include <limits.h>
 #include <semaphore.h>
+#include <signal.h>
+#include <string.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <wasi/libc.h>
+#include <wasi/waffle_signal_modes.h>
 #include <wasi/waffle_wait_signal.h>
 
 #include "pthread_impl.h"
@@ -28,6 +31,7 @@ void __real___wake(volatile void *, int, int);
 void __wrap___wake(volatile void *, int, int);
 int __wasilibc_futex_wait_atomic_wait(volatile void *, int, int64_t, volatile int *);
 int __wasilibc_futex_wait_maybe_busy(volatile void *, int, int64_t, volatile int *);
+int32_t __waffle_signal_dispatch(void);
 
 static sem_t sem;
 static struct {
@@ -120,6 +124,7 @@ static void deadlines(void) {
   at.tv_sec += LONG_SECONDS;
   wait_for(&at);
   expect(waited_ns == INT64_MAX, "a very long wait is not the longest one");
+  waited_ns = 0;
   at.tv_sec = INT64_MAX;
   wait_for(&at);
   expect(waited_ns == INT64_MAX, "the latest deadline is not the longest wait");
@@ -138,15 +143,64 @@ static void earlier_handler(void) {
          "a wait kept the mark of an earlier handler");
 }
 
-// The first handler that interrupts a wait decides. One that runs inside it, or
-// after it and before the wait resumes, does not.
-static void first_handler_decides(int restarts) {
-  int first = restarts ? WAFFLE_WAIT_SIGNAL_RESTARTS : WAFFLE_WAIT_SIGNAL_INTERRUPTS;
+// The dispatcher's calls into the kernel. Each claim takes the next signal of
+// `pending`, and a signal in `checkpoint` is delivered as soon as the first
+// dispatcher leaves its critical section, as a checkpoint there would.
+static struct {
+  int pending[2], claimed, checkpoint;
+} signals;
+
+int __wrap___waffle_runtime_claim_signal(void *info) {
+  (void)info;
+  return signals.claimed < 2 ? signals.pending[signals.claimed++] : 0;
+}
+
+int __wrap___waffle_runtime_signal(int signal, int mode) {
+  if (mode == RP_SIGNAL_CRITICAL_EXIT && signals.checkpoint) {
+    signals.checkpoint = 0;
+    __waffle_signal_dispatch();
+  }
+  return 0;
+}
+
+int __wrap___waffle_runtime_signal_mask(int how, const uint64_t *set, uint64_t *old) {
+  if (old) *old = 0;
+  return 0;
+}
+
+static int nested;
+
+static void on_signal(int signal) {
+  (void)signal;
+  if (nested) {
+    nested = 0;
+    __waffle_signal_dispatch();
+  }
+}
+
+static void install(int signal, int restarts) {
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_handler = on_signal;
+  action.sa_flags = restarts ? SA_RESTART : 0;
+  expect(!sigaction(signal, &action, NULL), "sigaction");
+}
+
+enum second { CHECKPOINT, IN_HANDLER, AFTERWARDS };
+
+// The first handler that interrupts a wait decides. A second one that a
+// checkpoint delivers right after the first leaves its critical section, one
+// raised in the handler, and one delivered after it have no say.
+static void first_handler_decides(int restarts, enum second second) {
+  install(SIGUSR1, restarts);
+  install(SIGUSR2, !restarts);
+  signals = (typeof(signals)){.pending = {SIGUSR1, SIGUSR2}, .checkpoint = second == CHECKPOINT};
+  nested = second == IN_HANDLER;
   __waffle_wait_signal_take();
-  int outer = __waffle_wait_signal_take();
-  __waffle_wait_signal_handled(__waffle_wait_signal_take(), !restarts);
-  __waffle_wait_signal_handled(outer, restarts);
-  __waffle_wait_signal_handled(__waffle_wait_signal_take(), !restarts);
+  __waffle_signal_dispatch();
+  if (second == AFTERWARDS) __waffle_signal_dispatch();
+  expect(signals.claimed == 2, "the second signal was not delivered");
+  int first = restarts ? WAFFLE_WAIT_SIGNAL_RESTARTS : WAFFLE_WAIT_SIGNAL_INTERRUPTS;
   expect(__waffle_wait_signal_take() == first, "a later handler decided");
 }
 
@@ -169,8 +223,9 @@ int main(void) {
   waits_on_after_a_wake();
   deadlines();
   earlier_handler();
-  first_handler_decides(0);
-  first_handler_decides(1);
+  for (int restarts = 0; restarts < 2; ++restarts)
+    for (enum second second = CHECKPOINT; second <= AFTERWARDS; ++second)
+      first_handler_decides(restarts, second);
   results();
   puts("sem eintr ok");
   return 0;

@@ -179,12 +179,14 @@ __waffle_signal_dispatch_impl(void) {
   }
 
   unlock_sigaction();
+  // Taken in the critical section: once it ends, a checkpoint can deliver a
+  // second signal, and that one must find the mark already taken.
+  int earlier = __waffle_wait_signal_take();
   __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_EXIT);
 
   // The handler runs outside the interrupted cancellation point: its own
   // points act, and a siglongjmp out of it leaves the marker clear.
   int point = __waffle_cancel_swap_marker(0);
-  int earlier = __waffle_wait_signal_take();
   if (local_act.sa_flags & SA_SIGINFO) {
     siginfo_t info;
     __waffle_siginfo_from_raw(&info, sig, &raw);

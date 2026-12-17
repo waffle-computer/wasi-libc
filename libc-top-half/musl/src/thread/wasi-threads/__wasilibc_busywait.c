@@ -64,21 +64,26 @@ int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_w
     pthread_t self = __pthread_self();
     self->wait_signal = WAFFLE_WAIT_SIGNAL_NONE;
     while (1) {
-        int mark = self->wait_signal;
-        if (mark != WAFFLE_WAIT_SIGNAL_NONE) {
-            return __waffle_wait_signal_result(mark, max_wait_ns);
-        }
-
         // Check timeout if it's a positive value
+        int timed_out = 0;
         if (max_wait_ns >= 0) {
             struct timespec now;
             r = clock_gettime(CLOCK_REALTIME, &now);
             if (r) return r;
 
             int64_t elapsed_ns = (now.tv_sec - start.tv_sec) * 1000000000 + now.tv_nsec - start.tv_nsec;
-            if (elapsed_ns >= max_wait_ns) {
-                return -ETIMEDOUT;
-            }
+            timed_out = elapsed_ns >= max_wait_ns;
+        }
+
+        // Read after the pass's last call, whose entry can run a handler, and
+        // before the pass decides anything.
+        int mark = self->wait_signal;
+        if (mark != WAFFLE_WAIT_SIGNAL_NONE) {
+            return __waffle_wait_signal_result(mark, max_wait_ns);
+        }
+
+        if (timed_out) {
+            return -ETIMEDOUT;
         }
 
         if (cancel && __atomic_load_n(cancel, __ATOMIC_ACQUIRE)) {
