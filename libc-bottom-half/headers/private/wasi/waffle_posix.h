@@ -163,6 +163,12 @@ __WAFFLE_HOOK extern __wasi_errno_t __waffle_sync_hook(void);
 // a signal when it has neither a direction to watch nor a timeout.
 __WAFFLE_HOOK extern __wasi_eventtype_t __waffle_poll_fd_state_hook(void);
 __WAFFLE_HOOK extern int __waffle_select_pause_hook(void);
+// poll_oneoff under a temporary signal mask, over runtime_proc.ppoll. It is
+// the block of ppoll's and pselect's cancellation point.
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_ppoll_hook(const __wasi_subscription_t *subscriptions,
+                    __wasi_event_t *events, __wasi_size_t nsubscriptions,
+                    __wasi_size_t *nevents, const uint64_t *sigmask);
 
 int __waffle_chmod(const char *path, mode_t mode, int flag);
 int __waffle_nocwd_fchmodat(int dirfd, const char *path, mode_t mode, int flag);

@@ -6,6 +6,7 @@
 #include <wasi/descriptor_table.h>
 #include <wasi/file_utils.h>
 #include <wasi/waffle_cancel.h>
+#include <wasi/waffle_poll.h>
 #include <wasi/waffle_posix.h>
 #include <wasi/report-error.h>
 
@@ -38,7 +39,8 @@ static short waffle_revents(__wasi_eventrwflags_t flags, short events) {
 }
 
 static int ppoll_impl(struct pollfd *fds, size_t nfds,
-                      const struct timespec *timeout) {
+                      const struct timespec *timeout,
+                      const struct __waffle_poll_mask *mask) {
   // Construct events for poll().
   size_t maxevents = 2 * nfds + 1;
   __wasi_subscription_t subscriptions[maxevents];
@@ -116,13 +118,28 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
     };
   }
 
+  // With a mask and nothing to watch, only a signal ends the wait, as on
+  // Linux. A clock that never fires gives the host a subscription to hold.
+  if (mask && nsubscriptions == 0) {
+    subscriptions[nsubscriptions++] = (__wasi_subscription_t){
+        .u.tag = __WASI_EVENTTYPE_CLOCK,
+        .u.u.clock.id = __WASI_CLOCKID_MONOTONIC,
+        .u.u.clock.timeout = UINT64_MAX,
+    };
+  }
+
   // Execute poll().
   size_t nevents;
   __wasi_event_t events[nsubscriptions];
-  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
-      __WASI_ERRNO_INTR, __imported_wasi_snapshot_preview1_poll_oneoff(
-                             (int32_t)subscriptions, (int32_t)events,
-                             (int32_t)nsubscriptions, (int32_t)&nevents));
+  __wasi_errno_t error;
+  if (mask)
+    error = mask->wait(subscriptions, events, nsubscriptions, &nevents,
+                       &mask->bits);
+  else
+    error = WAFFLE_CANCEL_WINDOW(
+        __WASI_ERRNO_INTR, __imported_wasi_snapshot_preview1_poll_oneoff(
+                               (int32_t)subscriptions, (int32_t)events,
+                               (int32_t)nsubscriptions, (int32_t)&nevents));
   if (error != 0) {
     // WASI's poll requires at least one subscription, or else it returns
     // `EINVAL`. Since a `poll` with nothing to wait for is valid in POSIX,
@@ -701,7 +718,8 @@ static int validate_something_not_pollpri(struct pollfd *fds, size_t nfds) {
 }
 
 static int ppoll_checked(struct pollfd *fds, nfds_t nfds,
-                         const struct timespec *timeout) {
+                         const struct timespec *timeout,
+                         const struct __waffle_poll_mask *mask) {
   if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec >= 1000000000 ||
                   timeout->tv_nsec < 0)) {
     errno = EINVAL;
@@ -711,12 +729,25 @@ static int ppoll_checked(struct pollfd *fds, nfds_t nfds,
     return -1;
   for (size_t i = 0; i < nfds; ++i)
     fds[i].revents = 0;
+#if defined(__wasip1__)
+  return ppoll_impl(fds, nfds, timeout, mask);
+#else
+  (void)mask;
   return ppoll_impl(fds, nfds, timeout);
+#endif
+}
+
+int __waffle_poll_point(struct pollfd *fds, nfds_t nfds,
+                        const struct timespec *timeout,
+                        const struct __waffle_poll_mask *mask) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      ppoll_checked(fds, nfds, timeout, mask));
 }
 
 int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
           const sigset_t *sigmask) {
-  (void)sigmask;
-  int outer = __waffle_cancel_point_enter();
-  return __waffle_cancel_point_finish(outer, ppoll_checked(fds, nfds, timeout));
+  struct __waffle_poll_mask mask;
+  return __waffle_poll_point(fds, nfds, timeout,
+                             __waffle_poll_mask_from(&mask, sigmask));
 }
