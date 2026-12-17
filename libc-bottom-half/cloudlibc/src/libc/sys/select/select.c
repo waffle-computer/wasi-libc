@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <stddef.h>
+#include <wasi/waffle_poll.h>
 
 int select(int nfds, fd_set *restrict readfds, fd_set *restrict writefds,
            fd_set *restrict errorfds, struct timeval *restrict timeout) {
@@ -17,9 +18,9 @@ int select(int nfds, fd_set *restrict readfds, fd_set *restrict writefds,
     }
     struct timespec ts = {.tv_sec = timeout->tv_sec,
                           .tv_nsec = (long)timeout->tv_usec * 1000};
-    return pselect(nfds, readfds, writefds, errorfds, &ts, NULL);
+    return __waffle_select_point(nfds, readfds, writefds, errorfds, &ts, NULL);
   } else {
     // No timeout specified.
-    return pselect(nfds, readfds, writefds, errorfds, NULL, NULL);
+    return __waffle_select_point(nfds, readfds, writefds, errorfds, NULL, NULL);
   }
 }

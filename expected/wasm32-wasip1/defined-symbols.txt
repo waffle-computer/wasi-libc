@@ -382,9 +382,12 @@ __waffle_path_open_hook
 __waffle_path_statfs_hook
 __waffle_path_truncate_hook
 __waffle_poll_fd_state_hook
+__waffle_poll_point
+__waffle_ppoll_hook
 __waffle_proc_tty_hooks_link
 __waffle_raise_main
 __waffle_select_pause_hook
+__waffle_select_point
 __waffle_signal_abort_link
 __waffle_signal_defer_enter
 __waffle_signal_defer_exit

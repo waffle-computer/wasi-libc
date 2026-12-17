@@ -110,6 +110,7 @@ __waffle_rp_kill_group
 __waffle_rp_parent_process_id
 __waffle_rp_pipe2
 __waffle_rp_poll
+__waffle_rp_ppoll
 __waffle_rp_probe_process
 __waffle_rp_process_id
 __waffle_rp_reboot
