@@ -1,10 +1,13 @@
 # Sourced by smoke-test-sysroot.sh. Checks:
 # - with waffle-process.o, ppoll and pselect with a mask wait in runtime_proc.ppoll under that mask
-#   without signals 32 to 34, also with nothing to watch, and without one in poll_oneoff. On
-#   wasm32-wasip1-threads a pending cancel ends either before it waits. With WASMTIME set the guest
-#   runs against stand-ins for both imports;
+#   without signals 32 to 34, also with nothing to watch, and without one in poll_oneoff. poll and
+#   ppoll with nothing to watch and no timeout hold a clock that never fires, and a timeout past
+#   64-bit nanoseconds is clamped. On wasm32-wasip1-threads a pending cancel ends a wait before it
+#   starts, and one that arrives during it acts only on EINTR. With WASMTIME set the guest runs
+#   against stand-ins for both imports;
 # - a profile program that calls only poll and select does not import runtime_proc.ppoll;
-# - a stock link imports nothing from runtime_proc and ignores the mask.
+# - a stock link imports nothing from runtime_proc, ignores the mask and fails with ENOTSUP when
+#   nothing could end the wait.
 check_ppoll_mask() {
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
     -Wl,--fatal-warnings -Wl,--max-memory=268435456)
