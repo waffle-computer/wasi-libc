@@ -304,6 +304,8 @@ __unlock
 __unlockfile
 __uselocale
 __utc
+__waffle_poll_point
+__waffle_select_point
 __wait
 __wake
 __wasi_sockets_services_db

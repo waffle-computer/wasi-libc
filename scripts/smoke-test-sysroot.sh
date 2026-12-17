@@ -1930,12 +1930,14 @@ source "$repo_root/scripts/rt-signals.sh"
 source "$repo_root/scripts/pthread-kill.sh"
 source "$repo_root/scripts/pthread-cancel.sh"
 source "$repo_root/scripts/thread-exit.sh"
+source "$repo_root/scripts/rlimit.sh"
 source "$repo_root/scripts/open-path.sh"
 source "$repo_root/scripts/pty.sh"
 source "$repo_root/scripts/getrandom.sh"
 source "$repo_root/scripts/main-archive.sh"
 source "$repo_root/scripts/long-double.sh"
 source "$repo_root/scripts/popen.sh"
+source "$repo_root/scripts/ppoll-mask.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
 # Linking the process profile alone must not add this import.
