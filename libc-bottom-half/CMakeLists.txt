@@ -158,11 +158,13 @@ set(bottom_half_sources
   sources/truncate.c
   sources/utf8.c
   sources/waffle-abort.c
+  sources/waffle-poll-mask.c
   sources/waffle-signal-dispatch.c
   sources/waffle-signal-mask.c
   sources/waffle-signal-ops.c
   sources/waffle-signal-wait.c
   sources/waffle-signal.c
+  sources/waffle-sigsuspend.c
   sources/__cabi_realloc_wrapper.S
 )
 
@@ -243,6 +245,7 @@ if (WASI STREQUAL "p1")
     sources/__waffle_sockets_default.c
     sources/flock.c
     sources/waffle-epoll.c
+    sources/waffle-epoll-mask.c
     sources/waffle-eventfd.c
     sources/waffle-signalfd.c
     sources/waffle-timerfd.c
@@ -290,6 +293,8 @@ set_source_files_properties(
   sources/waffle-timerfd.c
   sources/waffle-signalfd.c
   sources/waffle-epoll.c
+  sources/waffle-epoll-mask.c
+  sources/waffle-poll-mask.c
   PROPERTIES COMPILE_OPTIONS -ffunction-sections)
 
 add_object_library(bottom-half ${bottom_half_sources})

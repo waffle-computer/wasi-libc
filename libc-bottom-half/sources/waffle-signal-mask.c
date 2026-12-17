@@ -1,24 +1,16 @@
 // pthread_sigmask and the mask a main thread leaves behind, over Waffle's
 // runtime_proc.signal_mask import.
 //
-// A thread's mask can differ from main's only in a program that links
-// pthread_sigmask, and a signal has a handler only in one that links
-// sigaction. Both pull this archive member, so pthread_exit finds
-// __waffle_signal_block_exit in exactly those programs. raise, kill and the
-// other signal calls live in waffle-signal-ops.c and gain no signal_mask import.
+// wasi/waffle_exit_mask.h says which calls link this archive member and why.
+// raise, kill and the other signal calls live in waffle-signal-ops.c and gain
+// no signal_mask import.
 
 #include <errno.h>
 #include <signal.h>
-#include <stddef.h>
 #include <stdint.h>
+#include <wasi/waffle_exit_mask.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_reserved_signals.h>
-
-// signal_mask's NO_DISPATCH flag: run no handler before it returns.
-#define RP_SIGMASK_NO_DISPATCH 0x100
-
-__attribute__((__import_module__("runtime_proc"), __import_name__("signal_mask")))
-int __waffle_runtime_signal_mask(int how, const uint64_t *set, uint64_t *old);
 
 // Pull waffle-abort.o whenever a program links pthread_sigmask so abort()
 // resolves __waffle_abort even without waffle-process.o.
@@ -47,12 +39,5 @@ int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict ol
 }
 
 #ifdef __wasm_atomics__
-// pthread_exit on the main thread, inside its deferral: nothing dispatches here.
-// The result is ignored, as the exit is already certain.
-__attribute__((__visibility__("hidden"))) void
-__waffle_signal_block_exit(void) {
-  uint64_t application = ~WAFFLE_RESERVED_SIGNAL_BITS;
-  (void)__waffle_runtime_signal_mask(SIG_BLOCK | RP_SIGMASK_NO_DISPATCH,
-                                     &application, NULL);
-}
+void __waffle_signal_block_exit(void) { __waffle_block_application_signals(); }
 #endif

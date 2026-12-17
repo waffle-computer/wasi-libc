@@ -355,6 +355,7 @@ __waffle_abort
 __waffle_abort_link
 __waffle_at_quick_exit_lock
 __waffle_atexit_lock
+__waffle_block_exit_hook
 __waffle_cancel_leave
 __waffle_cancel_mark
 __waffle_cancel_requested
@@ -363,6 +364,8 @@ __waffle_chmod
 __waffle_clock_nanosleep_hook
 __waffle_cwd_route_hook
 __waffle_decode_clock_id
+__waffle_epoll_block_exit_link
+__waffle_epoll_point
 __waffle_fchdir_hook
 __waffle_fd_add_seals_hook
 __waffle_fd_cloexec
@@ -407,6 +410,7 @@ __waffle_path_mkfifo_hook
 __waffle_path_open_hook
 __waffle_path_statfs_hook
 __waffle_path_truncate_hook
+__waffle_poll_block_exit
 __waffle_poll_fd_state_hook
 __waffle_poll_point
 __waffle_ppoll_hook
@@ -431,8 +435,10 @@ __waffle_signal_dispatch
 __waffle_signal_dispatch_impl
 __waffle_sigsetjmp_restore
 __waffle_sigsetjmp_save
+__waffle_sigsuspend_block_exit_link
 __waffle_spawnp_with_path
 __waffle_stdio_ofl_lock
+__waffle_suspend_point
 __waffle_sync_hook
 __waffle_sysinfo_hook
 __waffle_syslog_lock

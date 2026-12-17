@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <wasi/waffle_cancel.h>
+#include <wasi/waffle_exit_mask.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
@@ -19,9 +20,6 @@
 #define WAFFLE_IMPORT(name) \
   __attribute__((__import_module__("runtime_proc"), __import_name__(#name)))
 
-// runtime_proc.signal_mask NO_DISPATCH flag bit (used inside the dispatch
-// prelude so the host drains remaining pending signals iteratively).
-#define RP_SIGMASK_NO_DISPATCH 0x100
 
 // Return bits of __waffle_signal_dispatch() -> i32.
 #define RP_DISPATCH_NONE 0
@@ -29,8 +27,6 @@
 #define RP_DISPATCH_SA_RESTART 2
 
 WAFFLE_IMPORT(signal) int __waffle_runtime_signal(int signal, int mode);
-WAFFLE_IMPORT(signal_mask)
-int __waffle_runtime_signal_mask(int how, const uint64_t *set, uint64_t *old);
 WAFFLE_IMPORT(claim_signal)
 int __waffle_runtime_claim_signal(struct waffle_raw_siginfo *out_info);
 
@@ -47,13 +43,8 @@ extern void __waffle_abort(void);
 __attribute__((__visibility__("hidden"))) void (*const __waffle_signal_abort_link)(void) =
     __waffle_abort;
 
-#ifdef __wasm_atomics__
-// Pull waffle-signal-mask.o so a main thread that calls pthread_exit blocks
-// its signals in every program that can catch one.
-__attribute__((__visibility__("hidden"))) void __waffle_signal_block_exit(void);
-__attribute__((__visibility__("hidden"))) void (
-    *const __waffle_signal_block_exit_link)(void) = __waffle_signal_block_exit;
-#endif
+// A program that links sigaction() can catch a signal.
+WAFFLE_LINK_EXIT_MASK(__waffle_signal_block_exit_link);
 
 __attribute__((__visibility__("hidden"))) int __sigaction(
     int, const struct sigaction *, struct sigaction *);
@@ -159,7 +150,7 @@ __waffle_signal_dispatch_impl(void) {
   uint64_t block = __waffle_application_sigset(&local_act.sa_mask);
   if (!(local_act.sa_flags & SA_NODEFER)) block |= WAFFLE_SIGSET_BIT(sig);
   uint64_t old_mask = 0;
-  int mask_rc = __waffle_runtime_signal_mask(SIG_BLOCK | RP_SIGMASK_NO_DISPATCH,
+  int mask_rc = __waffle_runtime_signal_mask(SIG_BLOCK | WAFFLE_SIGMASK_NO_DISPATCH,
                                              &block, &old_mask);
   if (mask_rc > 0 && __waffle_fork_longjmp) {
     unlock_sigaction();
@@ -201,7 +192,7 @@ __waffle_signal_dispatch_impl(void) {
   }
 
   int restore_rc = __waffle_runtime_signal_mask(
-      SIG_SETMASK | RP_SIGMASK_NO_DISPATCH, &old_mask, NULL);
+      SIG_SETMASK | WAFFLE_SIGMASK_NO_DISPATCH, &old_mask, NULL);
   if (restore_rc > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
   __waffle_cancel_swap_marker(point);
 
