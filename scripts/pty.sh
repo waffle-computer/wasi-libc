@@ -111,7 +111,7 @@ EOF
     "${cc[@]}" "${threads[@]}" -D_WAFFLE_CONTINUATION_FORK "-Wl,--$gc" "$work/pty-plain-fork.c" \
       "$libdir/waffle-continuation-fork.o" "-Wl,--why-extract=$work/pty-plain-$gc.why" \
       -o "$work/pty-plain-$gc.wasm"
-    if grep -E '\((forkpty|daemon|waffle-tty|waffle-signal-ops|waffle-abort)\.c\.obj\)' \
+    if grep -E '\((forkpty|daemon|waffle-tty|waffle-signal-mask|waffle-signal-ops|waffle-abort)\.c\.obj\)' \
       "$work/pty-plain-$gc.why"; then
       echo "FAIL: a fork() program ($gc) extracted forkpty, daemon or what they call" >&2
       exit 1

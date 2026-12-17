@@ -747,10 +747,3 @@ int __waffle_poll_point(struct pollfd *fds, nfds_t nfds,
   return __waffle_cancel_point_finish(outer,
                                       ppoll_checked(fds, nfds, timeout, mask));
 }
-
-int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
-          const sigset_t *sigmask) {
-  struct __waffle_poll_mask mask;
-  return __waffle_poll_point(fds, nfds, timeout,
-                             __waffle_poll_mask_from(&mask, sigmask));
-}

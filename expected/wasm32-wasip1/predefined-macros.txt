@@ -3926,6 +3926,7 @@
 #define ftello64 ftello
 #define ftruncate64 ftruncate
 #define getdents64 getdents
+#define getrlimit64 getrlimit
 #define glob64 glob
 #define glob64_t glob_t
 #define globfree64 globfree
@@ -4086,6 +4087,7 @@
 #define powerof2(n) !(((n)-1) & (n))
 #define pread64 pread
 #define preadv64 preadv
+#define prlimit64 prlimit
 #define pthread_cleanup_pop(r) _pthread_cleanup_pop(&__cb, (r)); } while(0)
 #define pthread_cleanup_push(f,x) do { struct __ptcb __cb; _pthread_cleanup_push(&__cb, f, x);
 #define pthread_equal(x,y) ((x)==(y))
@@ -4110,6 +4112,7 @@
 #define scalbn(x,y) __tg_real_2_1(scalbn, (x), (y))
 #define scandir64 scandir
 #define setbit(x,i) __bitop(x,i,|=)
+#define setrlimit64 setrlimit
 #define si_addr __si_fields.__sigfault.si_addr
 #define si_addr_lsb __si_fields.__sigfault.si_addr_lsb
 #define si_arch __si_fields.__sigsys.si_arch

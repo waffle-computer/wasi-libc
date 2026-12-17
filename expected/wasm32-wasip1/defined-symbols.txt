@@ -340,6 +340,7 @@ __waffle_chmod
 __waffle_clock_nanosleep_hook
 __waffle_cwd_route_hook
 __waffle_decode_clock_id
+__waffle_epoll_point
 __waffle_fchdir_hook
 __waffle_fd_add_seals_hook
 __waffle_fd_cloexec
@@ -384,6 +385,7 @@ __waffle_path_truncate_hook
 __waffle_poll_fd_state_hook
 __waffle_poll_point
 __waffle_ppoll_hook
+__waffle_prlimit_hook
 __waffle_proc_tty_hooks_link
 __waffle_raise_main
 __waffle_select_pause_hook
@@ -396,6 +398,7 @@ __waffle_signal_dispatch_impl
 __waffle_sigsetjmp_restore
 __waffle_sigsetjmp_save
 __waffle_spawnp_with_path
+__waffle_suspend_point
 __waffle_sync_hook
 __waffle_sysinfo_hook
 __waffle_truncate
@@ -961,6 +964,7 @@ getpwnam_r
 getpwuid
 getpwuid_r
 getrandom
+getrlimit
 getrusage
 getservbyname
 getservbyname_r
@@ -1290,6 +1294,7 @@ ppoll
 pread
 preadv
 printf
+prlimit
 program_invocation_name
 program_invocation_short_name
 pselect
@@ -1500,6 +1505,7 @@ setprotoent
 setpwent
 setregid
 setreuid
+setrlimit
 setservent
 setsid
 setsockopt

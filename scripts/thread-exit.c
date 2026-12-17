@@ -6,7 +6,11 @@
 // - a joined thread announces once, on itself, before pthread_join returns;
 // - a detached thread announces;
 // - neither the main thread's pthread_exit nor the last thread's exit
-//   announces.
+//   announces;
+// - main's pthread_exit blocks its signals once, through
+//   __waffle_signal_block_exit, after its cleanup handlers and before a joiner
+//   returns, and no other thread's exit does;
+// - with the argument "alone", main is the last thread and blocks nothing.
 // Wasmtime's wasi-threads mode cannot stub host imports, so the run guest
 // imports nothing from runtime_proc. Without RECORD_HOOKS the program only
 // creates and joins a thread, for the link checks.
@@ -14,6 +18,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 static void *returns(void *arg) { return arg; }
@@ -30,6 +35,7 @@ static void *returns(void *arg) { return arg; }
 static int announced;
 static pthread_t last_caller;
 static pthread_t initial;
+static int blocked;
 
 static void fail(const char *what) {
   printf("FAIL: %s (announced %d)\n", what, __atomic_load_n(&announced, __ATOMIC_SEQ_CST));
@@ -43,6 +49,21 @@ int __waffle_thread_exit_hook(void) {
   last_caller = pthread_self();
   __atomic_fetch_add(&announced, 1, __ATOMIC_SEQ_CST);
   return -ENOSYS;
+}
+
+void __waffle_signal_block_exit(void) {
+  struct timespec delay = {0, HOOK_DELAY_NS};
+  nanosleep(&delay, 0);
+  if (!pthread_equal(pthread_self(), initial)) fail("a secondary thread blocked its signals");
+  __atomic_fetch_add(&blocked, 1, __ATOMIC_SEQ_CST);
+}
+
+static int blocks(void) { return __atomic_load_n(&blocked, __ATOMIC_SEQ_CST); }
+
+static void cleanup(void *arg) {
+  (void)arg;
+  if (blocks()) fail("main blocked its signals before its cleanup handlers");
+  printf("C");
 }
 
 static void joined(void) {
@@ -71,7 +92,7 @@ static void detached(void) {
 }
 
 static void report(void) {
-  printf("%d\n", __atomic_load_n(&announced, __ATOMIC_SEQ_CST));
+  printf("%d%d\n", __atomic_load_n(&announced, __ATOMIC_SEQ_CST), blocks());
   fflush(stdout);
 }
 
@@ -79,17 +100,21 @@ static void report(void) {
 static void *last(void *arg) {
   (void)arg;
   if (pthread_join(initial, 0)) fail("join main");
+  if (blocks() != 1) fail("main was joined before it blocked its signals once");
   return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   pthread_t thread;
+  initial = pthread_self();
+  if (atexit(report)) fail("atexit");
+  if (argc == 2 && !strcmp(argv[1], "alone")) pthread_exit(0);
   joined();
   detached();
-  if (atexit(report)) fail("atexit");
-  initial = pthread_self();
   if (pthread_create(&thread, 0, last, 0)) fail("create last");
+  pthread_cleanup_push(cleanup, 0);
   pthread_exit(0);
+  pthread_cleanup_pop(0);
 }
 #else
 int main(void) {

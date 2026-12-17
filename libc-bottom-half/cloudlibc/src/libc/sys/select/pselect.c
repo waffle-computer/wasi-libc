@@ -135,11 +135,3 @@ int __waffle_select_point(int nfds, fd_set *restrict readfds,
 
   return readfds->__nfds + writefds->__nfds + errorfds->__nfds;
 }
-
-int pselect(int nfds, fd_set *restrict readfds, fd_set *restrict writefds,
-            fd_set *restrict errorfds, const struct timespec *restrict timeout,
-            const sigset_t *sigmask) {
-  struct __waffle_poll_mask mask;
-  return __waffle_select_point(nfds, readfds, writefds, errorfds, timeout,
-                               __waffle_poll_mask_from(&mask, sigmask));
-}

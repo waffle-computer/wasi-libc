@@ -51,8 +51,8 @@ static int32_t check_fork_landing(int32_t rc) {
   return rc;
 }
 
-// The wait set of sigtimedwait, sigwaitinfo and sigwait, and the masks of
-// epoll_pwait and signalfd. Reserved signals never reach the host.
+// The wait set of sigtimedwait, sigwaitinfo and sigwait, and the mask of
+// signalfd. Reserved signals never reach the host.
 __attribute__((__visibility__("hidden"))) uint64_t
 __waffle_pack_sigset(const sigset_t *set) {
   return __waffle_application_sigset(set);

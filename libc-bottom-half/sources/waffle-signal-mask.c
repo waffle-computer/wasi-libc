@@ -1,0 +1,43 @@
+// pthread_sigmask and the mask a main thread leaves behind, over Waffle's
+// runtime_proc.signal_mask import.
+//
+// wasi/waffle_exit_mask.h says which calls link this archive member and why.
+// raise, kill and the other signal calls live in waffle-signal-ops.c and gain
+// no signal_mask import.
+
+#include <errno.h>
+#include <signal.h>
+#include <stdint.h>
+#include <wasi/waffle_exit_mask.h>
+#include <wasi/waffle_fork.h>
+#include <wasi/waffle_reserved_signals.h>
+
+// Pull waffle-abort.o whenever a program links pthread_sigmask so abort()
+// resolves __waffle_abort even without waffle-process.o.
+extern void __waffle_abort(void);
+static void (*const __waffle_signal_mask_abort_link)(void) = __waffle_abort;
+
+static void keep_abort_linked(void) {
+  (void)*(void (*const volatile *)(void))&__waffle_signal_mask_abort_link;
+}
+
+static int check_fork_landing(int rc) {
+  if (rc > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
+  return rc;
+}
+
+int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
+  keep_abort_linked();
+  if (set && how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK) return EINVAL;
+  uint64_t bits = set ? __waffle_application_sigset(set) : 0;
+  uint64_t previous = 0;
+  // The host dispatches any newly unblocked handled signals before returning.
+  int result = check_fork_landing(__waffle_runtime_signal_mask(how, set ? &bits : 0, &previous));
+  if (result < 0) return -result;
+  if (old) __waffle_store_application_sigset(old, previous);
+  return 0;
+}
+
+#ifdef __wasm_atomics__
+void __waffle_signal_block_exit(void) { __waffle_block_application_signals(); }
+#endif
