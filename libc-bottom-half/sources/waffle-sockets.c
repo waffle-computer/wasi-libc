@@ -19,6 +19,7 @@
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/un.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_fork.h>
 
 extern void __waffle_signal_defer_enter(void) __attribute__((__weak__));
@@ -444,21 +445,27 @@ static int is_unspec(const struct sockaddr *addr, socklen_t addrlen) {
   return family == AF_UNSPEC;
 }
 
-int connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
+static int connect_point(int fd, const struct sockaddr *addr,
+                         socklen_t addrlen) {
   if (fd < 0)
     return fail(EBADF);
   uint8_t wire[WIRE_ADDR_BUF_LEN];
-  uint32_t wire_len = 0;
+  uint32_t wire_len = 1u;
   if (is_unspec(addr, addrlen)) {
     wire[0] = (uint8_t)WIRE_DOMAIN_UNSPEC;
-    uint32_t rc = __waffle_rn_connect((uint32_t)fd, wire, 1u);
-    return rc == 0 ? 0 : fail(rc);
+  } else {
+    int enc_err = encode_sockaddr(addr, addrlen, wire, &wire_len);
+    if (enc_err != 0)
+      return fail((uint32_t)enc_err);
   }
-  int enc_err = encode_sockaddr(addr, addrlen, wire, &wire_len);
-  if (enc_err != 0)
-    return fail((uint32_t)enc_err);
-  uint32_t rc = __waffle_rn_connect((uint32_t)fd, wire, wire_len);
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR, __waffle_rn_connect((uint32_t)fd, wire, wire_len));
   return rc == 0 ? 0 : fail(rc);
+}
+
+int connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer, connect_point(fd, addr, addrlen));
 }
 
 static int accept4_with_addr(int fd, struct sockaddr *restrict addr,
@@ -470,15 +477,16 @@ static int accept4_with_addr(int fd, struct sockaddr *restrict addr,
     uint32_t out_fd = 0;
     if (can_defer)
       __waffle_signal_defer_enter();
-    uint32_t rc =
-        __waffle_rn_accept4((uint32_t)fd, wire, &wire_len, (uint32_t)flags, &out_fd);
+    uint32_t rc = WAFFLE_CANCEL_WINDOW(
+        EINTR, __waffle_rn_accept4((uint32_t)fd, wire, &wire_len,
+                                   (uint32_t)flags, &out_fd));
     int dec_err = 0;
     if (rc == 0) {
       uint32_t clamped = wire_len < sizeof(wire) ? wire_len : sizeof(wire);
       dec_err = decode_sockaddr(wire, clamped, addr, addrlen);
     }
     int restart = can_defer ? __waffle_signal_defer_exit() : 0;
-    if (rc == EINTR && restart == 1)
+    if (rc == EINTR && restart == 1 && !__waffle_cancel_interrupts())
       continue;
     if (rc != 0)
       return fail(rc);
@@ -488,8 +496,8 @@ static int accept4_with_addr(int fd, struct sockaddr *restrict addr,
   }
 }
 
-int accept4(int fd, struct sockaddr *restrict addr, socklen_t *restrict addrlen,
-            int flags) {
+static int accept4_point(int fd, struct sockaddr *restrict addr,
+                         socklen_t *restrict addrlen, int flags) {
   if (fd < 0)
     return fail(EBADF);
   if (addr != NULL) {
@@ -503,8 +511,19 @@ int accept4(int fd, struct sockaddr *restrict addr, socklen_t *restrict addrlen,
   if (addr != NULL)
     return accept4_with_addr(fd, addr, addrlen, flags);
   uint32_t out_fd = 0;
-  uint32_t rc = __waffle_rn_accept4((uint32_t)fd, NULL, NULL, (uint32_t)flags, &out_fd);
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR,
+      __waffle_rn_accept4((uint32_t)fd, NULL, NULL, (uint32_t)flags, &out_fd));
   return rc != 0 ? fail(rc) : (int)out_fd;
+}
+
+// An accepted connection is a committed result: the cancel acts at the next
+// point.
+int accept4(int fd, struct sockaddr *restrict addr, socklen_t *restrict addrlen,
+            int flags) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      accept4_point(fd, addr, addrlen, flags));
 }
 
 int accept(int fd, struct sockaddr *restrict addr,
@@ -632,8 +651,10 @@ static ssize_t send_impl(int fd, const void *buffer, size_t length, int flags) {
     return fail_ssize((uint32_t)err);
   uint8_t dummy = 0;
   uint32_t written = 0;
-  uint32_t rc = __waffle_rn_send((uint32_t)fd, buffer != NULL ? buffer : &dummy,
-                                 (uint32_t)length, (uint32_t)flags, &written);
+  const void *data = buffer != NULL ? buffer : &dummy;
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR, __waffle_rn_send((uint32_t)fd, data, (uint32_t)length,
+                              (uint32_t)flags, &written));
   return finish_send(rc, written);
 }
 
@@ -680,21 +701,26 @@ static ssize_t sendto_wire(int fd, const void *buffer, size_t length, int flags,
     return fail_ssize((uint32_t)err);
   uint8_t dummy = 0;
   uint32_t written = 0;
-  uint32_t rc = __waffle_rn_sendto((uint32_t)fd, buffer != NULL ? buffer : &dummy,
-                                   (uint32_t)length, (uint32_t)flags, wire,
-                                   wire_len, &written);
+  const void *data = buffer != NULL ? buffer : &dummy;
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR, __waffle_rn_sendto((uint32_t)fd, data, (uint32_t)length,
+                                (uint32_t)flags, wire, wire_len, &written));
   return finish_send(rc, written);
 }
 
 ssize_t send(int fd, const void *buffer, size_t length, int flags) {
-  return send_impl(fd, buffer, length, flags);
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      send_impl(fd, buffer, length, flags));
 }
 
 ssize_t sendto(int fd, const void *buf, size_t len, int flags,
                const struct sockaddr *dest_addr, socklen_t addrlen) {
-  if (dest_addr == NULL)
-    return send_impl(fd, buf, len, flags);
-  return sendto_wire(fd, buf, len, flags, dest_addr, addrlen);
+  int outer = __waffle_cancel_point_enter();
+  ssize_t n = dest_addr == NULL
+                  ? send_impl(fd, buf, len, flags)
+                  : sendto_wire(fd, buf, len, flags, dest_addr, addrlen);
+  return __waffle_cancel_point_finish(outer, n);
 }
 
 static ssize_t recv_impl(int fd, void *restrict buffer, size_t length,
@@ -707,15 +733,19 @@ static ssize_t recv_impl(int fd, void *restrict buffer, size_t length,
     length = (size_t)SSIZE_MAX;
   uint8_t dummy = 0;
   uint32_t read_len = 0;
-  uint32_t rc = __waffle_rn_recv((uint32_t)fd, buffer != NULL ? buffer : &dummy,
-                                 (uint32_t)length, (uint32_t)flags, &read_len);
+  void *data = buffer != NULL ? buffer : &dummy;
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR, __waffle_rn_recv((uint32_t)fd, data, (uint32_t)length,
+                              (uint32_t)flags, &read_len));
   if (rc != 0)
     return fail_ssize(rc);
   return (ssize_t)read_len;
 }
 
 ssize_t recv(int fd, void *restrict buffer, size_t length, int flags) {
-  return recv_impl(fd, buffer, length, flags);
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      recv_impl(fd, buffer, length, flags));
 }
 
 // What recvfrom and recvmsg report besides the data: the source wire
@@ -739,9 +769,11 @@ static ssize_t receive_from(int fd, void *buf, size_t len, int flags,
   uint32_t read_len = 0;
   got->wire_len = sizeof(got->wire);
   got->flags = 0;
-  uint32_t rc = __waffle_rn_recvfrom(
-      (uint32_t)fd, buf != NULL ? buf : &dummy, (uint32_t)len, (uint32_t)flags,
-      got->wire, &got->wire_len, &read_len, &got->flags);
+  void *data = buf != NULL ? buf : &dummy;
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR,
+      __waffle_rn_recvfrom((uint32_t)fd, data, (uint32_t)len, (uint32_t)flags,
+                           got->wire, &got->wire_len, &read_len, &got->flags));
   if (rc != 0)
     return fail_ssize(rc);
   if (got->wire_len > sizeof(got->wire))
@@ -778,7 +810,8 @@ static ssize_t recvfrom_with_addr(int fd, void *restrict buf, size_t clamped,
     }
     int restart = can_defer ? __waffle_signal_defer_exit() : 0;
     errno = saved;
-    if (n < 0 && saved == EINTR && restart == 1)
+    if (n < 0 && saved == EINTR && restart == 1 &&
+        !__waffle_cancel_interrupts())
       continue;
     if (n < 0)
       return fail_ssize((uint32_t)saved);
@@ -786,9 +819,9 @@ static ssize_t recvfrom_with_addr(int fd, void *restrict buf, size_t clamped,
   }
 }
 
-ssize_t recvfrom(int fd, void *restrict buf, size_t len, int flags,
-                 struct sockaddr *restrict src_addr,
-                 socklen_t *restrict addrlen) {
+static ssize_t recvfrom_point(int fd, void *restrict buf, size_t len, int flags,
+                              struct sockaddr *restrict src_addr,
+                              socklen_t *restrict addrlen) {
   if (src_addr != NULL) {
     if (!valid_user_span(addrlen, sizeof(*addrlen)))
       return fail_ssize(EFAULT);
@@ -799,6 +832,14 @@ ssize_t recvfrom(int fd, void *restrict buf, size_t len, int flags,
   if (src_addr != NULL)
     return recvfrom_with_addr(fd, buf, clamped, flags, src_addr, addrlen);
   return recv_impl(fd, buf, clamped, flags);
+}
+
+ssize_t recvfrom(int fd, void *restrict buf, size_t len, int flags,
+                 struct sockaddr *restrict src_addr,
+                 socklen_t *restrict addrlen) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(
+      outer, recvfrom_point(fd, buf, len, flags, src_addr, addrlen));
 }
 
 static int compute_iov_total(const struct iovec *iov, int iovlen,
@@ -881,9 +922,11 @@ static ssize_t send_msg_buffer(int fd, const struct msghdr *msg, const void *buf
       return fail_ssize((uint32_t)err);
   }
   uint32_t written = 0;
-  uint32_t rc = __waffle_rn_sendmsg(
-      (uint32_t)fd, buf, (uint32_t)len, (uint32_t)flags,
-      wire_len ? wire : NULL, wire_len, fds, count, &written);
+  const uint8_t *name = wire_len ? wire : NULL;
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR,
+      __waffle_rn_sendmsg((uint32_t)fd, buf, (uint32_t)len, (uint32_t)flags,
+                          name, wire_len, fds, count, &written));
   return finish_send(rc, written);
 }
 
@@ -908,7 +951,7 @@ static ssize_t send_msg_once(int fd, const struct msghdr *msg, size_t total,
   return n;
 }
 
-ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
+static ssize_t sendmsg_point(int fd, const struct msghdr *msg, int flags) {
   if (!valid_user_span(msg, sizeof(*msg)))
     return fail_ssize(EFAULT);
   int32_t fds[SCM_MAX_FD];
@@ -940,12 +983,18 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
     int saved = errno;
     int restart = can_defer ? __waffle_signal_defer_exit() : 0;
     errno = saved;
-    if (n < 0 && saved == EINTR && restart == 1)
+    if (n < 0 && saved == EINTR && restart == 1 &&
+        !__waffle_cancel_interrupts())
       continue;
     if (n < 0)
       return fail_ssize((uint32_t)saved);
     return n;
   }
+}
+
+ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer, sendmsg_point(fd, msg, flags));
 }
 
 static uint32_t rights_capacity(const struct msghdr *msg) {
@@ -988,9 +1037,10 @@ static ssize_t receive_msg(int fd, void *buf, size_t len, int flags,
   uint32_t cap = rights_capacity(&output);
   uint32_t count = 0;
   uint32_t read_len = 0;
-  uint32_t rc = __waffle_rn_recvmsg(
-      (uint32_t)fd, buf, (uint32_t)len, (uint32_t)flags, got.wire,
-      &got.wire_len, fds, cap, &read_len, &got.flags, &count);
+  uint32_t rc = WAFFLE_CANCEL_WINDOW(
+      EINTR, __waffle_rn_recvmsg((uint32_t)fd, buf, (uint32_t)len,
+                                 (uint32_t)flags, got.wire, &got.wire_len, fds,
+                                 cap, &read_len, &got.flags, &count));
   if (rc != 0)
     return fail_ssize(rc);
   if (count > cap)
@@ -1020,7 +1070,8 @@ static ssize_t recvmsg_direct(int fd, void *buf, size_t len, int flags,
     int saved = errno;
     int restart = can_defer ? __waffle_signal_defer_exit() : 0;
     errno = saved;
-    if (n < 0 && saved == EINTR && restart == 1)
+    if (n < 0 && saved == EINTR && restart == 1 &&
+        !__waffle_cancel_interrupts())
       continue;
     if (n < 0)
       return fail_ssize((uint32_t)saved);
@@ -1028,7 +1079,7 @@ static ssize_t recvmsg_direct(int fd, void *buf, size_t len, int flags,
   }
 }
 
-ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
+static ssize_t recvmsg_point(int fd, struct msghdr *msg, int flags) {
   if (!valid_user_span(msg, sizeof(*msg)))
     return fail_ssize(EFAULT);
   if (!valid_user_span(msg->msg_control, msg->msg_controllen))
@@ -1094,12 +1145,18 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
       free(iov_snap);
     int restart = can_defer ? __waffle_signal_defer_exit() : 0;
     errno = saved;
-    if (n < 0 && saved == EINTR && restart == 1)
+    if (n < 0 && saved == EINTR && restart == 1 &&
+        !__waffle_cancel_interrupts())
       continue;
     if (n < 0)
       return fail_ssize((uint32_t)saved);
     return n;
   }
+}
+
+ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer, recvmsg_point(fd, msg, flags));
 }
 
 int shutdown(int fd, int how) {

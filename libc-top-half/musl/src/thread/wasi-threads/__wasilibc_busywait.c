@@ -37,14 +37,18 @@ void __wasilibc_enable_futex_busywait_on_current_thread(void)
     __wasilibc_use_busy_futex_set(1);
 }
 
-int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_wait_ns);
+int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_wait_ns,
+                                      volatile int *cancel);
 
-int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns)
+// Waffle: a nonzero `cancel` is a cancellation point's request flag, tested on
+// every iteration.
+int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns,
+                                     volatile int *cancel)
 {
     // PLEASE NOTE THAT WE CANNOT CALL LIBC FUNCTIONS THAT USE FUTEXES HERE
 
     if (!__wasilibc_use_busy_futex_get()) {
-        return __wasilibc_futex_wait_atomic_wait(addr, val, max_wait_ns);
+        return __wasilibc_futex_wait_atomic_wait(addr, val, max_wait_ns, cancel);
     }
 
     struct timespec start;
@@ -64,6 +68,10 @@ int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_w
             if (elapsed_ns >= max_wait_ns) {
                 return -ETIMEDOUT;
             }
+        }
+
+        if (cancel && __atomic_load_n(cancel, __ATOMIC_ACQUIRE)) {
+            return -ECANCELED;
         }
 
         if (__c11_atomic_load((_Atomic int *)addr, __ATOMIC_SEQ_CST) != val) {

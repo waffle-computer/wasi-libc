@@ -14,21 +14,23 @@
 #include <common/errors.h>
 #endif
 
+#ifdef __wasip1__
+#include <wasi/waffle_cancel.h>
+#endif
+
 #ifdef __wasip3__
 #include <wasi/wasip3_block.h>
 #endif
 
-ssize_t pread(int fildes, void *buf, size_t nbyte, off_t offset) {
-  if (offset < 0) {
-    errno = EINVAL;
-    return -1;
-  }
-
 #if defined(__wasip1__)
+// pread without its cancellation point, for libc's own reads.
+ssize_t __pread_nocancel(int fildes, void *buf, size_t nbyte, off_t offset) {
   __wasi_iovec_t iov = {.buf = buf, .buf_len = nbyte};
   size_t bytes_read;
-  __wasi_errno_t error =
-      __wasi_fd_pread(fildes, &iov, 1, offset, &bytes_read);
+  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR,
+      __imported_wasi_snapshot_preview1_fd_pread(
+          fildes, (int32_t)&iov, 1, offset, (int32_t)&bytes_read));
   if (error != 0) {
     __wasi_fdstat_t fds;
     if (error == ENOTCAPABLE && __wasi_fd_fdstat_get(fildes, &fds) == 0) {
@@ -42,6 +44,19 @@ ssize_t pread(int fildes, void *buf, size_t nbyte, off_t offset) {
     return -1;
   }
   return bytes_read;
+}
+#endif
+
+ssize_t pread(int fildes, void *buf, size_t nbyte, off_t offset) {
+  if (offset < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+#if defined(__wasip1__)
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(
+      outer, __pread_nocancel(fildes, buf, nbyte, offset));
 #elif defined(__wasip2__)
   // Translate the file descriptor to an internal handle
   filesystem_borrow_descriptor_t file_handle;

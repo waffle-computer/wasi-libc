@@ -3,17 +3,26 @@
 
 #include <wasi/libc.h>
 
-weak int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns);
+weak int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns,
+                                          volatile int *cancel);
 
 // Use WebAssembly's `wait` instruction to implement a futex. Note that `op` is
 // unused but retained as a parameter to match the original signature of the
 // syscall and that, for `max_wait_ns`, -1 (or any negative number) means wait
 // indefinitely.
 //
+// Waffle: a nonzero `cancel` is a cancellation point's request flag. Testing
+// it is the last step before the wait instruction, so an interrupt checkpoint
+// cannot consume SIGCANCEL between the test and the wait.
+//
 // Adapted from Emscripten: see
 // https://github.com/emscripten-core/emscripten/blob/058a9fff/system/lib/pthread/emscripten_futex_wait.c#L111-L150.
-int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_wait_ns)
+int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_wait_ns,
+                                      volatile int *cancel)
 {
+    if (cancel && __atomic_load_n(cancel, __ATOMIC_ACQUIRE)) {
+        return -ECANCELED;
+    }
     int ret = __builtin_wasm_memory_atomic_wait32((int *)addr, val, max_wait_ns);
 
     // memory.atomic.wait32 returns:
@@ -30,11 +39,10 @@ int __wasilibc_futex_wait_atomic_wait(volatile void *addr, int val, int64_t max_
     return 0;
 }
 
-int __wasilibc_futex_wait(volatile int *addr, int val, clockid_t clk,
-	                  const struct timespec *at, unsigned flags)
+static int futex_wait(volatile int *addr, int val, clockid_t clk,
+                      const struct timespec *at, unsigned flags,
+                      volatile int *cancel)
 {
-  int r;
-
   if ((flags & ~__WASILIBC_FUTEX_TIMESPEC_ABSOLUTE) != 0) {
     return -EINVAL;
   }
@@ -72,9 +80,23 @@ int __wasilibc_futex_wait(volatile int *addr, int val, clockid_t clk,
   }
 
   if (__wasilibc_futex_wait_maybe_busy) {
-    return __wasilibc_futex_wait_maybe_busy(addr, val, max_wait_ns);
+    return __wasilibc_futex_wait_maybe_busy(addr, val, max_wait_ns, cancel);
   }
-  return __wasilibc_futex_wait_atomic_wait(addr, val, max_wait_ns);
+  return __wasilibc_futex_wait_atomic_wait(addr, val, max_wait_ns, cancel);
+}
+
+int __wasilibc_futex_wait(volatile int *addr, int val, clockid_t clk,
+	                  const struct timespec *at, unsigned flags)
+{
+  return futex_wait(addr, val, clk, at, flags, 0);
+}
+
+/* __timedwait_cp's wait: -ECANCELED when `cancel` is set before it sleeps. */
+hidden int __wasilibc_futex_wait_cp(volatile int *addr, int val, clockid_t clk,
+                                    const struct timespec *at, unsigned flags,
+                                    volatile int *cancel)
+{
+  return futex_wait(addr, val, clk, at, flags, cancel);
 }
 
 int __wasilibc_futex_wake(volatile int *addr, int count, unsigned flags)

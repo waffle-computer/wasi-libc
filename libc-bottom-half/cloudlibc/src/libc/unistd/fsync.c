@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <wasi/api.h>
 #include <wasi/report-error.h>
+#include <wasi/waffle_cancel.h>
 
 #ifndef __wasip1__
 #include <stddefer.h>
@@ -14,6 +15,7 @@
 #endif
 
 int fsync(int fildes) {
+  __waffle_cancel_test_entry();
 #if defined(__wasip1__)
   __wasi_errno_t error = __wasi_fd_sync(fildes);
   if (error != 0) {

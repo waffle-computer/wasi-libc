@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
@@ -129,6 +130,14 @@ __waffle_signal_dispatch_impl(void) {
     return RP_DISPATCH_NONE;
   }
 
+  // SIGCANCEL interrupts only a cancellation point whose cancel can act; at
+  // any other time it is consumed with no effect and the wait restarts.
+  if (sig == WAFFLE_SIGCANCEL) {
+    unlock_sigaction();
+    errno = saved_errno;
+    return __waffle_cancel_interrupts() ? RP_DISPATCH_RAN : RP_DISPATCH_NONE;
+  }
+
   struct sigaction local_act = actions[sig];
   // Defensive guard if a non-cooperating guest installed HANDLE directly via
   // runtime_proc.signal without going through sigaction().
@@ -172,6 +181,9 @@ __waffle_signal_dispatch_impl(void) {
   unlock_sigaction();
   __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_EXIT);
 
+  // The handler runs outside the interrupted cancellation point: its own
+  // points act, and a siglongjmp out of it leaves the marker clear.
+  int point = __waffle_cancel_swap_marker(0);
   if (local_act.sa_flags & SA_SIGINFO) {
     siginfo_t info;
     __waffle_siginfo_from_raw(&info, sig, &raw);
@@ -183,10 +195,13 @@ __waffle_signal_dispatch_impl(void) {
   int restore_rc = __waffle_runtime_signal_mask(
       SIG_SETMASK | RP_SIGMASK_NO_DISPATCH, &old_mask, NULL);
   if (restore_rc > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
+  __waffle_cancel_swap_marker(point);
 
+  // A cancel that can act withholds SA_RESTART, so the point sees EINTR.
+  int restart =
+      (local_act.sa_flags & SA_RESTART) && !__waffle_cancel_interrupts();
   errno = saved_errno;
-  return RP_DISPATCH_RAN |
-         ((local_act.sa_flags & SA_RESTART) ? RP_DISPATCH_SA_RESTART : 0);
+  return RP_DISPATCH_RAN | (restart ? RP_DISPATCH_SA_RESTART : 0);
 }
 
 static int query_old_action_locked(int sig, struct sigaction *out) {

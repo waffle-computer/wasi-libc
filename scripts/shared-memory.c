@@ -255,7 +255,8 @@ static void descriptors(void) {
 }
 
 static int reads;
-ssize_t __wrap_pread(int fd, void *buf, size_t len, off_t offset) {
+// mmap reads a private file mapping without a cancellation point.
+ssize_t __wrap___pread_nocancel(int fd, void *buf, size_t len, off_t offset) {
   assert(fd == FILE_FD && offset + len == 4 && len >= 2);
   if (!reads++) {
     errno = EINTR;

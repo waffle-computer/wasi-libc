@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #ifndef __wasilibc_unmodified_upstream
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 #endif
 #include "stdio_impl.h"
 
@@ -30,11 +31,11 @@ FILE *tmpfile(void)
 		}
 #else /* WASI has no raw syscalls, and its __randname can fail */
 		if (!__randname(s+13)) return 0;
-		fd = open(s, O_RDWR|O_CREAT|O_EXCL, 0600);
+		fd = __open_nocancel(s, O_RDWR|O_CREAT|O_EXCL, 0600);
 		if (fd >= 0) {
 			unlink(s);
 			f = __fdopen(fd, "w+");
-			if (!f) close(fd);
+			if (!f) __close_nocancel(fd);
 			return f;
 		}
 #endif

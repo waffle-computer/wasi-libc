@@ -118,11 +118,12 @@ static void absolute(uint32_t fd, const char *path, size_t len) {
   assert(!strcmp(path, "/abs") && ++calls == 1);
 }
 
-__wasi_errno_t __wrap___wasi_path_open(
-    __wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path,
+// The path_open import, which open calls directly and takes the path's length.
+__wasi_errno_t __wrap___imported_wasi_snapshot_preview1_path_open(
+    __wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path, size_t len,
     __wasi_oflags_t oflags, __wasi_rights_t base, __wasi_rights_t inheriting,
     __wasi_fdflags_t fdflags, __wasi_fd_t *opened) {
-  absolute(fd, path, strlen(path));
+  absolute(fd, path, len);
   *opened = NEXT;
   return 0;
 }

@@ -13,6 +13,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #ifdef __wasip1__
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_posix.h>
 #endif
 
@@ -69,7 +70,7 @@ static int read_snapshot(struct map *map, int fd, off_t offset) {
   char *body = map->addr;
   size_t remaining = map->requested_len;
   while (remaining) {
-    ssize_t n = pread(fd, body, remaining, offset);
+    ssize_t n = __pread_nocancel(fd, body, remaining, offset);
     if (n < 0 && errno == EINTR)
       continue;
     if (n < 0)
@@ -316,6 +317,7 @@ int mprotect(void *addr, size_t length, int prot) {
 }
 
 int msync(void *addr, size_t length, int flags) {
+  __waffle_cancel_test_entry();
   const int valid_flags = MS_ASYNC | MS_SYNC | MS_INVALIDATE;
   if ((flags & ~valid_flags) != 0 ||
       ((flags & MS_ASYNC) != 0 && (flags & MS_SYNC) != 0)) {

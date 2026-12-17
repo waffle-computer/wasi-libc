@@ -5,6 +5,7 @@
 #include <wasi/api.h>
 #include <errno.h>
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 
 #if !defined(__wasip1__)
 #include <stddefer.h>
@@ -15,11 +16,14 @@
 #include "lock.h"
 #endif
 
-ssize_t read(int fildes, void *buf, size_t nbyte) {
+// read without its cancellation point, for libc's own reads.
+ssize_t __read_nocancel(int fildes, void *buf, size_t nbyte) {
 #if defined(__wasip1__)
   __wasi_iovec_t iov = {.buf = buf, .buf_len = nbyte};
   size_t bytes_read;
-  __wasi_errno_t error = __wasi_fd_read(fildes, &iov, 1, &bytes_read);
+  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR, __imported_wasi_snapshot_preview1_fd_read(
+                             fildes, (int32_t)&iov, 1, (int32_t)&bytes_read));
   if (error != 0) {
     errno = error == ENOTCAPABLE ? EBADF : error;
     return -1;
@@ -50,4 +54,10 @@ ssize_t read(int fildes, void *buf, size_t nbyte) {
   errno = EOPNOTSUPP;
   return -1;
 #endif
+}
+
+ssize_t read(int fildes, void *buf, size_t nbyte) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer,
+                                      __read_nocancel(fildes, buf, nbyte));
 }

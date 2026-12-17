@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stddef.h>
 #include <unistd.h>
+#include <wasi/waffle_cancel.h>
 
 DIR *__wasilibc_nocwd_opendirat(int dir, const char *dirname) {
   // Open directory.
@@ -19,6 +20,6 @@ DIR *__wasilibc_nocwd_opendirat(int dir, const char *dirname) {
   // Create directory handle.
   DIR *result = fdopendir(fd);
   if (result == NULL)
-    close(fd);
+    __close_nocancel(fd);
   return result;
 }

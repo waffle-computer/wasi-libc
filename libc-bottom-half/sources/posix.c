@@ -14,6 +14,7 @@
 #include <wasi/libc-nocwd.h>
 #include <wasi/libc.h>
 #include <wasi/preopen_path.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_posix.h>
 
 static int open_mode(const char *path, int oflag, mode_t mode) {
@@ -32,10 +33,18 @@ int open(const char *path, int oflag, ...) {
     mode = va_arg(ap, mode_t);
     va_end(ap);
   }
+  // A FIFO open blocks. The point acts after open_mode freed the path.
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(outer, open_mode(path, oflag, mode));
+}
+
+// open without its cancellation point, for libc's own opens.
+int __open_nocancel(const char *path, int oflag, mode_t mode) {
   return open_mode(path, oflag, mode);
 }
 
-// See the documentation in libc.h. Creation uses fopen's mode, 0666.
+// See the documentation in libc.h. Creation uses fopen's mode, 0666. fopen's
+// open is not a cancellation point, as musl's is not.
 int __wasilibc_open_nomode(const char *path, int oflag) {
   return open_mode(path, oflag, 0666);
 }

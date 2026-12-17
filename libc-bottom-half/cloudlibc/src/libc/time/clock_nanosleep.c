@@ -9,6 +9,7 @@
 #include <time.h>
 #include <wasi/api.h>
 #include <wasi/report-error.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/wasip3_block.h>
 
 #ifndef __wasip1__
@@ -26,8 +27,8 @@ __attribute__((__weak__)) extern int __waffle_clock_nanosleep_hook(
     struct timespec *rmtp);
 #endif
 
-int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *rqtp,
-                    struct timespec *rmtp) {
+static int sleep_point(clockid_t clock_id, int flags,
+                       const struct timespec *rqtp, struct timespec *rmtp) {
   if ((flags & ~TIMER_ABSTIME) != 0)
     return EINVAL;
   if (rqtp == NULL)
@@ -61,7 +62,12 @@ int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *rqtp,
   // Block until polling event is triggered.
   size_t nevents;
   __wasi_event_t ev;
-  __wasi_errno_t error = __wasi_poll_oneoff(&sub, &ev, 1, &nevents);
+  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR,
+      __imported_wasi_snapshot_preview1_poll_oneoff(
+          (int32_t)&sub, (int32_t)&ev, 1, (int32_t)&nevents));
+  if (error == __WASI_ERRNO_INTR)
+    return EINTR;
   return error == 0 && ev.error == 0 ? 0 : ENOTSUP;
 #elif defined(__wasip2__) || defined(__wasip3__) || defined(__webp2__)
 
@@ -130,6 +136,13 @@ int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *rqtp,
 #else
 # error "Unsupported WASI version"
 #endif
+}
+
+int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *rqtp,
+                    struct timespec *rmtp) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_leave(
+      outer, sleep_point(clock_id, flags, rqtp, rmtp));
 }
 
 weak_alias(clock_nanosleep, __clock_nanosleep);

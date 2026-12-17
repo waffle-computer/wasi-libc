@@ -12,6 +12,9 @@
 #include <errno.h>
 #include <pthread.h>
 #include "stdio_impl.h"
+#ifndef __wasilibc_unmodified_upstream
+#include <wasi/waffle_cancel.h>
+#endif
 #include "syscall.h"
 #include "lookup.h"
 
@@ -22,7 +25,7 @@ static void cleanup(void *p)
 #ifdef __wasilibc_unmodified_upstream // WASI has no syscall
 		if (pfd[i].fd >= 0) __syscall(SYS_close, pfd[i].fd);
 #else
-		if (pfd[i].fd >= 0) close(pfd[i].fd);
+		if (pfd[i].fd >= 0) __close_nocancel(pfd[i].fd);
 #endif
 }
 
@@ -314,7 +317,7 @@ int __res_msend_rc(int nqueries, const unsigned char *const *queries,
 #ifdef __wasilibc_unmodified_upstream // WASI has no syscall
 			__syscall(SYS_close, pfd[i].fd);
 #else
-			close(pfd[i].fd);
+			__close_nocancel(pfd[i].fd);
 #endif
 			pfd[i].fd = -1;
 		}

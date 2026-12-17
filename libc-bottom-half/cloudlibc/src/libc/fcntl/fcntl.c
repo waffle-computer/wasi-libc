@@ -8,6 +8,7 @@
 #include <stdarg.h>
 
 #ifdef __wasip1__
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_locks.h>
 #include <wasi/waffle_posix.h>
 #include <wasi/waffle_process.h>
@@ -167,7 +168,12 @@ int fcntl(int fildes, int cmd, ...) {
       va_start(ap, cmd);
       struct flock *lock = va_arg(ap, struct flock *);
       va_end(ap);
-      return __waffle_fd_lock(fildes, cmd, lock);
+      if (cmd != F_SETLKW)
+        return __waffle_fd_lock(fildes, cmd, lock);
+      // A waiting lock is a cancellation point, and lockf(F_LOCK) with it.
+      int outer = __waffle_cancel_point_enter();
+      return __waffle_cancel_point_finish(outer,
+                                          __waffle_fd_lock(fildes, cmd, lock));
 #else
       // POSIX advisory record locking is not supported by WASI.
       errno = ENOTSUP;

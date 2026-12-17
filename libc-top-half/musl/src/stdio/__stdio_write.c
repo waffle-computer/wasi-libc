@@ -1,5 +1,8 @@
 #include "stdio_impl.h"
 #include <sys/uio.h>
+#ifndef __wasilibc_unmodified_upstream
+#include <wasi/waffle_cancel.h>
+#endif
 
 size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
 {
@@ -20,7 +23,8 @@ size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
 #ifdef __wasilibc_unmodified_upstream // WASI has no syscall
 		cnt = syscall(SYS_writev, f->fd, iov, iovcnt);
 #else
-		cnt = writev(f->fd, iov, iovcnt);
+		/* Waffle: never a cancellation point, as musl's raw syscall. */
+		cnt = __writev_nocancel(f->fd, iov, iovcnt);
 #endif
 		if (cnt == rem) {
 			f->wend = f->buf + f->buf_size;

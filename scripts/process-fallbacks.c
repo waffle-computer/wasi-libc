@@ -9,9 +9,10 @@
 #include <wasi/api.h>
 
 static int polls;
-__wasi_errno_t __wrap___wasi_poll_oneoff(const __wasi_subscription_t *in,
-                                         __wasi_event_t *out, size_t count,
-                                         size_t *nevents) {
+// The poll_oneoff import, which the sleep fallback calls directly.
+__wasi_errno_t __wrap___imported_wasi_snapshot_preview1_poll_oneoff(
+    const __wasi_subscription_t *in, __wasi_event_t *out, size_t count,
+    size_t *nevents) {
   assert(count == 1 && in->u.tag == __WASI_EVENTTYPE_CLOCK);
   assert(in->u.u.clock.timeout == 1000);
   polls++;
