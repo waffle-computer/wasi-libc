@@ -3,6 +3,46 @@
 # hooks and keeps no dispatcher export, and wasm32-wasip1 libc.a has no cancellation code at all.
 # pthread_cancel links the dispatcher export and SIGCANCEL's install, and reaches
 # runtime_proc.thread_kill only through waffle-process.o.
+# Rule 2 of wasi/waffle_cancel.h: between its entry test and the block, a window calls no function
+# the sysroot defines, since an interrupt checkpoint at that function's entry could claim SIGCANCEL.
+check_cancel_windows() {
+  "$sdk/bin/llvm-nm" --defined-only --no-sort --format=just-symbols "$libdir/libc.a" \
+    "$libdir"/waffle-*.o > "$work/cancel-defined"
+  python3 - "$repo_root" "$work/cancel-defined" <<'PY'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+defined = set(pathlib.Path(sys.argv[2]).read_text().split())
+
+
+def arguments(text, start):
+    depth = 1
+    for end in range(start, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[end], 0)
+        if depth == 0:
+            return text[start:end]
+    raise SystemExit("FAIL: a WAFFLE_CANCEL_WINDOW does not end")
+
+
+windows = 0
+wrong = []
+for half in ("libc-bottom-half", "libc-top-half"):
+    for source in (root / half).rglob("*.c"):
+        text = source.read_text(errors="replace")
+        for match in re.finditer(r"WAFFLE_CANCEL_WINDOW\(", text):
+            windows += 1
+            calls = re.findall(r"\b([A-Za-z_]\w*)\s*\(", arguments(text, match.end()))
+            line = text.count("\n", 0, match.start()) + 1
+            wrong += [f"{source.relative_to(root)}:{line}: {name}" for name in calls if name in defined]
+if not windows or not defined:
+    raise SystemExit("FAIL: found no cancellation windows or no defined functions to check")
+if wrong:
+    raise SystemExit("FAIL: a cancellation window calls a defined function:\n" + "\n".join(wrong))
+PY
+}
+
 check_pthread_cancel() {
   local hooks='__waffle_cancel_(mark|requested|leave)' symbols
   if [[ $target != *-threads ]]; then
@@ -14,6 +54,7 @@ check_pthread_cancel() {
     return
   fi
 
+  check_cancel_windows
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -pthread
             "-Wl,--shared-memory,--import-memory,--export-memory,--max-memory=268435456,--fatal-warnings")
   local info

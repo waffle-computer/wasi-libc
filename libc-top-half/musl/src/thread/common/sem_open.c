@@ -135,7 +135,8 @@ static struct named *adopt(int fd, struct named *fresh)
  * identity into st. Returns 0 or an errno. */
 static int fill(int fd, unsigned value, struct stat *st)
 {
-	sem_t initial;
+	/* sem_init leaves words unwritten, and the file must not get stack bytes. */
+	sem_t initial = {0};
 	sem_init(&initial, 1, value);
 	ssize_t written = write(fd, &initial, sizeof initial);
 	if (written < 0 || fstat(fd, st)) return errno;
@@ -279,16 +280,18 @@ static int64_t deadline_ns(const struct timespec *at)
 int __sem_named_timedwait(sem_t *restrict sem, const struct timespec *restrict at)
 {
 	uint32_t id = id_of(sem);
-	/* As musl: a bad time is EINVAL only when the call would wait. */
+	/* As musl: a bad time is EINVAL only when the call would wait, and a
+	 * pending cancel acts first. */
 	if (at && (at->tv_nsec < 0 || at->tv_nsec >= NS_PER_S)) {
+		__waffle_cancel_test_entry();
 		__wasi_errno_t error = __waffle_sem_wait_hook(id, __WAFFLE_SEM_WAIT_TRY, 0);
 		return result(error == EAGAIN ? EINVAL : error);
 	}
 	uint32_t mode = at ? __WAFFLE_SEM_WAIT_UNTIL : __WAFFLE_SEM_WAIT_BLOCK;
 	int64_t deadline = at ? deadline_ns(at) : 0;
-	/* A cancellation point with read's window (wasi/waffle_cancel.h). */
+	/* A cancellation point (wasi/waffle_cancel.h), with its window in the hook. */
 	int outer = __waffle_cancel_point_enter();
-	__wasi_errno_t error = WAFFLE_CANCEL_WINDOW(EINTR, __waffle_sem_wait_hook(id, mode, deadline));
+	__wasi_errno_t error = __waffle_sem_wait_hook(id, mode, deadline);
 	return result(__waffle_cancel_point_leave(outer, error));
 }
 

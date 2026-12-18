@@ -27,10 +27,16 @@
 #define OPEN_FAILS_WITH(call, error)                                           \
   CHECK((call) == SEM_FAILED && errno == (error))
 
+static void check_limits(void) {
+  CHECK(sysconf(_SC_SEM_NSEMS_MAX) == 4096 && SEM_NSEMS_MAX == 4096);
+  CHECK(sysconf(_SC_SEM_VALUE_MAX) == SEM_VALUE_MAX);
+}
+
 #ifndef WITH_PROFILE
 int main(void) {
+  check_limits();
   OPEN_FAILS_WITH(sem_open("plain", O_CREAT, 0600, 1), ENOSYS);
-  FAILS_WITH(sem_unlink("plain"), ENOSYS);
+  FAILS_WITH(sem_unlink("plain"), ENOENT);
   sem_t unnamed;
   CHECK(sem_init(&unnamed, 0, 1) == 0);
   FAILS_WITH(sem_close(&unnamed), EINVAL);
@@ -242,6 +248,10 @@ static void check_open_close(void) {
   CHECK(sem != SEM_FAILED);
   CHECK(access("/dev/shm/sem.alpha", F_OK) == 0);
   CHECK(entries() == 1);
+  int file = open("/dev/shm/sem.alpha", O_RDONLY);
+  sem_t written;
+  CHECK(read(file, &written, sizeof written) == sizeof written && close(file) == 0);
+  CHECK(written.__val[0] == 3 && !written.__val[1] && !written.__val[2] && !written.__val[3]);
   // The only descriptor left open is the one the scripted kernel holds.
   CHECK(open_fds() == fds + 1);
   CHECK(value_of(sem) == 3);
@@ -333,6 +343,7 @@ static void check_unnamed(void) {
 }
 
 int main(void) {
+  check_limits();
   check_names();
   check_open_close();
   check_attach_failure();

@@ -279,7 +279,10 @@ __wasi_errno_t __waffle_sem_detach_hook(uint32_t id) {
 }
 
 __wasi_errno_t __waffle_sem_wait_hook(uint32_t id, uint32_t mode, int64_t deadline_ns) {
-  return (__wasi_errno_t)__waffle_runtime_fs_sem_wait(id, mode, deadline_ns);
+  // The block of sem_wait and sem_timedwait on a named semaphore
+  // (wasi/waffle_cancel.h). sem_trywait is no point, so its test is false.
+  return (__wasi_errno_t)WAFFLE_CANCEL_WINDOW(
+      __WASI_ERRNO_INTR, __waffle_runtime_fs_sem_wait(id, mode, deadline_ns));
 }
 
 __wasi_errno_t __waffle_sem_post_hook(uint32_t id) {

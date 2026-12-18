@@ -67,10 +67,11 @@
 #define PTHREAD_STACK_MIN 2048
 #define PTHREAD_DESTRUCTOR_ITERATIONS 4
 #define SEM_VALUE_MAX 0x7fffffff
-#ifdef __wasilibc_unmodified_upstream
-#define SEM_NSEMS_MAX 256
-#else /* Waffle's filesystem kernel holds 4096 named semaphores per process */
+#if defined(__wasip1__) && !defined(__wasilibc_unmodified_upstream)
+/* Waffle's filesystem kernel holds 4096 named semaphores per process */
 #define SEM_NSEMS_MAX 4096
+#else
+#define SEM_NSEMS_MAX 256
 #endif
 #define DELAYTIMER_MAX 0x7fffffff
 #ifdef __wasilibc_unmodified_upstream /* WASI has no mq */

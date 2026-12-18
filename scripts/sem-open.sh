@@ -59,8 +59,22 @@ IMPORT=runtime_fs.sem_post:(i32)->(i32)
 IMPORT=runtime_fs.sem_wait:(i32,i32,i64)->(i32)
 IMPORTS
 
+  # sem_unlink alone removes a file and needs none of them.
+  "${cc[@]}" -x c - -x none "$profile" -o "$work/sem-unlink.wasm" <<'C'
+#include <semaphore.h>
+int main(void) { return sem_unlink("x"); }
+C
+  if grep '^IMPORT=runtime_fs\.sem_' <<< "$(inspect_wasm "$work/sem-unlink.wasm")"; then
+    echo "FAIL: sem_unlink imported a named semaphore call" >&2
+    exit 1
+  fi
+
   "${cc[@]}" -DWITH_PROFILE -I "$repo_root/libc-bottom-half/headers/private" "$source" \
     -Wl,--wrap=__libc_free -o "$work/sem-scripted.wasm"
+  if [[ $target == *-threads ]]; then
+    "${cc[@]}" "$repo_root/scripts/sem-cancel.c" "$profile" \
+      -Wl,--wrap=__waffle_sem_wait_hook -o "$work/sem-cancel.wasm"
+  fi
   if [[ -z ${WASMTIME:-} ]]; then return; fi
   local engine=("$WASMTIME" run -W unknown-imports-trap=y)
   if [[ $target == *-threads ]]; then engine+=(-W threads=y,shared-memory=y); fi
@@ -68,6 +82,9 @@ IMPORTS
   diff -u <(echo 'sem_open plain ok') <("${engine[@]}" "$work/sem-plain.wasm")
   diff -u <(echo 'sem_open ok') \
     <("${engine[@]}" --dir "$work/sem-shm::/dev/shm" "$work/sem-scripted.wasm")
+  if [[ $target == *-threads ]]; then
+    diff -u <(echo 'sem_cancel ok') <("${engine[@]}" "$work/sem-cancel.wasm")
+  fi
 }
 
 check_sem_open

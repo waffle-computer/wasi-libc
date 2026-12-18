@@ -3,7 +3,6 @@
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
-#include <wasi/waffle_posix.h>
 #include "waffle_sem_named.h"
 
 #define SEM_NAMED_START SEM_NAMED_DIR SEM_NAMED_PREFIX
@@ -22,11 +21,6 @@ int __sem_named_path(const char *name, char buf[static SEM_NAMED_PATH_MAX])
 
 int sem_unlink(const char *name)
 {
-	/* Without Waffle's profile there are no named semaphores to remove. */
-	if (!__waffle_sem_attach_hook) {
-		errno = ENOSYS;
-		return -1;
-	}
 	char path[SEM_NAMED_PATH_MAX];
 	/* As on Linux, a name that cannot exist is ENOENT. */
 	if (__sem_named_path(name, path)) {

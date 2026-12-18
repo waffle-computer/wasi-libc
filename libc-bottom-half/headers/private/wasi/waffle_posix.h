@@ -94,7 +94,7 @@ __waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_t length,
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id);
 
 // Named semaphores over runtime_fs's counting imports. Without these hooks,
-// sem_open and sem_unlink fail with ENOSYS.
+// sem_open fails with ENOSYS.
 enum {
   __WAFFLE_SEM_WAIT_TRY = 0,
   __WAFFLE_SEM_WAIT_BLOCK = 1,
