@@ -2669,7 +2669,7 @@
 #define VTDLY 0040000
 #define VTIME 5
 #define VWERASE 14
-#define WAFFLE_RAW_SIGINFO_SIZE 28
+#define WAFFLE_RAW_SIGINFO_SIZE 24
 #define WCHAR_MAX (0x7fffffff+L'\0')
 #define WCHAR_MIN (-1-0x7fffffff+L'\0')
 #define WCONTINUED 8

@@ -2,16 +2,11 @@
 #define __wasi_waffle_siginfo_decode_h
 
 #include <signal.h>
-#include <stddef.h>
 #include <string.h>
 #include <wasi/waffle_siginfo.h>
 
-#define WAFFLE_RAW_SIGINFO_UID_OFFSET 24
-
 _Static_assert(sizeof(struct waffle_raw_siginfo) == WAFFLE_RAW_SIGINFO_SIZE,
                "waffle_raw_siginfo size is the kernel's RAW_SIGINFO_BYTES");
-_Static_assert(offsetof(struct waffle_raw_siginfo, uid) == WAFFLE_RAW_SIGINFO_UID_OFFSET,
-               "the sender uid follows the 24-byte record it extends");
 _Static_assert(sizeof(union sigval) == sizeof(uint32_t), "wasm32 union sigval is one word");
 
 // One decoder for the handler and wait paths.
@@ -27,7 +22,8 @@ static inline void __waffle_siginfo_from_raw(siginfo_t *info, int signo,
     return;
   }
   info->si_pid = raw->pid;
-  info->si_uid = raw->uid;
+  // wasm32's value fills val_lo alone, so the sender's uid has the other word.
+  info->si_uid = raw->val_hi;
   if (raw->code == SI_QUEUE) {
     info->si_int = (int)raw->val_lo;
     return;
