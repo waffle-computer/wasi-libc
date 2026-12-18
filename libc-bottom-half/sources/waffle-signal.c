@@ -22,11 +22,6 @@
   __attribute__((__import_module__("runtime_proc"), __import_name__(#name)))
 
 
-// Return bits of __waffle_signal_dispatch() -> i32.
-#define RP_DISPATCH_NONE 0
-#define RP_DISPATCH_RAN 1
-#define RP_DISPATCH_SA_RESTART 2
-
 WAFFLE_IMPORT(signal) int __waffle_runtime_signal(int signal, int mode);
 WAFFLE_IMPORT(claim_signal)
 int __waffle_runtime_claim_signal(struct waffle_raw_siginfo *out_info);
@@ -135,7 +130,9 @@ __waffle_signal_dispatch_impl(void) {
   if (sig == WAFFLE_SIGCANCEL) {
     unlock_sigaction();
     errno = saved_errno;
-    return __waffle_cancel_interrupts() ? RP_DISPATCH_RAN : RP_DISPATCH_NONE;
+    return __waffle_cancel_interrupts()
+               ? RP_DISPATCH_RAN | RP_DISPATCH_NO_RESTART
+               : RP_DISPATCH_NONE;
   }
 
   struct sigaction local_act = actions[sig];
@@ -201,11 +198,14 @@ __waffle_signal_dispatch_impl(void) {
   __waffle_cancel_swap_marker(point);
   __waffle_wait_signal_handled(earlier, local_act.sa_flags & SA_RESTART);
 
-  // A cancel that can act withholds SA_RESTART, so the point sees EINTR.
-  int restart =
-      (local_act.sa_flags & SA_RESTART) && !__waffle_cancel_interrupts();
   errno = saved_errno;
-  return RP_DISPATCH_RAN | (restart ? RP_DISPATCH_SA_RESTART : 0);
+  // A cancel that can act ends the point with EINTR, even when an earlier
+  // handler in the same delivery would restart it. A SIGCANCEL consumed while
+  // this handler ran leaves nothing else for the host to see.
+  if (__waffle_cancel_interrupts())
+    return RP_DISPATCH_RAN | RP_DISPATCH_NO_RESTART;
+  return RP_DISPATCH_RAN |
+         ((local_act.sa_flags & SA_RESTART) ? RP_DISPATCH_SA_RESTART : 0);
 }
 
 static int query_old_action_locked(int sig, struct sigaction *out) {
