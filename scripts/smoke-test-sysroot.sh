@@ -161,6 +161,17 @@ for fname, index in func_names.items():
 PY
 }
 
+# Fails with MESSAGE when WASM has an import that matches PATTERN. A failed inspection fails
+# too, so call this as a plain statement: a condition would turn errexit off.
+refuse_import() { # PATTERN WASM MESSAGE
+  local info
+  info=$(inspect_wasm "$2")
+  if grep -E "$1" <<< "$info" >&2; then
+    echo "FAIL: $3" >&2
+    exit 1
+  fi
+}
+
 readonly repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # grep -q exits at its first match. A command still writing to it then dies of SIGPIPE, and
@@ -168,6 +179,14 @@ readonly repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The pattern also covers a pipe whose grep is on the next line.
 if grep -lPz '(?<!\|)\|[\s\\]*grep( -[A-Za-z]+)* (-[A-Za-z]*q|--quiet)' "$repo_root"/scripts/*.sh; then
   echo "FAIL: a pipe into grep -q can miss a match under pipefail" >&2
+  exit 1
+fi
+
+# errexit ignores a failed inspect_wasm in a here-string, a condition or a local declaration, and
+# a check that expects no match then passes. Only a plain assignment stops the script.
+if grep -nE 'inspect_wasm "\$' "$repo_root"/scripts/*.sh |
+    grep -vE ':[[:digit:]]+: *[[:lower:][:digit:]_]+=\$\(inspect_wasm "[^"]+"\)$' >&2; then
+  echo "FAIL: store inspect_wasm's output with a plain assignment first" >&2
   exit 1
 fi
 
@@ -635,10 +654,8 @@ int main(void) {
 EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -I"$work" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/fifo-stock.c" -o "$work/fifo-stock.wasm"
-if inspect_wasm "$work/fifo-stock.wasm" | grep -E '^IMPORT=runtime_(proc|fs|net)\.'; then
-  echo "FAIL: a stock guest calling mkfifo and mknod imported runtime_*" >&2
-  exit 1
-fi
+refuse_import '^IMPORT=runtime_(proc|fs|net)\.' "$work/fifo-stock.wasm" \
+  "a stock guest calling mkfifo and mknod imported runtime_*"
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/fifo-stock.c" -I"$work" \
   "$libdir/waffle-process.o" -o "$work/fifo-profile.wasm"
@@ -1075,10 +1092,8 @@ EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror -I"$work" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/truncate-stock.c" \
   -o "$work/truncate-stock.wasm"
-if inspect_wasm "$work/truncate-stock.wasm" | grep -E '^IMPORT=runtime_(proc|fs|net)\.'; then
-  echo "FAIL: a stock guest calling truncate imported runtime_*" >&2
-  exit 1
-fi
+refuse_import '^IMPORT=runtime_(proc|fs|net)\.' "$work/truncate-stock.wasm" \
+  "a stock guest calling truncate imported runtime_*"
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -I"$work" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 "$work/truncate-stock.c" \
   "$libdir/waffle-process.o" -o "$work/truncate-profile.wasm"
@@ -1324,10 +1339,8 @@ EOF
   -I "$repo_root/libc-bottom-half/headers/private" \
   -Wl,--max-memory=268435456 "$work/readdir-type.c" -o "$work/readdir-type.wasm"
 # Without the process profile, opendir must still work through Preview 1 alone.
-if inspect_wasm "$work/readdir-type.wasm" | grep -E '^IMPORT=runtime_'; then
-  echo "FAIL: stock opendir imported a Waffle function" >&2
-  exit 1
-fi
+refuse_import '^IMPORT=runtime_' "$work/readdir-type.wasm" \
+  "stock opendir imported a Waffle function"
 if [[ -n "${WASMTIME:-}" ]]; then
   readdir_wasmtime=()
   if [[ "$target" == *-threads ]]; then
@@ -2301,10 +2314,8 @@ fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
   -Wl,--gc-sections -Wl,--max-memory=268435456 -Wl,-Map="$work/sockets-unused.map" \
   "$work/stock.c" "$libdir/waffle-sockets.o" -o "$work/sockets-unused.wasm"
-if grep -q '^IMPORT=runtime_net\.' <<< "$(inspect_wasm "$work/sockets-unused.wasm")"; then
-  echo "FAIL: unused waffle-sockets.o leaked runtime_net imports under --gc-sections" >&2
-  exit 1
-fi
+refuse_import '^IMPORT=runtime_net\.' "$work/sockets-unused.wasm" \
+  "unused waffle-sockets.o leaked runtime_net imports under --gc-sections"
 
 cat > "$work/sockets-used.c" <<'EOF'
 #include <sys/socket.h>
@@ -2537,10 +2548,8 @@ EOF
 "$clang" --target="$target" --sysroot="$sysroot" -O2 \
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/resolver-stock.c" -o "$work/resolver-stock.wasm"
-if inspect_wasm "$work/resolver-stock.wasm" | grep -E '^IMPORT=runtime_(proc|fs|net)\.'; then
-  echo "FAIL: a stock guest calling the netdb stubs imported runtime_*" >&2
-  exit 1
-fi
+refuse_import '^IMPORT=runtime_(proc|fs|net)\.' "$work/resolver-stock.wasm" \
+  "a stock guest calling the netdb stubs imported runtime_*"
 
 # The link maps name every function and data section kept from waffle-sockets.o.
 if grep -F 'waffle-sockets.o:(' "$work/sockets-unused.map" >&2; then
@@ -2625,10 +2634,8 @@ fi
 "$clang" --target="$target" --sysroot="$sysroot" -O2 "${h_errno_flags[@]}" \
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/h-errno.c" -o "$work/h-errno.wasm"
-if grep -q '^IMPORT=runtime_net\.' <<< "$(inspect_wasm "$work/h-errno.wasm")"; then
-  echo "FAIL: a stock herror/h_errno guest imported runtime_net" >&2
-  exit 1
-fi
+refuse_import '^IMPORT=runtime_net\.' "$work/h-errno.wasm" \
+  "a stock herror/h_errno guest imported runtime_net"
 
 if [[ -n "${WASMTIME:-}" ]]; then
   wasmtime_flags=()

@@ -11,7 +11,9 @@ check_open_path() {
   "${cc[@]}" "$repo_root/scripts/open-path-stock.c" -o "$work/open-path-stock.wasm"
   "${cc[@]}" "$repo_root/scripts/open-path-stock.c" "$libdir/waffle-process.o" \
     -o "$work/open-path-profile.wasm"
-  if ! grep -Eq '^IMPORT=runtime_fs\.path_open_mode:' <<< "$(inspect_wasm "$work/open-path-profile.wasm")"; then
+  local info
+  info=$(inspect_wasm "$work/open-path-profile.wasm")
+  if ! grep -Eq '^IMPORT=runtime_fs\.path_open_mode:' <<< "$info"; then
     echo "FAIL: a profile O_PATH open does not import runtime_fs.path_open_mode" >&2
     exit 1
   fi

@@ -38,10 +38,8 @@ check_popen() {
   fi
 
   "${cc[@]}" "$repo_root/scripts/popen-stock.c" -o "$work/popen-stock.wasm"
-  if grep -E '^IMPORT=runtime_proc\.' <<< "$(inspect_wasm "$work/popen-stock.wasm")"; then
-    echo "FAIL: a stock popen and pclose import runtime_proc" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.' "$work/popen-stock.wasm" \
+    "a stock popen and pclose import runtime_proc"
   if [[ -n ${WASMTIME:-} ]]; then
     mkdir "$work/popen-stock-dir"
     if ! "${engine[@]}" --dir "$work/popen-stock-dir::/work" "$work/popen-stock.wasm" \

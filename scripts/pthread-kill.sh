@@ -6,7 +6,7 @@ check_pthread_kill() {
   local src="$repo_root/scripts/pthread-kill.c" process="$libdir/waffle-process.o"
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
             -Wl,--fatal-warnings)
-  local engine=() info
+  local engine=() info link
   local thread_kill='IMPORT=runtime_proc.thread_kill:(i32,i32)->(i32)'
   if [[ $target == *-threads ]]; then
     cc+=(-pthread -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=268435456)
@@ -52,9 +52,10 @@ C
 #include <signal.h>
 int main(void) { return raise(SIGWINCH); }
 C
-  for info in kill-profile raise-profile; do
-    if ! grep -Fxq "$thread_kill" <<< "$(inspect_wasm "$work/$info.wasm")"; then
-      echo "FAIL: the $info link is missing $thread_kill" >&2
+  for link in kill-profile raise-profile; do
+    info=$(inspect_wasm "$work/$link.wasm")
+    if ! grep -Fxq "$thread_kill" <<< "$info"; then
+      echo "FAIL: the $link link is missing $thread_kill" >&2
       exit 1
     fi
   done
@@ -75,10 +76,8 @@ int main(void) {
   return pthread_join(thread, 0);
 }
 C
-  if grep -Fq 'IMPORT=runtime_proc.thread_kill:' <<< "$(inspect_wasm "$work/kill-unused.wasm")"; then
-    echo "FAIL: a program without pthread_kill or raise imported runtime_proc.thread_kill" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.thread_kill:' "$work/kill-unused.wasm" \
+    "a program without pthread_kill or raise imported runtime_proc.thread_kill"
 }
 
 check_pthread_kill

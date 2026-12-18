@@ -70,11 +70,8 @@ EOF
 
   # A stock link gets the libc.a members, which fail with ENOSYS before any side effect.
   "${fork_cc[@]}" -o "$work/pty-fork-stock.wasm"
-  if grep -E '^IMPORT=(runtime_proc\.(fork_|tty_|setsid|waitid)|wafflify\.)' \
-    <<< "$(inspect_wasm "$work/pty-fork-stock.wasm")"; then
-    echo "FAIL: stock forkpty and daemon import a fork, terminal or session call" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=(runtime_proc\.(fork_|tty_|setsid|waitid)|wafflify\.)' "$work/pty-fork-stock.wasm" \
+    "stock forkpty and daemon import a fork, terminal or session call"
   "${cc[@]}" "$repo_root/scripts/pty-stock.c" -o "$work/pty-stock.wasm"
   if [[ -n ${WASMTIME:-} ]]; then
     mkdir "$work/pty-stock-dir"

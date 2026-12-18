@@ -106,7 +106,8 @@ for mode in gc nogc; do
 done
 
 # Confirm threaded links with pthread_create resolve __waffle_tl_atfork strongly.
-if ! grep -Fq 'FUNC=__waffle_tl_atfork:' <<< "$(inspect_wasm "$work/threaded-locks.wasm")"; then
+locks_info=$(inspect_wasm "$work/threaded-locks.wasm")
+if ! grep -Fq 'FUNC=__waffle_tl_atfork:' <<< "$locks_info"; then
   echo "FAIL: threaded-locks.wasm missing strong __waffle_tl_atfork from pthread_exit_core.c" >&2
   exit 1
 fi

@@ -30,10 +30,8 @@ check_scheduling() {
   fi
 
   "${cc[@]}" "$src" -o "$work/scheduling.wasm"
-  if grep '^IMPORT=runtime_' <<< "$(inspect_wasm "$work/scheduling.wasm")" >&2; then
-    echo "FAIL: libc.a alone imported a Waffle function for scheduling" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_' "$work/scheduling.wasm" \
+    "libc.a alone imported a Waffle function for scheduling"
   "${cc[@]}" -DNAMED_PROCESS "$src" -o "$work/scheduling-named.wasm"
   if (( ${#engine[@]} )); then
     for program in scheduling scheduling-named; do
