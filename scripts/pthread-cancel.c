@@ -4,8 +4,9 @@
 // it defines the runtime_proc signal imports libc links with cancellation,
 // the thread_kill hook waffle-process.o provides, and preview 1's fd_read. Its
 // fd_read blocks like a pipe read and behaves as Waffle's restart loop does:
-// a pending signal runs libc's exported dispatcher, a handler without
-// SA_RESTART ends the read with EINTR, and "no handler" keeps waiting.
+// pending signals run libc's exported dispatcher until none is left, the first
+// handler that ran decides whether the read restarts, a cancel that can act
+// ends it with EINTR whatever ran first, and "no handler" keeps waiting.
 //
 // "cancel" checks the points' rules: a pending cancel acts at the entry test
 // without reaching the host, SIGCANCEL interrupts a blocked read, a disabled
@@ -39,6 +40,7 @@
 #define RP_DISPATCH_NONE 0
 #define RP_DISPATCH_RAN 1
 #define RP_DISPATCH_SA_RESTART 2
+#define RP_DISPATCH_NO_RESTART 4
 #define WASI_ERRNO_SUCCESS 0
 #define WASI_ERRNO_INTR 27
 #define WAIT_FOREVER (-1)
@@ -168,9 +170,14 @@ static int32_t deliver(int32_t iovs, int32_t nread) {
 static int32_t read_signaled(int32_t iovs, int32_t nread) {
   if (!__atomic_load_n(&pending, __ATOMIC_SEQ_CST)) return KEEP_WAITING;
   if (mode == READ_COMMIT_FIRST) return deliver(iovs, nread);
-  int32_t result = __waffle_signal_dispatch();
-  if ((result & RP_DISPATCH_RAN) && !(result & RP_DISPATCH_SA_RESTART)) return WASI_ERRNO_INTR;
-  return KEEP_WAITING;
+  int handlers = 0, restart = 0, interrupt = 0;
+  while (__atomic_load_n(&pending, __ATOMIC_SEQ_CST)) {
+    int32_t result = __waffle_signal_dispatch();
+    if (!(result & RP_DISPATCH_RAN)) continue;
+    if (!handlers++) restart = (result & RP_DISPATCH_SA_RESTART) != 0;
+    if (result & RP_DISPATCH_NO_RESTART) interrupt = 1;
+  }
+  return handlers && (interrupt || !restart) ? WASI_ERRNO_INTR : KEEP_WAITING;
 }
 
 // A pipe read that blocks until data arrives or a handler interrupts it.
@@ -277,6 +284,22 @@ static void on_usr1(int sig) {
   (void)sig;
   pthread_cancel(pthread_self());
   handler_marker = __waffle_cancel_requested();
+}
+
+static int nested_result = -1;
+
+// Restarting handler that raises the next signal, which it masks no further.
+static void on_usr1_raise(int sig) {
+  (void)sig;
+  pthread_kill(pthread_self(), SIGUSR2);
+}
+
+// The cancel comes during the second handler, which also claims SIGCANCEL
+// itself, as a checkpoint inside it would: the claim has no effect there.
+static void on_usr2_cancel(int sig) {
+  (void)sig;
+  pthread_cancel(pthread_self());
+  nested_result = __waffle_signal_dispatch();
 }
 
 // A handler with SA_RESTART interrupts the read when it leaves a cancel
@@ -473,6 +496,24 @@ static void handler(void) {
   expect(handler_marker == 0, "a handler ran inside its point's marker");
 }
 
+// The first handler restarts the read, but a cancel that came during the
+// second ends it: the second handler's answer says so, though SIGCANCEL itself
+// was consumed while it ran.
+static void later_handler(void) {
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_handler = on_usr1_raise;
+  action.sa_flags = SA_RESTART;
+  expect(sigaction(SIGUSR1, &action, NULL) == 0, "sigaction");
+  action.sa_handler = on_usr2_cancel;
+  expect(sigaction(SIGUSR2, &action, NULL) == 0, "sigaction");
+  pthread_t thread = start(handler_read);
+  wait_for(&blocked);
+  expect(pthread_kill(thread, SIGUSR1) == 0, "pthread_kill");
+  expect_canceled(thread, "a cancel during a later handler did not interrupt the read");
+  expect(nested_result == RP_DISPATCH_NONE, "SIGCANCEL inside a handler acted");
+}
+
 static void futex_points(void) {
   held = 0;
   pthread_t thread = start(cond_waiter);
@@ -551,6 +592,7 @@ int main(int argc, char **argv) {
   masked();
   committed();
   handler();
+  later_handler();
   futex_points();
   self_and_exited();
   internal_calls();
