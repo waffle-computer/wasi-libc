@@ -12,10 +12,8 @@ check_rlimit() {
   local prlimit='IMPORT=runtime_proc.prlimit:(i32,i32,i32,i32)->(i32)' info count
 
   "${cc[@]}" "$src" -o "$work/rlimit-stock.wasm"
-  if grep -q '^IMPORT=runtime_proc\.' <<< "$(inspect_wasm "$work/rlimit-stock.wasm")"; then
-    echo "FAIL: libc.a alone imported runtime_proc for resource limits" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.' "$work/rlimit-stock.wasm" \
+    "libc.a alone imported runtime_proc for resource limits"
 
   local caller
   for caller in 'struct rlimit l; return getrlimit(RLIMIT_NOFILE, &l);' \
@@ -38,10 +36,8 @@ C
 #include <unistd.h>
 int main(void) { return getpid() < 0; }
 C
-  if grep -Fq 'IMPORT=runtime_proc.prlimit:' <<< "$(inspect_wasm "$work/rlimit-unused.wasm")"; then
-    echo "FAIL: a program without limits or sysconf imported runtime_proc.prlimit" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.prlimit:' "$work/rlimit-unused.wasm" \
+    "a program without limits or sysconf imported runtime_proc.prlimit"
 
   if [[ -n ${WASMTIME:-} ]]; then
     local large_stack=8388608

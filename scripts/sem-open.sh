@@ -7,11 +7,8 @@ check_sem_open() {
 
   # Without the profile nothing new is imported, and sem_open is ENOSYS.
   "${cc[@]}" "$source" -o "$work/sem-plain.wasm"
-  info=$(inspect_wasm "$work/sem-plain.wasm")
-  if grep -E '^IMPORT=runtime_' <<< "$info"; then
-    echo "FAIL: sem_open without waffle-process.o imported from the runtime" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_' "$work/sem-plain.wasm" \
+    "sem_open without waffle-process.o imported from the runtime"
 
   # Unnamed semaphores link no sem_open member and import nothing new.
   "${cc[@]}" -x c - -x none "$profile" -Wl,--why-extract="$work/sem-why" \
@@ -31,11 +28,8 @@ C
     echo "FAIL: unnamed semaphores pulled in named semaphore members" >&2
     exit 1
   fi
-  info=$(inspect_wasm "$work/sem-unnamed.wasm")
-  if grep '^IMPORT=runtime_fs\.sem_' <<< "$info"; then
-    echo "FAIL: unnamed semaphores imported a named semaphore call" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_fs\.sem_' "$work/sem-unnamed.wasm" \
+    "unnamed semaphores imported a named semaphore call"
 
   "${cc[@]}" -x c - -x none "$profile" -o "$work/sem-imports.wasm" <<'C'
 #include <fcntl.h>
@@ -64,11 +58,8 @@ IMPORTS
 #include <semaphore.h>
 int main(void) { return sem_unlink("x"); }
 C
-  info=$(inspect_wasm "$work/sem-unlink.wasm")
-  if grep '^IMPORT=runtime_fs\.sem_' <<< "$info"; then
-    echo "FAIL: sem_unlink imported a named semaphore call" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_fs\.sem_' "$work/sem-unlink.wasm" \
+    "sem_unlink imported a named semaphore call"
 
   "${cc[@]}" -DWITH_PROFILE -I "$repo_root/libc-bottom-half/headers/private" "$source" \
     -Wl,--wrap=__libc_free -o "$work/sem-scripted.wasm"

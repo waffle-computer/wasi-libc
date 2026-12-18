@@ -11,10 +11,8 @@ check_fsinfo() {
   "${compile[@]}" "$src" "$libdir/waffle-process.o" -o "$work/fsinfo-profile.wasm"
   "${compile[@]}" -DRECORD_FSINFO -I"$repo_root/libc-bottom-half/headers/private" "$src" \
     -o "$work/fsinfo-hooks.wasm"
-  if grep -E '^IMPORT=runtime_' <<< "$(inspect_wasm "$work/fsinfo-stock.wasm")"; then
-    echo "FAIL: stock statfs, sysinfo, mount or utmp imported a Waffle function" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_' "$work/fsinfo-stock.wasm" \
+    "stock statfs, sysinfo, mount or utmp imported a Waffle function"
   local profile
   profile=$(inspect_wasm "$work/fsinfo-profile.wasm")
   for signature in 'path_statfs:(i32,i32,i32,i32,i32,i32)->(i32)' 'fd_statfs:(i32,i32,i32)->(i32)' \

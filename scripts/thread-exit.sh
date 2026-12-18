@@ -15,19 +15,15 @@ check_thread_exit() {
 #include <unistd.h>
 int main(void) { return getpid() < 0; }
 C
-    if grep -Fq 'IMPORT=runtime_proc.thread_exit:' <<< "$(inspect_wasm "$work/exit-plain.wasm")"; then
-      echo "FAIL: wasm32-wasip1 imported runtime_proc.thread_exit" >&2
-      exit 1
-    fi
+    refuse_import '^IMPORT=runtime_proc\.thread_exit:' "$work/exit-plain.wasm" \
+      "wasm32-wasip1 imported runtime_proc.thread_exit"
     return
   fi
   cc+=(-pthread -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=268435456)
 
   "${cc[@]}" "$src" -o "$work/exit-stock.wasm"
-  if grep -q '^IMPORT=runtime_proc\.' <<< "$(inspect_wasm "$work/exit-stock.wasm")"; then
-    echo "FAIL: libc.a alone imported runtime_proc for a thread's exit" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.' "$work/exit-stock.wasm" \
+    "libc.a alone imported runtime_proc for a thread's exit"
 
   "${cc[@]}" "$src" "$process" -o "$work/exit-profile.wasm"
   info=$(inspect_wasm "$work/exit-profile.wasm")
@@ -43,10 +39,8 @@ C
 #include <unistd.h>
 int main(void) { return getpid() < 0; }
 C
-  if grep -Fq 'IMPORT=runtime_proc.thread_exit:' <<< "$(inspect_wasm "$work/exit-unused.wasm")"; then
-    echo "FAIL: a program without threads imported runtime_proc.thread_exit" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.thread_exit:' "$work/exit-unused.wasm" \
+    "a program without threads imported runtime_proc.thread_exit"
 
   check_exit_mask_imports
 
