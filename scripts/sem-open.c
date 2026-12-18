@@ -51,11 +51,15 @@ enum {
 #define MAX_IDS 32
 #define NS_PER_S 1000000000LL
 #define LONGEST_NAME 251
+// No run opens a descriptor at or above this number.
+#define FD_LIMIT 64
 
-// The scripted kernel: one count per file, and ids that name a file.
+// The scripted kernel: one count per file, and ids that name a file. An open
+// id holds the file, so its inode number is not reused before the detach.
 static struct {
   ino_t ino;
   int open;
+  int held_fd;
 } ids[MAX_IDS];
 static uint32_t next_id = 1;
 static struct {
@@ -89,6 +93,22 @@ static uint32_t *count_by_id(uint32_t id) {
   return count_of(ids[id].ino);
 }
 
+// Another descriptor of the file. WASI has no dup, so this finds its name.
+static int hold(ino_t ino) {
+  DIR *dir = opendir("/dev/shm");
+  CHECK(dir);
+  int held = -1;
+  struct dirent *entry;
+  while (held < 0 && (entry = readdir(dir))) {
+    struct stat st;
+    if (fstatat(dirfd(dir), entry->d_name, &st, 0) == 0 && st.st_ino == ino)
+      held = openat(dirfd(dir), entry->d_name, O_RDONLY);
+  }
+  closedir(dir);
+  CHECK(held >= 0);
+  return held;
+}
+
 __wasi_errno_t __waffle_sem_attach_hook(__wasi_fd_t fd, uint32_t *id) {
   if (attach_error)
     return attach_error;
@@ -108,6 +128,7 @@ __wasi_errno_t __waffle_sem_attach_hook(__wasi_fd_t fd, uint32_t *id) {
     *count = value;
   ids[next_id].ino = st.st_ino;
   ids[next_id].open = 1;
+  ids[next_id].held_fd = hold(st.st_ino);
   open_ids++;
   *id = next_id++;
   return 0;
@@ -117,6 +138,7 @@ __wasi_errno_t __waffle_sem_detach_hook(uint32_t id) {
   if (!count_by_id(id))
     return EINVAL;
   ids[id].open = 0;
+  CHECK(close(ids[id].held_fd) == 0);
   open_ids--;
   return 0;
 }
@@ -181,6 +203,14 @@ static int entries(void) {
   return found;
 }
 
+static int open_fds(void) {
+  int found = 0;
+  struct stat st;
+  for (int fd = 0; fd < FD_LIMIT; fd++)
+    found += fstat(fd, &st) == 0;
+  return found;
+}
+
 static void check_names(void) {
   char name[LONGEST_NAME + 3];
   name[0] = '/';
@@ -207,16 +237,13 @@ static void check_names(void) {
 }
 
 static void check_open_close(void) {
-  int before = open("/dev/shm", O_RDONLY | O_DIRECTORY);
-  CHECK(before >= 0 && close(before) == 0);
-
+  int fds = open_fds();
   sem_t *sem = sem_open("/alpha", O_CREAT, 0600, 3);
   CHECK(sem != SEM_FAILED);
   CHECK(access("/dev/shm/sem.alpha", F_OK) == 0);
   CHECK(entries() == 1);
-  // No descriptor stays open.
-  int after = open("/dev/shm", O_RDONLY | O_DIRECTORY);
-  CHECK(after == before && close(after) == 0);
+  // The only descriptor left open is the one the scripted kernel holds.
+  CHECK(open_fds() == fds + 1);
   CHECK(value_of(sem) == 3);
   CHECK(sem_trywait(sem) == 0 && value_of(sem) == 2);
   CHECK(sem_post(sem) == 0 && value_of(sem) == 3);
