@@ -15,10 +15,8 @@ for variant in stock hooks; do
       "$repo_root/scripts/chdir-ownership.c" -o "$work/chdir-race-$variant.wasm"
   fi
 done
-if inspect_wasm "$work/chdir-stock.wasm" | grep -E '^IMPORT=runtime_'; then
-  echo "FAIL: a stock chdir guest imported a Waffle function" >&2
-  exit 1
-fi
+refuse_import '^IMPORT=runtime_' "$work/chdir-stock.wasm" \
+  "a stock chdir guest imported a Waffle function"
 run_chdir_guest() {
   local engine=$1 guest=$2 layout=$3 phase=$4
   shift 4

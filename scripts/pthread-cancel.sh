@@ -114,8 +114,8 @@ C
 #include <pthread.h>
 int main(void) { return pthread_cancel(pthread_self()); }
 C
-  if ! grep -Fxq 'IMPORT=runtime_proc.thread_kill:(i32,i32)->(i32)' \
-      <<< "$(inspect_wasm "$work/cancel-profile.wasm")"; then
+  info=$(inspect_wasm "$work/cancel-profile.wasm")
+  if ! grep -Fxq 'IMPORT=runtime_proc.thread_kill:(i32,i32)->(i32)' <<< "$info"; then
     echo "FAIL: the profile link of pthread_cancel is missing runtime_proc.thread_kill" >&2
     exit 1
   fi

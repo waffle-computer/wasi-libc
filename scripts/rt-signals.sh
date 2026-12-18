@@ -7,10 +7,8 @@ check_rt_signals() {
   local compile=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror)
   local cc=("${compile[@]}" -Wl,--fatal-warnings)
   "${cc[@]}" "$repo_root/scripts/rt-signals.c" -o "$work/rt-signals.wasm"
-  if grep -q '^IMPORT=runtime_proc\.' <<< "$(inspect_wasm "$work/rt-signals.wasm")"; then
-    echo "FAIL: SIGRTMIN, SIGRTMAX or syscall imported runtime_proc" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.' "$work/rt-signals.wasm" \
+    "SIGRTMIN, SIGRTMAX or syscall imported runtime_proc"
   if [[ -n ${WASMTIME:-} ]]; then
     local engine=("$WASMTIME" run)
     if [[ $target == *-threads ]]; then engine+=(-W threads=y,shared-memory=y); fi
@@ -40,8 +38,9 @@ int main(void) {
   return sigqueue(INIT_PID, SIGRTMIN, value);
 }
 C
-  local queue_imports
-  queue_imports=$(inspect_wasm "$work/sigqueue.wasm" | grep '^IMPORT=runtime_proc\.' || true)
+  local info queue_imports
+  info=$(inspect_wasm "$work/sigqueue.wasm")
+  queue_imports=$(grep '^IMPORT=runtime_proc\.' <<< "$info" || true)
   if ! grep -Fxq 'IMPORT=runtime_proc.sigqueue:(i32,i32,i32)->(i32)' <<< "$queue_imports" ||
       grep -Eq '^IMPORT=runtime_proc\.(claim_signal|kill|sigtimedwait):' <<< "$queue_imports"; then
     echo "FAIL: sigqueue imports:" >&2

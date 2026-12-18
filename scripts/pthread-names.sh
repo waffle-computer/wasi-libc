@@ -43,10 +43,8 @@ int main(void) {
 }
 EOF
   "${cc[@]}" -Wl,--export-memory "$work/names-stock.c" -o "$work/names-stock.wasm"
-  if grep -Eq '^IMPORT=runtime_(proc|fs)\.' <<< "$(inspect_wasm "$work/names-stock.wasm")"; then
-    echo "FAIL: stock pthread names imported a Waffle function" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_(proc|fs)\.' "$work/names-stock.wasm" \
+    "stock pthread names imported a Waffle function"
   if [[ -n ${WASMTIME_THREADS:-} ]]; then
     diff -u <(echo 'stock names unavailable') \
       <(timeout 120 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \

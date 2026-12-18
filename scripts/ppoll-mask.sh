@@ -25,10 +25,8 @@ check_ppoll_mask() {
     -o "$work/ppoll-mask.wasm"
   "${cc[@]}" "$record_wait" "$repo_root/scripts/ppoll-mask-stock.c" \
     -o "$work/ppoll-mask-stock.wasm"
-  if grep -E '^IMPORT=runtime_proc\.' <<< "$(inspect_wasm "$work/ppoll-mask-stock.wasm")"; then
-    echo "FAIL: a stock ppoll and pselect import runtime_proc" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.' "$work/ppoll-mask-stock.wasm" \
+    "a stock ppoll and pselect import runtime_proc"
   if [[ -n ${WASMTIME:-} ]]; then
     diff -u <(echo 'ppoll mask ok') <("${engine[@]}" "$work/ppoll-mask.wasm")
     diff -u <(echo 'ppoll mask stock ok') <("${engine[@]}" "$work/ppoll-mask-stock.wasm")
@@ -49,10 +47,8 @@ int main(void) {
   return poll(0, 0, 0) || select(0, 0, 0, 0, &zero);
 }
 C
-  if grep -Fq 'IMPORT=runtime_proc.ppoll:' <<< "$(inspect_wasm "$work/ppoll-unmasked.wasm")"; then
-    echo "FAIL: poll and select import runtime_proc.ppoll" >&2
-    exit 1
-  fi
+  refuse_import '^IMPORT=runtime_proc\.ppoll:' "$work/ppoll-unmasked.wasm" \
+    "poll and select import runtime_proc.ppoll"
 }
 
 check_ppoll_mask
