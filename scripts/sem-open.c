@@ -57,6 +57,8 @@ enum {
 #define MAX_IDS 32
 #define NS_PER_S 1000000000LL
 #define LONGEST_NAME 251
+// More than sem_open and the calls under it use.
+#define DIRTY_STACK_BYTES 16384
 // No run opens a descriptor at or above this number.
 #define FD_LIMIT 64
 
@@ -242,8 +244,17 @@ static void check_names(void) {
   CHECK(entries() == 0);
 }
 
+// Leaves nonzero bytes where the next call's locals go, so that any it writes
+// to a file without setting them show.
+__attribute__((__noinline__)) static void dirty_stack(void) {
+  volatile unsigned char used[DIRTY_STACK_BYTES];
+  for (size_t i = 0; i < sizeof used; ++i)
+    used[i] = 0xff;
+}
+
 static void check_open_close(void) {
   int fds = open_fds();
+  dirty_stack();
   sem_t *sem = sem_open("/alpha", O_CREAT, 0600, 3);
   CHECK(sem != SEM_FAILED);
   CHECK(access("/dev/shm/sem.alpha", F_OK) == 0);

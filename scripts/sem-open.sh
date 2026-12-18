@@ -64,7 +64,8 @@ IMPORTS
 #include <semaphore.h>
 int main(void) { return sem_unlink("x"); }
 C
-  if grep '^IMPORT=runtime_fs\.sem_' <<< "$(inspect_wasm "$work/sem-unlink.wasm")"; then
+  info=$(inspect_wasm "$work/sem-unlink.wasm")
+  if grep '^IMPORT=runtime_fs\.sem_' <<< "$info"; then
     echo "FAIL: sem_unlink imported a named semaphore call" >&2
     exit 1
   fi
