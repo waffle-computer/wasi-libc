@@ -1,9 +1,15 @@
 #include <semaphore.h>
 #include <limits.h>
 #include "pthread_impl.h"
+#if defined(__wasip1__) && !defined(__wasilibc_unmodified_upstream)
+#include "waffle_sem_named.h"
+#endif
 
 int sem_post(sem_t *sem)
 {
+#if defined(__wasip1__) && !defined(__wasilibc_unmodified_upstream)
+	if (__sem_is_named(sem)) return __sem_named_post(sem);
+#endif
 	int val, new, waiters, priv = sem->__val[2];
 	do {
 		val = sem->__val[0];

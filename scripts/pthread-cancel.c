@@ -129,11 +129,15 @@ int __waffle_runtime_claim_signal(void *info) {
   }
 }
 
+static void post_signal(int sig) {
+  __atomic_or_fetch(&pending, UINT64_C(1) << (sig - 1), __ATOMIC_SEQ_CST);
+}
+
 #ifndef CANCEL_WITHOUT_THREAD_KILL
 int __waffle_thread_kill_hook(int local, int sig) {
   (void)local;
   if (sig == SIGCANCEL_NUMBER) ++sends;
-  if (sig) __atomic_or_fetch(&pending, UINT64_C(1) << (sig - 1), __ATOMIC_SEQ_CST);
+  if (sig) post_signal(sig);
   bump();
   return 0;
 }
@@ -287,6 +291,7 @@ static void on_usr1(int sig) {
 }
 
 static int nested_result = -1;
+static int nested_left;
 
 // Restarting handler that raises the next signal, which it masks no further.
 static void on_usr1_raise(int sig) {
@@ -296,10 +301,29 @@ static void on_usr1_raise(int sig) {
 
 // The cancel comes during the second handler, which also claims SIGCANCEL
 // itself, as a checkpoint inside it would: the claim has no effect there.
+// Canceling yourself sends no signal, so the handler posts it.
 static void on_usr2_cancel(int sig) {
   (void)sig;
   pthread_cancel(pthread_self());
+  post_signal(SIGCANCEL_NUMBER);
   nested_result = __waffle_signal_dispatch();
+  nested_left = __atomic_load_n(&pending, __ATOMIC_SEQ_CST) != 0;
+}
+
+static int cancel_answer;
+
+// SIGCANCEL claimed inside a point with a request pending, as when the cancel
+// comes after the last handler returned.
+static void *answering(void *arg) {
+  (void)arg;
+  expect(pthread_cancel(pthread_self()) == 0, "self-cancel");
+  post_signal(SIGCANCEL_NUMBER);
+  int outer = __waffle_cancel_mark(1);
+  cancel_answer = __waffle_signal_dispatch();
+  __waffle_cancel_mark(outer);
+  pthread_testcancel();
+  fail("pthread_testcancel did not act after SIGCANCEL's answer");
+  return NULL;
 }
 
 // A handler with SA_RESTART interrupts the read when it leaves a cancel
@@ -512,6 +536,13 @@ static void later_handler(void) {
   expect(pthread_kill(thread, SIGUSR1) == 0, "pthread_kill");
   expect_canceled(thread, "a cancel during a later handler did not interrupt the read");
   expect(nested_result == RP_DISPATCH_NONE, "SIGCANCEL inside a handler acted");
+  expect(!nested_left, "the handler did not claim SIGCANCEL");
+}
+
+static void own_answer(void) {
+  expect_canceled(start(answering), "a request left after SIGCANCEL's answer did not act");
+  expect(cancel_answer == (RP_DISPATCH_RAN | RP_DISPATCH_NO_RESTART),
+         "SIGCANCEL's own answer let an earlier handler restart the call");
 }
 
 static void futex_points(void) {
@@ -593,6 +624,7 @@ int main(int argc, char **argv) {
   committed();
   handler();
   later_handler();
+  own_answer();
   futex_points();
   self_and_exited();
   internal_calls();

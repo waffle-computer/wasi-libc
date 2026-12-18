@@ -569,6 +569,9 @@ if (WASI STREQUAL "p1")
   # Its own member, so a program that defines memalign itself still links.
   list(APPEND top_half_sources musl/src/malloc/memalign.c)
 
+  # Named semaphores are files in /dev/shm that the filesystem kernel counts.
+  list(APPEND top_half_sources musl/src/thread/common/sem_unlink.c)
+
   # Named shared memory uses ordinary open/unlink in /dev/shm.
   list(APPEND top_half_sources musl/src/mman/shm_open.c)
   set_source_files_properties(musl/src/mman/shm_open.c PROPERTIES
@@ -703,7 +706,8 @@ else()
 endif()
 
 # These musl callers share the profile hooks, reserved signals, signal marks of futex waits,
-# cancellation hooks and calls without cancellation declared by the bottom half.
+# cancellation hooks and calls without cancellation declared by the bottom half. The named
+# semaphores reach the profile's semaphore hooks.
 set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
   musl/src/network/res_msend.c
   musl/src/stdio/__fopen_rb_ca.c
@@ -715,6 +719,8 @@ set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
   musl/src/stdio/popen.c
   musl/src/stdio/tmpfile.c
   musl/src/thread/common/pthread_cancel.c
+  musl/src/thread/common/sem_open.c
+  musl/src/thread/common/sem_unlink.c
   musl/src/thread/wasi-threads/__wasilibc_busywait.c
   musl/src/thread/wasi-threads/futex.c
   musl/src/thread/wasi-threads/pthread_kill.c

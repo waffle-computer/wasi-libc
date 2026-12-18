@@ -86,7 +86,6 @@ res_querydomain waffle-sockets.o
 res_search waffle-sockets.o
 res_send waffle-sockets.o
 secure_getenv -
-sem_unlink -
 sendmmsg -
 setjmp -
 setpgid waffle-process.o
