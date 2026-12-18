@@ -1,3 +1,306 @@
+#if defined(__wasip1__) && !defined(__wasilibc_unmodified_upstream)
+/* Waffle: the filesystem kernel counts on the file (waffle_sem_named.h), so
+ * sem_open attaches the file instead of mapping it. The steps are musl's:
+ * open the file, or create a temporary one and link it to the name. The node
+ * is allocated and the file attached before the link, so running out of
+ * memory or ids leaves no name behind. */
+#include <semaphore.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <wasi/waffle_cancel.h>
+#include <wasi/waffle_posix.h>
+#include "lock.h"
+#include "waffle_sem_named.h"
+
+#define malloc __libc_malloc
+#define free __libc_free
+
+/* One named semaphore of this process, by file. sem is what sem_open returns,
+ * once for every reference. */
+struct named {
+	sem_t sem;
+	dev_t dev;
+	ino_t ino;
+	int refs;
+	struct named *next;
+};
+
+static struct named *head;
+/* Guards head and every node's refs. Nothing is allocated and the kernel is
+ * not called under it. fork takes it (waffle-continuation-fork.c), so the
+ * child's list is whole. */
+#ifdef __wasm_atomics__
+DECLARE_WEAK_LOCK(__waffle_sem_lock, hidden);
+#define lock __waffle_sem_lock
+#else
+DECLARE_WEAK_LOCK(lock, static);
+#endif
+
+#define FLAGS (O_RDWR|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
+#define TEMP_TEMPLATE SEM_NAMED_DIR SEM_NAMED_PREFIX "XXXXXX"
+#define TEMP_NAME_AT (sizeof TEMP_TEMPLATE - sizeof "XXXXXX")
+/* create's answer when the name was taken first and an open may find it */
+#define RETRY_OPEN 1
+#define NS_PER_S 1000000000
+
+static uint32_t id_of(const sem_t *sem)
+{
+	return sem->__val[SEM_NAMED_ID];
+}
+
+static int fail(int error)
+{
+	errno = error;
+	return -1;
+}
+
+/* Called with the lock held. */
+static struct named *find(dev_t dev, ino_t ino)
+{
+	struct named *n = head;
+	while (n && (n->dev != dev || n->ino != ino)) n = n->next;
+	return n;
+}
+
+/* Called with the lock held: one more reference to n, or 0 and EMFILE. */
+static struct named *share(struct named *n)
+{
+	if (n->refs == INT_MAX) {
+		errno = EMFILE;
+		return 0;
+	}
+	n->refs++;
+	return n;
+}
+
+/* Keeps the attached semaphore `id` of the file st describes. When another
+ * thread kept the same file first, `id` is closed and that node shared. */
+static struct named *keep(uint32_t id, const struct stat *st, struct named *fresh)
+{
+	WEAK_LOCK(lock);
+	struct named *n = find(st->st_dev, st->st_ino);
+	if (n) {
+		n = share(n);
+		WEAK_UNLOCK(lock);
+		__waffle_sem_detach_hook(id);
+		return n;
+	}
+	memset(&fresh->sem, 0, sizeof fresh->sem);
+	fresh->sem.__val[2] = SEM_NAMED_MARK;
+	fresh->sem.__val[SEM_NAMED_ID] = id;
+	fresh->dev = st->st_dev;
+	fresh->ino = st->st_ino;
+	fresh->refs = 1;
+	fresh->next = head;
+	head = fresh;
+	WEAK_UNLOCK(lock);
+	return fresh;
+}
+
+/* The semaphore of the file fd names. Closes fd. */
+static struct named *adopt(int fd, struct named *fresh)
+{
+	struct stat st;
+	if (fstat(fd, &st)) {
+		close(fd);
+		return 0;
+	}
+	WEAK_LOCK(lock);
+	struct named *n = find(st.st_dev, st.st_ino);
+	if (n) n = share(n);
+	WEAK_UNLOCK(lock);
+	if (n) {
+		close(fd);
+		return n;
+	}
+	uint32_t id;
+	int error = __waffle_sem_attach_hook(fd, &id);
+	close(fd);
+	if (error) {
+		errno = error;
+		return 0;
+	}
+	return keep(id, &st, fresh);
+}
+
+/* Writes a semaphore holding value into the new file fd names, and its
+ * identity into st. Returns 0 or an errno. */
+static int fill(int fd, unsigned value, struct stat *st)
+{
+	sem_t initial;
+	sem_init(&initial, 1, value);
+	ssize_t written = write(fd, &initial, sizeof initial);
+	if (written < 0 || fstat(fd, st)) return errno;
+	/* A short write to a regular file means the filesystem is full. */
+	return written == sizeof initial ? 0 : ENOSPC;
+}
+
+/* Creates the semaphore under `path`: 0 with *out set, RETRY_OPEN when the
+ * name exists and exclusive is 0, or -1 with errno. */
+static int create(const char *path, int exclusive, mode_t mode, unsigned value,
+                  struct named *fresh, struct named **out)
+{
+	char temp[] = TEMP_TEMPLATE;
+	int fd;
+	do {
+		if (!__randname(temp + TEMP_NAME_AT)) return -1;
+		fd = open(temp, O_CREAT|O_EXCL|FLAGS, mode);
+	} while (fd < 0 && errno == EEXIST);
+	if (fd < 0) return -1;
+
+	struct stat st;
+	uint32_t id;
+	int error = fill(fd, value, &st);
+	if (!error) error = __waffle_sem_attach_hook(fd, &id);
+	close(fd);
+	if (error) {
+		unlink(temp);
+		return fail(error);
+	}
+	error = link(temp, path) ? errno : 0;
+	unlink(temp);
+	if (!error) {
+		*out = keep(id, &st, fresh);
+		return *out ? 0 : -1;
+	}
+	__waffle_sem_detach_hook(id);
+	if (error == EEXIST && !exclusive) return RETRY_OPEN;
+	return fail(error);
+}
+
+static struct named *open_named(const char *path, int flags, mode_t mode, unsigned value,
+                                struct named *fresh)
+{
+	int exclusive = (flags & (O_CREAT|O_EXCL)) == (O_CREAT|O_EXCL);
+	for (;;) {
+		if (!exclusive) {
+			int fd = open(path, FLAGS);
+			if (fd >= 0) return adopt(fd, fresh);
+			if (errno != ENOENT || !(flags & O_CREAT)) return 0;
+		}
+		/* As on Linux, only a semaphore being created checks the value. */
+		if (value > SEM_VALUE_MAX) {
+			errno = EINVAL;
+			return 0;
+		}
+		struct named *n;
+		int done = create(path, exclusive, mode, value, fresh, &n);
+		if (done != RETRY_OPEN) return done ? 0 : n;
+	}
+}
+
+sem_t *sem_open(const char *name, int flags, ...)
+{
+	if (!__waffle_sem_attach_hook) {
+		errno = ENOSYS;
+		return SEM_FAILED;
+	}
+	char path[SEM_NAMED_PATH_MAX];
+	int error = __sem_named_path(name, path);
+	if (error) {
+		errno = error;
+		return SEM_FAILED;
+	}
+	mode_t mode = 0;
+	unsigned value = 0;
+	if (flags & O_CREAT) {
+		va_list ap;
+		va_start(ap, flags);
+		mode = va_arg(ap, mode_t);
+		value = va_arg(ap, unsigned);
+		va_end(ap);
+	}
+	struct named *fresh = malloc(sizeof *fresh);
+	if (!fresh) return SEM_FAILED;
+
+	int cs;
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cs);
+	struct named *n = open_named(path, flags, mode, value, fresh);
+	pthread_setcancelstate(cs, 0);
+	if (n != fresh) free(fresh);
+	return n ? &n->sem : SEM_FAILED;
+}
+
+int sem_close(sem_t *sem)
+{
+	WEAK_LOCK(lock);
+	struct named **at = &head;
+	while (*at && &(*at)->sem != sem) at = &(*at)->next;
+	struct named *n = *at;
+	if (!n) {
+		WEAK_UNLOCK(lock);
+		return fail(EINVAL);
+	}
+	if (--n->refs) {
+		WEAK_UNLOCK(lock);
+		return 0;
+	}
+	*at = n->next;
+	WEAK_UNLOCK(lock);
+	__waffle_sem_detach_hook(id_of(sem));
+	/* Memory that held a named semaphore must not look like one. */
+	n->sem.__val[2] = 0;
+	free(n);
+	return 0;
+}
+
+static int result(int error)
+{
+	return error ? fail(error) : 0;
+}
+
+int __sem_named_post(sem_t *sem)
+{
+	return result(__waffle_sem_post_hook(id_of(sem)));
+}
+
+int __sem_named_trywait(sem_t *sem)
+{
+	return result(__waffle_sem_wait_hook(id_of(sem), __WAFFLE_SEM_WAIT_TRY, 0));
+}
+
+/* at in nanoseconds. A time before 1970 becomes 0, which has passed too, and
+ * one past the range becomes the last that fits, which never comes either. */
+static int64_t deadline_ns(const struct timespec *at)
+{
+	if (at->tv_sec < 0) return 0;
+	if (at->tv_sec > (INT64_MAX - at->tv_nsec) / NS_PER_S) return INT64_MAX;
+	return at->tv_sec * NS_PER_S + at->tv_nsec;
+}
+
+int __sem_named_timedwait(sem_t *restrict sem, const struct timespec *restrict at)
+{
+	uint32_t id = id_of(sem);
+	/* As musl: a bad time is EINVAL only when the call would wait. */
+	if (at && (at->tv_nsec < 0 || at->tv_nsec >= NS_PER_S)) {
+		__wasi_errno_t error = __waffle_sem_wait_hook(id, __WAFFLE_SEM_WAIT_TRY, 0);
+		return result(error == EAGAIN ? EINVAL : error);
+	}
+	uint32_t mode = at ? __WAFFLE_SEM_WAIT_UNTIL : __WAFFLE_SEM_WAIT_BLOCK;
+	int64_t deadline = at ? deadline_ns(at) : 0;
+	/* A cancellation point with read's window (wasi/waffle_cancel.h). */
+	int outer = __waffle_cancel_point_enter();
+	__wasi_errno_t error = WAFFLE_CANCEL_WINDOW(EINTR, __waffle_sem_wait_hook(id, mode, deadline));
+	return result(__waffle_cancel_point_leave(outer, error));
+}
+
+int __sem_named_getvalue(sem_t *restrict sem, int *restrict valp)
+{
+	uint32_t value;
+	__wasi_errno_t error = __waffle_sem_getvalue_hook(id_of(sem), &value);
+	if (error) return fail(error);
+	*valp = value;
+	return 0;
+}
+#else
 #include <semaphore.h>
 #ifdef __wasilibc_unmodified_upstream
 #include <sys/mman.h>
@@ -190,3 +493,4 @@ int sem_close(sem_t *sem)
         return ENOTSUP;
 #endif
 }
+#endif

@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <locale.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -37,6 +38,7 @@ extern hidden volatile int __waffle_tz_lock;
 extern volatile int __wasilibc_cwd_lock;
 extern hidden volatile int __waffle_preopens_lock;
 extern hidden volatile int __waffle_mman_lock;
+extern hidden volatile int __waffle_sem_lock;
 
 enum event_kind {
   EV_PREPARE = 1,
@@ -55,6 +57,7 @@ enum event_kind {
   EV_L_CWD,
   EV_L_PREOPENS,
   EV_L_MMAN,
+  EV_L_SEM,
   EV_L_SIGNAL,
   EV_L_KEY,
   EV_L_KILLLOCK,
@@ -68,6 +71,7 @@ enum event_kind {
   EV_U_KILLLOCK,
   EV_U_KEY,
   EV_U_SIGNAL,
+  EV_U_SEM,
   EV_U_MMAN,
   EV_U_PREOPENS,
   EV_U_CWD,
@@ -134,6 +138,7 @@ static int word_event(volatile int *l, int unlock) {
   if (l == &__wasilibc_cwd_lock) return unlock ? EV_U_CWD : EV_L_CWD;
   if (l == &__waffle_preopens_lock) return unlock ? EV_U_PREOPENS : EV_L_PREOPENS;
   if (l == &__waffle_mman_lock) return unlock ? EV_U_MMAN : EV_L_MMAN;
+  if (l == &__waffle_sem_lock) return unlock ? EV_U_SEM : EV_L_SEM;
   if (l == &__pthread_self()->killlock) return unlock ? EV_U_KILLLOCK : EV_L_KILLLOCK;
   return 0;
 }
@@ -292,6 +297,7 @@ static void assert_all_words_zero(void) {
   require(__wasilibc_cwd_lock == 0);
   require(__waffle_preopens_lock == 0);
   require(__waffle_mman_lock == 0);
+  require(__waffle_sem_lock == 0);
   require(__pthread_self()->killlock == 0);
   require(__thread_list_lock == 0);
 }
@@ -341,6 +347,7 @@ int32_t __waffle_rp_fork_resume(void) {
     __wasilibc_cwd_lock = INT_MIN + 3;
     __waffle_preopens_lock = INT_MIN + 3;
     __waffle_mman_lock = INT_MIN + 3;
+    __waffle_sem_lock = INT_MIN + 3;
     __pthread_self()->killlock = INT_MIN + 3;
   }
   return resume_rc;
@@ -408,6 +415,8 @@ int main(void) {
   void *mapped = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   require(mapped != MAP_FAILED);
   memset(mapped, 0x5a, 64);
+  sem_t unopened;
+  require(sem_close(&unopened) == -1 && errno == EINVAL);
 
   // 1. Preopens cold across fork (before any path resolution).
   __wasilibc_reset_preopens();
@@ -439,10 +448,10 @@ int main(void) {
   static const int want_parent[] = {
       EV_PREPARE, EV_DEFER_ENTER,
       EV_L_FORK, EV_L_PTC, EV_L_OFL, EV_L_SYSLOG, EV_L_LOCALE, EV_L_ATEXIT,
-      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
+      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN, EV_L_SEM,
       EV_L_SIGNAL, EV_L_KEY, EV_L_KILLLOCK, EV_L_TL, EV_L_MALLOC,
       EV_RESERVE, EV_SUSPEND, EV_RESUME,
-      EV_U_MALLOC, EV_U_TL, EV_U_KILLLOCK, EV_U_KEY, EV_U_SIGNAL, EV_U_MMAN,
+      EV_U_MALLOC, EV_U_TL, EV_U_KILLLOCK, EV_U_KEY, EV_U_SIGNAL, EV_U_SEM, EV_U_MMAN,
       EV_U_PREOPENS, EV_U_CWD, EV_U_TZ, EV_U_RANDOM, EV_U_AT_QUICK_EXIT, EV_U_ATEXIT,
       EV_U_LOCALE, EV_U_SYSLOG, EV_U_OFL, EV_U_PTC, EV_U_FORK,
       EV_DEFER_EXIT, EV_PARENT_CB,
@@ -460,10 +469,10 @@ int main(void) {
   static const int want_refused[] = {
       EV_PREPARE, EV_DEFER_ENTER,
       EV_L_FORK, EV_L_PTC, EV_L_OFL, EV_L_SYSLOG, EV_L_LOCALE, EV_L_ATEXIT,
-      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
+      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN, EV_L_SEM,
       EV_L_SIGNAL, EV_L_KEY, EV_L_KILLLOCK, EV_L_TL, EV_L_MALLOC,
       EV_RESERVE,
-      EV_U_MALLOC, EV_U_TL, EV_U_KILLLOCK, EV_U_KEY, EV_U_SIGNAL, EV_U_MMAN,
+      EV_U_MALLOC, EV_U_TL, EV_U_KILLLOCK, EV_U_KEY, EV_U_SIGNAL, EV_U_SEM, EV_U_MMAN,
       EV_U_PREOPENS, EV_U_CWD, EV_U_TZ, EV_U_RANDOM, EV_U_AT_QUICK_EXIT, EV_U_ATEXIT,
       EV_U_LOCALE, EV_U_SYSLOG, EV_U_OFL, EV_U_PTC, EV_U_FORK,
       EV_DEFER_EXIT, EV_PARENT_CB,
@@ -549,7 +558,7 @@ int main(void) {
   static const int want_child[] = {
       EV_PREPARE, EV_DEFER_ENTER,
       EV_L_FORK, EV_L_PTC, EV_L_OFL, EV_L_SYSLOG, EV_L_LOCALE, EV_L_ATEXIT,
-      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN,
+      EV_L_AT_QUICK_EXIT, EV_L_RANDOM, EV_L_TZ, EV_L_CWD, EV_L_PREOPENS, EV_L_MMAN, EV_L_SEM,
       EV_L_SIGNAL, EV_L_KEY, EV_L_KILLLOCK, EV_L_TL, EV_L_MALLOC,
       EV_RESERVE, EV_SUSPEND, EV_RESUME,
       EV_R_MALLOC, EV_R_TL, EV_R_KEY, EV_R_SIGNAL, EV_R_PTC, EV_R_FORK,

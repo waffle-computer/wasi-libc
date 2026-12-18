@@ -111,6 +111,21 @@ __waffle_runtime_fs_mmap_shared_detach(uint32_t id);
 __attribute__((import_module("runtime_fs"), import_name("sync"))) extern uint32_t
 __waffle_runtime_fs_sync(void);
 
+__attribute__((import_module("runtime_fs"), import_name("sem_attach"))) extern uint32_t
+__waffle_runtime_fs_sem_attach(uint32_t fd, uint32_t *id);
+
+__attribute__((import_module("runtime_fs"), import_name("sem_detach"))) extern uint32_t
+__waffle_runtime_fs_sem_detach(uint32_t id);
+
+__attribute__((import_module("runtime_fs"), import_name("sem_wait"))) extern uint32_t
+__waffle_runtime_fs_sem_wait(uint32_t id, uint32_t mode, int64_t deadline_ns);
+
+__attribute__((import_module("runtime_fs"), import_name("sem_post"))) extern uint32_t
+__waffle_runtime_fs_sem_post(uint32_t id);
+
+__attribute__((import_module("runtime_fs"), import_name("sem_getvalue"))) extern uint32_t
+__waffle_runtime_fs_sem_getvalue(uint32_t id, uint32_t *value);
+
 _Static_assert(sizeof(__waffle_filestat_ext_t) == 96, "runtime_fs extended filestat is 96 bytes");
 
 // The host's statfs record is musl's wasm32 struct statfs.
@@ -253,6 +268,26 @@ __wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id) {
 
 __wasi_errno_t __waffle_sync_hook(void) {
   return (__wasi_errno_t)__waffle_runtime_fs_sync();
+}
+
+__wasi_errno_t __waffle_sem_attach_hook(__wasi_fd_t fd, uint32_t *id) {
+  return (__wasi_errno_t)__waffle_runtime_fs_sem_attach(fd, id);
+}
+
+__wasi_errno_t __waffle_sem_detach_hook(uint32_t id) {
+  return (__wasi_errno_t)__waffle_runtime_fs_sem_detach(id);
+}
+
+__wasi_errno_t __waffle_sem_wait_hook(uint32_t id, uint32_t mode, int64_t deadline_ns) {
+  return (__wasi_errno_t)__waffle_runtime_fs_sem_wait(id, mode, deadline_ns);
+}
+
+__wasi_errno_t __waffle_sem_post_hook(uint32_t id) {
+  return (__wasi_errno_t)__waffle_runtime_fs_sem_post(id);
+}
+
+__wasi_errno_t __waffle_sem_getvalue_hook(uint32_t id, uint32_t *value) {
+  return (__wasi_errno_t)__waffle_runtime_fs_sem_getvalue(id, value);
 }
 
 // Keep the signal dependency after the filesystem imports. Pulling pause's

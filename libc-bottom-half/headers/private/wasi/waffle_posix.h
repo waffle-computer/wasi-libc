@@ -93,6 +93,24 @@ __waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_t length,
                                  uint64_t offset, uint32_t *id);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id);
 
+// Named semaphores over runtime_fs's counting imports. Without these hooks,
+// sem_open and sem_unlink fail with ENOSYS.
+enum {
+  __WAFFLE_SEM_WAIT_TRY = 0,
+  __WAFFLE_SEM_WAIT_BLOCK = 1,
+  __WAFFLE_SEM_WAIT_UNTIL = 2,
+};
+__WAFFLE_HOOK extern __wasi_errno_t __waffle_sem_attach_hook(__wasi_fd_t fd,
+                                                             uint32_t *id);
+__WAFFLE_HOOK extern __wasi_errno_t __waffle_sem_detach_hook(uint32_t id);
+// mode is a __WAFFLE_SEM_WAIT_* value; deadline_ns is on CLOCK_REALTIME and
+// only __WAFFLE_SEM_WAIT_UNTIL reads it.
+__WAFFLE_HOOK extern __wasi_errno_t
+__waffle_sem_wait_hook(uint32_t id, uint32_t mode, int64_t deadline_ns);
+__WAFFLE_HOOK extern __wasi_errno_t __waffle_sem_post_hook(uint32_t id);
+__WAFFLE_HOOK extern __wasi_errno_t __waffle_sem_getvalue_hook(uint32_t id,
+                                                               uint32_t *value);
+
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_umask_hook(uint32_t mask, uint32_t *previous);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_nprocessors_hook(uint32_t *count);

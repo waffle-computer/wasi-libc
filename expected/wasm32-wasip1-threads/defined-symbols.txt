@@ -269,7 +269,11 @@ __rsqrt_tab
 __secs_to_tm
 __secs_to_zone
 __seed48
-__sem_open_lockptr
+__sem_named_getvalue
+__sem_named_path
+__sem_named_post
+__sem_named_timedwait
+__sem_named_trywait
 __shgetc
 __shlim
 __shm_mapname
@@ -427,6 +431,12 @@ __waffle_sched_check
 __waffle_sched_target
 __waffle_select_pause_hook
 __waffle_select_point
+__waffle_sem_attach_hook
+__waffle_sem_detach_hook
+__waffle_sem_getvalue_hook
+__waffle_sem_lock
+__waffle_sem_post_hook
+__waffle_sem_wait_hook
 __waffle_signal_abort_link
 __waffle_signal_atfork
 __waffle_signal_block_exit
@@ -1557,6 +1567,7 @@ sem_open
 sem_post
 sem_timedwait
 sem_trywait
+sem_unlink
 sem_wait
 send
 sendmsg

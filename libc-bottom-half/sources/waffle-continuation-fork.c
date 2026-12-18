@@ -93,6 +93,7 @@ extern WAFFLE_WEAK_HIDDEN volatile int __waffle_tz_lock;
 extern __attribute__((__weak__)) volatile int __wasilibc_cwd_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_preopens_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_mman_lock;
+extern WAFFLE_WEAK_HIDDEN volatile int __waffle_sem_lock;
 
 extern WAFFLE_WEAK_HIDDEN void __waffle_signal_atfork(int who);
 extern WAFFLE_WEAK_HIDDEN void __pthread_key_atfork(int who);
@@ -134,6 +135,7 @@ static volatile int *const blocking_words[] = {
   &__wasilibc_cwd_lock,
   &__waffle_preopens_lock,
   &__waffle_mman_lock,
+  &__waffle_sem_lock,
 };
 static const size_t word_count = sizeof blocking_words / sizeof blocking_words[0];
 
