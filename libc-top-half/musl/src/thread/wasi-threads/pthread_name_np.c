@@ -5,6 +5,7 @@
 // symbolic link that a root without procfs puts at the comm path is never
 // read or written.
 #define _GNU_SOURCE
+#include <wasi/waffle_signal_lock.h>
 #include <fcntl.h>
 #include <linux/magic.h>
 #include <stdio.h>
@@ -28,6 +29,7 @@ static int task_id(pthread_t thread) {
   if (thread == self) return gettid();
 
   int local = 0;
+  __waffle_lock_enter();
   __tl_lock();
   for (pthread_t p = self->next; p != self; p = p->next) {
     if (p != thread) continue;
@@ -35,6 +37,7 @@ static int task_id(pthread_t thread) {
     break;
   }
   __tl_unlock();
+  __waffle_lock_leave();
   if (!local) return -ESRCH;
   if (local == WASI_INITIAL_THREAD_TID) local = OWNER_MAIN_THREAD;
   return __waffle_thread_id_of_hook(local);

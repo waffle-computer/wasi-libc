@@ -17,6 +17,7 @@
 #endif
 
 #include "lock.h"
+#include <wasi/waffle_signal_lock.h>
 
 #ifndef __webp2__
 char *__wasilibc_cwd = "/";
@@ -143,6 +144,16 @@ static __wasi_errno_t waffle_getcwd_alloc(size_t size, char **out_buf) {
 #endif
 
 #ifndef __webp2__
+static void lock_cwd(void) {
+  __waffle_lock_enter();
+  WEAK_LOCK(__wasilibc_cwd_lock);
+}
+
+static void unlock_cwd(void) {
+  WEAK_UNLOCK(__wasilibc_cwd_lock);
+  __waffle_lock_leave();
+}
+
 // Called with the cwd lock held. Never lend a reference to the global name.
 static char *local_getcwd(char *buf, size_t size) {
   size_t len = strlen(__wasilibc_cwd) + 1;
@@ -164,10 +175,10 @@ char *getcwd(char *buf, size_t size) {
 #ifdef __wasip1__
   int kernel = __waffle_cwd_route() == __WAFFLE_CWD_KERNEL;
   if (!kernel) {
-    WEAK_LOCK(__wasilibc_cwd_lock);
+    lock_cwd();
     if (!__waffle_cwd_route_hook || __wasilibc_cwd_mallocd)
       goto local;
-    WEAK_UNLOCK(__wasilibc_cwd_lock);
+    unlock_cwd();
   }
 
   // A first local chdir may publish while the host is reading the name.
@@ -176,13 +187,13 @@ char *getcwd(char *buf, size_t size) {
   int error =
       buf ? waffle_getcwd_into(buf, size) : waffle_getcwd_alloc(size, &result);
   if (!kernel) {
-    WEAK_LOCK(__wasilibc_cwd_lock);
+    lock_cwd();
     if (__wasilibc_cwd_mallocd) {
       if (!buf)
         free(result);
       goto local;
     }
-    WEAK_UNLOCK(__wasilibc_cwd_lock);
+    unlock_cwd();
   }
   if (error)
     errno = error;
@@ -192,10 +203,10 @@ local:
 #else
   if (__wasilibc_ensure_cwd() < 0)
     return NULL;
-  WEAK_LOCK(__wasilibc_cwd_lock);
+  lock_cwd();
 #endif
   buf = local_getcwd(buf, size);
-  WEAK_UNLOCK(__wasilibc_cwd_lock);
+  unlock_cwd();
   return buf;
 #elif defined(__webp2__)
   (void)buf;

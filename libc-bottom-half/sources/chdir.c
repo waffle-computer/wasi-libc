@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <lock.h>
+#include <wasi/waffle_signal_lock.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,11 +48,13 @@ static int publish_directory(int fd, const char *prefix, char *relative) {
   if (abs_len && rel_len)
     next[1 + abs_len] = '/';
 
+  __waffle_lock_enter();
   WEAK_LOCK(__wasilibc_cwd_lock);
   char *previous = __wasilibc_cwd_mallocd ? __wasilibc_cwd : NULL;
   __wasilibc_cwd = next;
   __wasilibc_cwd_mallocd = 1;
   WEAK_UNLOCK(__wasilibc_cwd_lock);
+  __waffle_lock_leave();
   free(previous);
   return 0;
 }

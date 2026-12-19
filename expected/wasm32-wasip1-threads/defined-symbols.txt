@@ -385,6 +385,7 @@ __waffle_fork
 __waffle_fork_abort_link
 __waffle_fork_arena
 __waffle_fork_check_pipe_landing
+__waffle_fork_handler
 __waffle_fork_is_child
 __waffle_fork_jb
 __waffle_fork_jb_free
@@ -445,6 +446,8 @@ __waffle_signal_defer_enter
 __waffle_signal_defer_exit
 __waffle_signal_dispatch
 __waffle_signal_dispatch_impl
+__waffle_signal_lock_enter
+__waffle_signal_lock_leave
 __waffle_sigsetjmp_restore
 __waffle_sigsetjmp_save
 __waffle_sigsuspend_block_exit_link

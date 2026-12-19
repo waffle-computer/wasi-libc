@@ -1,5 +1,6 @@
 #include "pthread_impl.h"
 #include "fork_impl.h"
+#include <wasi/waffle_signal_lock.h>
 
 volatile size_t __pthread_tsd_size = sizeof(void *) * PTHREAD_KEYS_MAX;
 void *__pthread_tsd_main[PTHREAD_KEYS_MAX] = { 0 };
@@ -66,6 +67,9 @@ int __pthread_key_delete(pthread_key_t k)
 
 #ifdef __wasilibc_unmodified_upstream
 	__block_app_sigs(&set);
+#elif defined(__wasm_atomics__)
+	/* Waffle: a handler leaving the list walk must not strand either lock. */
+	__waffle_lock_enter();
 #endif
 	__pthread_rwlock_wrlock(&key_lock);
 
@@ -79,6 +83,8 @@ int __pthread_key_delete(pthread_key_t k)
 	__pthread_rwlock_unlock(&key_lock);
 #ifdef __wasilibc_unmodified_upstream
 	__restore_sigs(&set);
+#elif defined(__wasm_atomics__)
+	__waffle_lock_leave();
 #endif
 
 	return 0;
