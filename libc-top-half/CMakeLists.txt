@@ -605,6 +605,8 @@ if (WASI STREQUAL "p1")
     musl/src/stdio/popen.c
   )
 
+  list(APPEND top_half_sources musl/src/legacy/getloadavg.c)
+
   # musl's utmp and utmpx calls: the database has no records and accepts none.
   list(APPEND top_half_sources musl/src/legacy/utmpx.c)
 

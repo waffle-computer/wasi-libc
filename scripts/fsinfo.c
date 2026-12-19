@@ -51,6 +51,12 @@ static void check_utmp(void) {
   expect_error(utmpname(_PATH_UTMP), ENOTSUP, "utmpname");
 }
 
+static void check_load_error(int error) {
+  double values[] = {-1, -2, -3};
+  expect_error(getloadavg(values, 3), error, "getloadavg error");
+  check(values[0] == -1 && values[1] == -2 && values[2] == -3, "error changed loads");
+}
+
 #ifdef RECORD_FSINFO
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_posix.h>
@@ -69,7 +75,8 @@ enum {
   STATFS_VALID = 0x20,
   RECORD_FLAGS = STATFS_VALID | ST_RDONLY,
   RECORD_UPTIME = 42,
-  RECORD_LOAD = 3 << SI_LOAD_SHIFT,
+  LOAD_UNIT = 1 << SI_LOAD_SHIFT,
+  RECORD_LOAD = 3 * LOAD_UNIT + LOAD_UNIT / 2,
   RECORD_RAM = 1024,
   RECORD_FREE_RAM = 512,
   RECORD_PROCS = 5,
@@ -119,6 +126,8 @@ __wasi_errno_t __waffle_sysinfo_hook(struct sysinfo *out) {
   if (failure) return failure;
   out->uptime = RECORD_UPTIME;
   out->loads[0] = RECORD_LOAD;
+  out->loads[1] = LOAD_UNIT / 4;
+  out->loads[2] = 7 * LOAD_UNIT + LOAD_UNIT / 8;
   out->totalram = RECORD_RAM;
   out->freeram = RECORD_FREE_RAM;
   out->procs = RECORD_PROCS;
@@ -151,7 +160,7 @@ static void expect_sysinfo(void) {
   check(info.uptime == RECORD_UPTIME && info.loads[0] == RECORD_LOAD, "sysinfo uptime, load");
   check(info.totalram == RECORD_RAM && info.freeram == RECORD_FREE_RAM, "sysinfo memory");
   check(info.procs == RECORD_PROCS && info.mem_unit == RECORD_MEM_UNIT, "sysinfo procs, unit");
-  check(info.loads[1] == 0 && info.totalswap == 0 && info.pad == 0, "sysinfo unset fields");
+  check(info.sharedram == 0 && info.totalswap == 0 && info.pad == 0, "sysinfo unset fields");
   for (size_t i = 0; i < sizeof info.__reserved; i++)
     check(info.__reserved[i] == 0, "sysinfo reserved bytes");
 }
@@ -179,6 +188,20 @@ static void check_statistics(void) {
   expect_error(sysinfo(&info), EIO, "sysinfo error");
   check(info.uptime == RECORD_UPTIME, "failed sysinfo changed the caller's record");
   check(path_calls == 4 && fd_calls == 4 && info_calls == 2, "hook calls");
+  check_load_error(EIO);
+  check(info_calls == 3, "failed getloadavg called sysinfo once");
+  failure = 0;
+
+  const double expected[] = {3.5, 0.25, 7.125};
+  for (int n = 1; n <= 4; n++) {
+    double values[] = {-1, -1, -1, -1};
+    int count = n > 3 ? 3 : n;
+    unsigned before = info_calls;
+    check(getloadavg(values, n) == count, "getloadavg count");
+    check(info_calls == before + 1, "one sample per call");
+    for (int i = 0; i < 4; i++)
+      check(values[i] == (i < count ? expected[i] : -1), "load order, fractions and bounds");
+  }
 }
 #else
 static void check_statistics(void) {
@@ -190,11 +213,14 @@ static void check_statistics(void) {
   expect_error(statvfs("/w", &vfs), ENOSYS, "stock statvfs");
   expect_error(fstatvfs(STDOUT_FILENO, &vfs), ENOSYS, "stock fstatvfs");
   expect_error(sysinfo(&info), ENOSYS, "stock sysinfo");
+  check_load_error(ENOSYS);
 }
 #endif
 
 int main(void) {
   _Static_assert(PROC_SUPER_MAGIC == 0x9fa0 && DEVPTS_SUPER_MAGIC == 0x1cd1, "magic");
+  check(getloadavg(NULL, 0) == 0, "empty load request");
+  check(getloadavg(NULL, -1) == -1, "negative load count");
   check_statistics();
   check_mount();
   check_utmp();

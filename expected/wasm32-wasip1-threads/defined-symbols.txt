@@ -1011,6 +1011,7 @@ gethostid
 gethostname
 getitimer
 getline
+getloadavg
 getlogin
 getlogin_r
 getnameinfo
