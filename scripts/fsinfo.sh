@@ -13,6 +13,15 @@ check_fsinfo() {
     -o "$work/fsinfo-hooks.wasm"
   refuse_import '^IMPORT=runtime_' "$work/fsinfo-stock.wasm" \
     "stock statfs, sysinfo, mount or utmp imported a Waffle function"
+  # No other statistics call should be necessary to select the hook.
+  echo '#include <stdlib.h>
+int main(void) { double a; return getloadavg(&a, 1) != 1; }' > "$work/load.c"
+  "${compile[@]}" -D_BSD_SOURCE "$work/load.c" "$libdir/waffle-process.o" -o "$work/load.wasm"
+  local load_info
+  load_info=$(inspect_wasm "$work/load.wasm")
+  grep -Fxq 'IMPORT=runtime_fs.sysinfo:(i32,i32)->(i32)' <<< "$load_info"
+  refuse_import '^IMPORT=runtime_fs.(path_statfs|fd_statfs):' "$work/load.wasm" \
+    "getloadavg retained unrelated statistics"
   local profile
   profile=$(inspect_wasm "$work/fsinfo-profile.wasm")
   for signature in 'path_statfs:(i32,i32,i32,i32,i32,i32)->(i32)' 'fd_statfs:(i32,i32,i32)->(i32)' \

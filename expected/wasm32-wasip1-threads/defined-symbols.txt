@@ -936,6 +936,7 @@ fread
 fread_unlocked
 free
 freeaddrinfo
+freeifaddrs
 freelocale
 freopen
 freopen64
@@ -1009,8 +1010,10 @@ gethostbyname_r
 gethostent
 gethostid
 gethostname
+getifaddrs
 getitimer
 getline
+getloadavg
 getlogin
 getlogin_r
 getnameinfo
@@ -1026,6 +1029,7 @@ getpgid
 getpgrp
 getpid
 getppid
+getpriority
 getprotobyname
 getprotobynumber
 getprotoent
@@ -1591,6 +1595,7 @@ setlocale
 setlogmask
 setnetent
 setpgid
+setpriority
 setprotoent
 setpwent
 setregid

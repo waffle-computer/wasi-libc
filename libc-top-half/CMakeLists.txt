@@ -183,6 +183,7 @@ endif()
 # <sys/reboot.h> declares reboot(2) in waffle-process.o, and the Linux event
 # headers declare epoll/timerfd/signalfd wrappers in libc.a.
 if (WASI STREQUAL "p1")
+  add_sysroot_header(musl/include/net/if.h net/if.h)
   add_sysroot_header(musl/include/resolv.h resolv.h)
   add_sysroot_header(musl/include/sys/reboot.h sys/reboot.h)
   add_sysroot_header(musl/include/sys/epoll.h sys/epoll.h)
@@ -562,6 +563,7 @@ if (WASI STREQUAL "p1")
     musl/src/sched/sched_getscheduler.c
     musl/src/sched/sched_setparam.c
     musl/src/sched/sched_setscheduler.c
+    musl/src/sched/waffle_priority.c
     musl/src/sched/waffle_sched_check.c
     musl/src/sched/waffle_sched_target.c
   )
@@ -604,6 +606,8 @@ if (WASI STREQUAL "p1")
     musl/src/stdio/pclose.c
     musl/src/stdio/popen.c
   )
+
+  list(APPEND top_half_sources musl/src/legacy/getloadavg.c)
 
   # musl's utmp and utmpx calls: the database has no records and accepts none.
   list(APPEND top_half_sources musl/src/legacy/utmpx.c)

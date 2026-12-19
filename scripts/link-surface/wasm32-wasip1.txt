@@ -27,8 +27,6 @@ execv waffle-process.o
 execve waffle-process.o
 execvp waffle-process.o
 fgetpwent -
-freeifaddrs -
-getifaddrs -
 getpgid waffle-process.o
 getpgrp waffle-process.o
 getpid libwasi-emulated-getpid.a waffle-process.o

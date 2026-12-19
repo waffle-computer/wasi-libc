@@ -2423,6 +2423,8 @@ if grep -q '^EXPORT=0:__waffle_signal_dispatch' <<< "$sock_info"; then
   exit 1
 fi
 
+source "$repo_root/scripts/ifaddrs.sh"
+
 # 4c. Resolver: musl's resolver is in waffle-sockets.o. A stock link that calls the netdb
 #     functions gets libc.a's EAI_SYSTEM/ENOSYS stubs and no runtime_net imports, an unused
 #     opt-in link keeps none of the resolver

@@ -157,9 +157,9 @@ int mkstemps (char *, int);
 int mkostemps (char *, int, int);
 #ifdef __wasilibc_unmodified_upstream /* WASI libc doesn't build the legacy functions */
 void *valloc (size_t);
-int getloadavg(double *, int);
 #endif
 #if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
+int getloadavg(double *, int);
 void *memalign(size_t, size_t);
 #endif
 int clearenv(void);

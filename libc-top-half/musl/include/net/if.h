@@ -9,6 +9,7 @@ extern "C" {
 
 #define IF_NAMESIZE 16
 
+#ifndef __wasip1__
 struct if_nameindex {
 	unsigned int if_index;
 	char *if_name;
@@ -18,9 +19,7 @@ unsigned int if_nametoindex (const char *);
 char *if_indextoname (unsigned int, char *);
 struct if_nameindex *if_nameindex (void);
 void if_freenameindex (struct if_nameindex *);
-
-
-
+#endif
 
 #if defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
 
