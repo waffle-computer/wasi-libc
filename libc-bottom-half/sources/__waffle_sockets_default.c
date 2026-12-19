@@ -3,6 +3,9 @@
 #include <wasi/version.h>
 
 #if defined(__wasip1__)
+#include <ifaddrs.h>
+#include <stdlib.h>
+
 // Stock WASI preview 1 does not provide socket creation, addressing, or
 // socket options beyond getsockopt(SO_TYPE). Weak defaults keep pure WASI
 // and Wasmtime binaries free of runtime_net imports until waffle-sockets.o
@@ -10,6 +13,16 @@
 static int fail_nosys(void) {
   errno = ENOSYS;
   return -1;
+}
+
+__attribute__((__weak__)) int getifaddrs(struct ifaddrs **out) {
+  *out = NULL;
+  return fail_nosys();
+}
+
+// The list head is the base of the socket profile's single allocation.
+void freeifaddrs(struct ifaddrs *head) {
+  free(head);
 }
 
 __attribute__((__weak__)) int socket(int domain, int type, int protocol) {

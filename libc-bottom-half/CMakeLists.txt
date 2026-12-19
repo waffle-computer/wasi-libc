@@ -399,7 +399,7 @@ if (WASI STREQUAL "p1")
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:waffle-continuation-fork> ${crt_sysroot}/waffle-continuation-fork.o
     DEPENDS waffle-continuation-fork $<TARGET_OBJECTS:waffle-continuation-fork>
   )
-  add_library(waffle-sockets OBJECT sources/waffle-sockets.c)
+  add_library(waffle-sockets OBJECT sources/waffle-sockets.c sources/waffle-ifaddrs.c)
   target_link_libraries(waffle-sockets PRIVATE musl-top-half-interface)
   set_pic(waffle-sockets)
   target_compile_options(waffle-sockets PRIVATE

@@ -44,6 +44,8 @@ With BSD or GNU extensions enabled, `<stdlib.h>` declares `getloadavg`. It conve
 
 `<sys/mount.h>` has musl's `MS_*`, `MNT_*`, `UMOUNT_NOFOLLOW` and `BLK*` constants. `mount`, `umount` and `umount2` always fail with `EPERM`: only the page mounts filesystems. `<utmp.h>` and `<utmpx.h>` are musl's, and so is the database, which has no records: the `get*` calls and `pututline`/`pututxline` return `NULL`, `utmpname` fails with `ENOTSUP` and the rest do nothing.
 
+With `waffle-sockets.o`, `getifaddrs` returns a writable snapshot of the guest loopback interface `lo`, with addresses `127.0.0.1/8` and `::1/128`. Each call owns its list. Pass the head to `freeifaddrs` to release it. Without the sockets profile the query fails with `ENOSYS` and clears the output pointer. The display name is independent of IPv6 zone parsing, which accepts numeric scope IDs only.
+
 Sockets and name resolution are opt-in: link `lib/<target>/waffle-sockets.o` to get the socket calls and musl's resolver (`getaddrinfo`, `getnameinfo`, `gethostbyname*`, `getservbyname*`, `res_*`, `dn_*`), which reads `/etc/hosts`, `/etc/services` and `/etc/resolv.conf` and speaks DNS over UDP and TCP. A link without it gets stubs in `libc.a` for `getaddrinfo`, `getnameinfo`, `gethostbyname*`, `gethostbyaddr*` and `getservby*` that fail with `EAI_SYSTEM`/`ENOSYS` or `NO_RECOVERY`, so programs that only mention them still link. `scripts/smoke-test-sysroot.sh` checks a built sysroot; set `WASMTIME` to also run its resolver guest.
 
 `fork()` is opt-in too, and comes in two profiles that cannot be combined:

@@ -183,6 +183,7 @@ endif()
 # <sys/reboot.h> declares reboot(2) in waffle-process.o, and the Linux event
 # headers declare epoll/timerfd/signalfd wrappers in libc.a.
 if (WASI STREQUAL "p1")
+  add_sysroot_header(musl/include/net/if.h net/if.h)
   add_sysroot_header(musl/include/resolv.h resolv.h)
   add_sysroot_header(musl/include/sys/reboot.h sys/reboot.h)
   add_sysroot_header(musl/include/sys/epoll.h sys/epoll.h)

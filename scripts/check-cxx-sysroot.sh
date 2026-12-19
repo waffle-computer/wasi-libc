@@ -44,6 +44,18 @@ if [[ "$target" == *-threads ]]; then
   engine=("${WASMTIME_THREADS:-}" run -S threads -W "threads=y,shared-memory=y,exceptions=y")
 fi
 cxx=("$sdk/bin/clang++" "${common[@]}" -std=c++20)
+# Both include orders occur in C++ programs that inspect interface flags.
+for first in net/if.h ifaddrs.h; do
+  "$sdk/bin/clang++" "${common[@]}" -std=gnu++23 -fsyntax-only -include "$first" -x c++ - <<'EOF'
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <cstdlib>
+int flags = IFF_RUNNING;
+int (*query)(struct ifaddrs **) = getifaddrs;
+void (*release)(struct ifaddrs *) = freeifaddrs;
+int (*loads)(double *, int) = getloadavg;
+EOF
+done
 eh=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false)
 closure=("-Wl,--no-gc-sections,--fatal-warnings,--whole-archive")
 echo 'int main() {}' > "$work/main.cpp"
