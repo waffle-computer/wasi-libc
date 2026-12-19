@@ -11,11 +11,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #ifdef __wasi__
 #define HOST_FIXED_POLICY EPERM
 #else
-#include <sys/resource.h>
 #define HOST_FIXED_POLICY 0
 #endif
 
@@ -160,6 +160,34 @@ static void check_arguments(void) {
 #endif
 }
 
+#ifdef __wasi__
+static void check_self_nice(id_t who) {
+  CHECK(getpriority(PRIO_PROCESS, who) == 0);
+  CHECK(setpriority(PRIO_PROCESS, who, 0) == 0);
+  CHECK(setpriority(PRIO_PROCESS, who, -1) == -1 && errno == EACCES);
+  CHECK(setpriority(PRIO_PROCESS, who, 1) == -1 && errno == EPERM);
+  CHECK(getpriority(PRIO_PROCESS, who) == 0);
+}
+
+static void reject_nice(int which, id_t who, int error) {
+  errno = 0;
+  CHECK(getpriority(which, who) == -1 && errno == error);
+  errno = 0;
+  CHECK(setpriority(which, who, 0) == -1 && errno == error);
+}
+
+static void check_nice(void) {
+  check_self_nice(0);
+  reject_nice(PRIO_PROCESS, INT_MAX, ESRCH);
+  reject_nice(PRIO_PROCESS, (id_t)INT_MAX + 1, ESRCH);
+  reject_nice(PRIO_PROCESS, UINT_MAX, ESRCH);
+  reject_nice(PRIO_PGRP, 0, ENOTSUP);
+  reject_nice(PRIO_USER, 0, ENOTSUP);
+  reject_nice(PRIO_USER + 1, 0, EINVAL);
+  reject_nice(-1, UINT_MAX, EINVAL);
+}
+#endif
+
 #ifdef NAMED_PROCESS
 // Stand-ins for waffle-process.o: this process is 40, its second task 41, and 7 also lives.
 enum { SELF = 40, TASK = 41, OTHER_PROCESS = 7 };
@@ -173,7 +201,9 @@ pid_t getsid(pid_t pid) {
 
 static void check_processes(void) {
   struct sched_param param = {.sched_priority = UNTOUCHED};
+  reject_nice(PRIO_PROCESS, OTHER_PROCESS, EPERM);
   for (pid_t pid = SELF; pid <= TASK; pid++) {
+    check_self_nice(pid);
     CHECK(sched_getscheduler(pid) == SCHED_OTHER);
     CHECK(sched_getparam(pid, &param) == 0 && param.sched_priority == 0);
     CHECK(sched_setscheduler(pid, SCHED_OTHER, &param) == 0);
@@ -406,6 +436,9 @@ int main(void) {
   check_bounds();
   check_priority_only();
   check_arguments();
+#ifdef __wasi__
+  check_nice();
+#endif
   check_processes();
   check_attributes();
   check_cases();

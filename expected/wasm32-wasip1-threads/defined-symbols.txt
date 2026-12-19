@@ -1029,6 +1029,7 @@ getpgid
 getpgrp
 getpid
 getppid
+getpriority
 getprotobyname
 getprotobynumber
 getprotoent
@@ -1594,6 +1595,7 @@ setlocale
 setlogmask
 setnetent
 setpgid
+setpriority
 setprotoent
 setpwent
 setregid

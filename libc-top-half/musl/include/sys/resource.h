@@ -24,6 +24,18 @@ struct rlimit {
 	rlim_t rlim_max;
 };
 
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
+int getpriority (int, id_t);
+int setpriority (int, id_t, int);
+
+#define PRIO_MIN (-20)
+#define PRIO_MAX 20
+
+#define PRIO_PROCESS 0
+#define PRIO_PGRP    1
+#define PRIO_USER    2
+#endif
+
 #ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
 struct rusage {
 	struct timeval ru_utime;
@@ -51,20 +63,10 @@ int getrlimit (int, struct rlimit *);
 int setrlimit (int, const struct rlimit *);
 int getrusage (int, struct rusage *);
 
-int getpriority (int, id_t);
-int setpriority (int, id_t, int);
-
 #ifdef _GNU_SOURCE
 int prlimit(pid_t, int, const struct rlimit *, struct rlimit *);
 #define prlimit64 prlimit
 #endif
-
-#define PRIO_MIN (-20)
-#define PRIO_MAX 20
-
-#define PRIO_PROCESS 0
-#define PRIO_PGRP    1
-#define PRIO_USER    2
 
 #define RUSAGE_SELF     0
 #define RUSAGE_CHILDREN (-1)

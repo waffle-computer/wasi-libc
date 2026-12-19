@@ -1744,6 +1744,11 @@
 #define POSIX_SPAWN_SETSIGMASK 8
 #define POSIX_SPAWN_USEVFORK 64
 #define PRELIM 1
+#define PRIO_MAX 20
+#define PRIO_MIN (-20)
+#define PRIO_PGRP 1
+#define PRIO_PROCESS 0
+#define PRIO_USER 2
 #define PRIX16 __UINT16_FMTX__
 #define PRIX32 __UINT32_FMTX__
 #define PRIX64 __UINT64_FMTX__

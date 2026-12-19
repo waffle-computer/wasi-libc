@@ -563,6 +563,7 @@ if (WASI STREQUAL "p1")
     musl/src/sched/sched_getscheduler.c
     musl/src/sched/sched_setparam.c
     musl/src/sched/sched_setscheduler.c
+    musl/src/sched/waffle_priority.c
     musl/src/sched/waffle_sched_check.c
     musl/src/sched/waffle_sched_target.c
   )

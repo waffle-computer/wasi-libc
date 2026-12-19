@@ -56,6 +56,18 @@ C
     exit 1
   fi
 
+  "${cc[@]}" -x c - -x none "$process" -o "$work/nice-profile.wasm" <<'C'
+#include <sys/resource.h>
+int main(int argc, char **argv) {
+  return getpriority(PRIO_PROCESS, argc) || setpriority(PRIO_PROCESS, argc, 0);
+}
+C
+  info=$(inspect_wasm "$work/nice-profile.wasm")
+  local lookup
+  for lookup in process_id thread_id getsid; do
+    grep -Fq "IMPORT=runtime_proc.$lookup:" <<< "$info"
+  done
+
   "${cc[@]}" -x c - -o "$work/own-memalign.wasm" <<'C'
 #include <malloc.h>
 #include <stdlib.h>
