@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <malloc.h>
+#include <wasi/waffle_signal_lock.h>
 
 // Define configuration macros for dlmalloc.
 
@@ -62,26 +63,44 @@ static size_t dlmalloc_usable_size(void*);
 // Include the upstream dlmalloc's malloc.c.
 #include "malloc.c"
 
-// Export the public names.
+// Waffle: path discovery, local cwd snapshots, socket messages and exec
+// can allocate in a handler. Protect both dlmalloc locks, including lazy
+// initialization, without changing the upstream implementation. A replacement
+// allocator (including emmalloc) must provide its own reentry protection.
 
 void *malloc(size_t size) {
-    return dlmalloc(size);
+    __waffle_lock_enter();
+    void *result = dlmalloc(size);
+    __waffle_lock_leave();
+    return result;
 }
 
 void free(void *ptr) {
+    if (!ptr) return;
+    __waffle_lock_enter();
     dlfree(ptr);
+    __waffle_lock_leave();
 }
 
 void *calloc(size_t nmemb, size_t size) {
-    return dlcalloc(nmemb, size);
+    __waffle_lock_enter();
+    void *result = dlcalloc(nmemb, size);
+    __waffle_lock_leave();
+    return result;
 }
 
 void *realloc(void *ptr, size_t size) {
-    return dlrealloc(ptr, size);
+    __waffle_lock_enter();
+    void *result = dlrealloc(ptr, size);
+    __waffle_lock_leave();
+    return result;
 }
 
 int posix_memalign(void **memptr, size_t alignment, size_t size) {
-    return dlposix_memalign(memptr, alignment, size);
+    __waffle_lock_enter();
+    int result = dlposix_memalign(memptr, alignment, size);
+    __waffle_lock_leave();
+    return result;
 }
 
 void* aligned_alloc(size_t alignment, size_t bytes) {
@@ -90,7 +109,10 @@ void* aligned_alloc(size_t alignment, size_t bytes) {
         errno = EINVAL;
         return NULL;
     }
-    return dlmemalign(alignment, bytes);
+    __waffle_lock_enter();
+    void *result = dlmemalign(alignment, bytes);
+    __waffle_lock_leave();
+    return result;
 }
 
 size_t malloc_usable_size(void *ptr) {

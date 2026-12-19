@@ -111,6 +111,18 @@ static _Thread_local int restored_child;
 // prepare handler escapes via longjmp.
 static _Thread_local uintptr_t fork_guard_frame;
 
+// The kernel refuses a fork during dispatch. Refuse before even the
+// prepare callbacks: the interrupted code may own any of fork's locks.
+// Keep just the outermost frame. A jump from a nested handler back into
+// that handler must still leave fork disabled.
+static _Thread_local uintptr_t handler_frame;
+
+hidden void __waffle_fork_handler(void *frame, int entering) {
+  uintptr_t address = (uintptr_t)frame;
+  if (entering && !handler_frame) handler_frame = address;
+  if (!entering && handler_frame == address) handler_frame = 0;
+}
+
 hidden void __waffle_fork_thread_return(void) {
   if (restored_child) _Exit(0);
   // An exiting prepare handler abandons this fork before reservation.
@@ -120,6 +132,7 @@ hidden void __waffle_fork_thread_return(void) {
 
 hidden void __waffle_fork_on_longjmp(void *target_frame) {
   uintptr_t target = (uintptr_t)target_frame;
+  if (handler_frame && target >= handler_frame) handler_frame = 0;
   if (fork_guard_frame && target >= fork_guard_frame)
     fork_guard_frame = 0;
 }
@@ -234,6 +247,7 @@ __attribute__((__noinline__)) static void reset_child_state(pthread_t self) {
 
 pid_t fork(void) {
 #ifdef WAFFLE_THREADED_FORK
+  if (handler_frame) return fail(-ENOSYS);
   int frame_marker = 0;
   uintptr_t frame = (uintptr_t)&frame_marker;
   __asm__ volatile("" : : "r"(&frame_marker) : "memory");

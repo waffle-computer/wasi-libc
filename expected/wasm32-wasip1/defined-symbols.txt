@@ -406,6 +406,8 @@ __waffle_signal_defer_enter
 __waffle_signal_defer_exit
 __waffle_signal_dispatch
 __waffle_signal_dispatch_impl
+__waffle_signal_lock_enter
+__waffle_signal_lock_leave
 __waffle_sigsetjmp_restore
 __waffle_sigsetjmp_save
 __waffle_spawnp_with_path

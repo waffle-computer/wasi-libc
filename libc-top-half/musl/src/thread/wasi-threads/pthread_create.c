@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <wasi/waffle_signal_lock.h>
 #include "pthread_impl.h"
 #include "stdio_impl.h"
 #include "libc.h"
@@ -169,6 +170,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 #endif
 	/* Exclude a fork from first-thread setup through handle publication
 	 * or complete rollback. The owner answers spawn before user entry. */
+	__waffle_lock_enter();
 	__acquire_ptc();
 	self = __pthread_self();
 	if (!libc.threaded) {
@@ -400,9 +402,11 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 		ret = 0;
 	}
 	__release_ptc();
+	__waffle_lock_leave();
 	return -ret;
 fail:
 	__release_ptc();
+	__waffle_lock_leave();
 	return EAGAIN;
 }
 

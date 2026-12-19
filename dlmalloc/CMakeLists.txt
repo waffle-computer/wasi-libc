@@ -3,5 +3,5 @@ add_compile_options(-Wno-null-pointer-arithmetic -Wno-unused-but-set-variable)
 
 add_object_library(dlmalloc src/dlmalloc.c)
 foreach(obj dlmalloc-shared dlmalloc-static)
-  target_include_directories(${obj} PRIVATE include)
+  target_include_directories(${obj} PRIVATE include ../libc-top-half/headers/private)
 endforeach()

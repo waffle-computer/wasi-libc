@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <lock.h>
+#include <wasi/waffle_signal_lock.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,18 @@ DECLARE_STRONG_LOCK(__waffle_preopens_lock, __attribute__((__visibility__("hidde
 #else
 DECLARE_STRONG_LOCK(lock, static);
 #endif
+
+// Even without pthreads, a handler must not see half a scan or an old
+// prefix for a descriptor that the host has already closed or replaced.
+static void lock_preopens(void) {
+  __waffle_lock_enter();
+  STRONG_LOCK(lock);
+}
+
+static void unlock_preopens(void) {
+  STRONG_UNLOCK(lock);
+  __waffle_lock_leave();
+}
 
 #if defined(__wasip1__)
 typedef struct {
@@ -237,10 +250,10 @@ static bool prefix_matches(const char *prefix, size_t prefix_len,
 static void lock_populated(void) {
   for (;;) {
     __wasilibc_populate_preopens();
-    STRONG_LOCK(lock);
+    lock_preopens();
     if (preopens_populated)
       return;
-    STRONG_UNLOCK(lock);
+    unlock_preopens();
   }
 }
 
@@ -254,14 +267,32 @@ static void replace_locked(__wasi_fd_t fd, __wasi_fd_t replacement) {
   }
 }
 
+// A lone thread can skip the section for ordinary descriptors. Once the
+// scan is complete no signal-safe call adds a new prefix. A peer, on the
+// other hand, could register one between this test and the descriptor call.
+static bool untracked(__wasi_fd_t fd) {
+#ifdef __wasm_atomics__
+  (void)fd;
+  return false;
+#else
+  if (!preopens_populated)
+    return false;
+  for (size_t i = 0; i < num_preopens; ++i) {
+    if (preopens[i].state.fd == fd)
+      return false;
+  }
+  return true;
+#endif
+}
+
 __wasi_errno_t __wasilibc_close_preopen_fd(int fd) {
-  if (fd < 0)
+  if (fd < 0 || untracked(fd))
     return __wasi_fd_close((__wasi_fd_t)fd);
   lock_populated();
   __wasi_errno_t err = __wasi_fd_close((__wasi_fd_t)fd);
   if (!err || err == __WASI_ERRNO_BADF)
     replace_locked(fd, RETIRED_FD);
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
   return err;
 }
 
@@ -274,18 +305,20 @@ __wasi_errno_t __wasilibc_renumber_preopen_fd(int fd, int newfd) {
     replace_locked(newfd, RETIRED_FD);
     replace_locked(fd, newfd);
   }
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
   return err;
 }
 
 int32_t __wasilibc_dup_exact_preopen_fd(int fd, int newfd, uint32_t mode,
                                         __wasilibc_dup_fn dup_fn) {
+  if (untracked(newfd))
+    return dup_fn(fd, newfd, mode);
   // Dup keeps the target occupied, so a later scan can still pass it.
-  STRONG_LOCK(lock);
+  lock_preopens();
   int32_t result = dup_fn(fd, newfd, mode);
   if (result >= 0 && preopens_populated)
     replace_locked(newfd, RETIRED_FD);
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
   return result;
 }
 
@@ -296,7 +329,7 @@ int __wasilibc_register_preopened_fd(int fd, const char *prefix) {
   }
   lock_populated();
   int result = internal_register_preopened_fd_unlocked((__wasi_fd_t)fd, prefix);
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
   return result;
 }
 #endif
@@ -342,7 +375,7 @@ int __wasilibc_find_abspath(const char *path, const char **abs_prefix,
   }
   lock_populated();
   int fd = match_locked(path, abs_prefix, relative_path);
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
   return fd;
 }
 
@@ -355,7 +388,7 @@ int __wasilibc_find_abspath_owned(const char *path, char **prefix,
     errno = ENOMEM;
     fd = -1;
   }
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
   return fd;
 }
 
@@ -410,7 +443,7 @@ int __wasilibc_resolve_paths(struct __wasilibc_path *first,
   int result = resolve_locked(a);
   if (!result)
     result = resolve_locked(b);
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
   return result;
 }
 
@@ -420,11 +453,11 @@ void __wasilibc_populate_preopens(void) {
     return;
   }
 
-  STRONG_LOCK(lock);
+  lock_preopens();
 
   // Check whether another thread initialized the preopens already.
   if (preopens_populated) {
-    STRONG_UNLOCK(lock);
+    unlock_preopens();
     return;
   }
 
@@ -502,7 +535,7 @@ void __wasilibc_populate_preopens(void) {
   // Preopens are now initialized.
   preopens_populated = true;
 
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
 
   return;
 #ifdef __wasip1__
@@ -514,7 +547,7 @@ software:
 }
 
 void __wasilibc_reset_preopens(void) {
-  STRONG_LOCK(lock);
+  lock_preopens();
 
   for (size_t i = 0; i < num_preopens; ++i) {
     free(preopens[i].prefix);
@@ -534,7 +567,7 @@ void __wasilibc_reset_preopens(void) {
   descriptor_table_clear();
 #endif
 
-  STRONG_UNLOCK(lock);
+  unlock_preopens();
 }
 #elif defined(__webp2__)
 void __wasilibc_populate_preopens(void) {

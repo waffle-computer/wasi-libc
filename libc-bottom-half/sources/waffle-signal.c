@@ -15,6 +15,8 @@
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_siginfo_decode.h>
+#define __WAFFLE_SIGNAL_LOCK_DEFINED
+#include <wasi/waffle_signal_lock.h>
 #include <wasi/waffle_signal_modes.h>
 #include <wasi/waffle_wait_signal.h>
 
@@ -49,6 +51,9 @@ static struct sigaction actions[_NSIG];
 static uint8_t action_set[_NSIG];
 #ifdef __wasm_atomics__
 static uint32_t sigaction_lock;
+// Only the threaded continuation profile needs an early fork refusal.
+__attribute__((__weak__, __visibility__("hidden"))) void
+__waffle_fork_handler(void *frame, int entering);
 #endif
 
 __attribute__((__visibility__("hidden"))) void
@@ -59,6 +64,24 @@ __waffle_signal_defer_enter(void) {
 __attribute__((__visibility__("hidden"))) int
 __waffle_signal_defer_exit(void) {
   return __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_EXIT_DISPATCH);
+}
+
+// A checkpoint or import may try delivery at any depth, including
+// during a first handler installation on a peer. Leave the signal
+// unclaimed. Only a refused delivery needs a trip back to the kernel.
+static _Thread_local volatile unsigned lock_depth;
+static _Thread_local volatile _Bool retry;
+
+void __waffle_signal_lock_enter(void) {
+  if (!lock_depth++) retry = 0;
+}
+
+void __waffle_signal_lock_leave(void) {
+  if (--lock_depth || !retry) return;
+  // Pair the dispatching exit even on a retry. The caller may already
+  // be in a kernel section (for example a socket call or thread exit).
+  __waffle_signal_defer_enter();
+  __waffle_signal_defer_exit();
 }
 
 static void lock_sigaction(void) {
@@ -113,6 +136,10 @@ static int encode_chld_flags(int sa_flags) {
 // return or longjmp/siglongjmp unwind.
 __attribute__((__visibility__("hidden"))) int32_t
 __waffle_signal_dispatch_impl(void) {
+  if (lock_depth) {
+    retry = 1;
+    return RP_DISPATCH_NONE;
+  }
   int saved_errno = errno;
   struct waffle_raw_siginfo raw;
   memset(&raw, 0, sizeof raw);
@@ -179,6 +206,9 @@ __waffle_signal_dispatch_impl(void) {
   // Taken in the critical section: once it ends, a checkpoint can deliver a
   // second signal, and that one must find the mark already taken.
   int earlier = __waffle_wait_signal_take();
+#ifdef __wasm_atomics__
+  if (__waffle_fork_handler) __waffle_fork_handler(&raw, 1);
+#endif
   __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_EXIT);
 
   // The handler runs outside the interrupted cancellation point: its own
@@ -195,6 +225,9 @@ __waffle_signal_dispatch_impl(void) {
   int restore_rc = __waffle_runtime_signal_mask(
       SIG_SETMASK | WAFFLE_SIGMASK_NO_DISPATCH, &old_mask, NULL);
   if (restore_rc > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
+#ifdef __wasm_atomics__
+  if (__waffle_fork_handler) __waffle_fork_handler(&raw, 0);
+#endif
   __waffle_cancel_swap_marker(point);
   __waffle_wait_signal_handled(earlier, local_act.sa_flags & SA_RESTART);
 
@@ -263,26 +296,21 @@ int __sigaction(int sig, const struct sigaction *restrict sa,
     return -1;
   }
 
-  __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_ENTER);
+  __waffle_signal_defer_enter();
   lock_sigaction();
 
   struct sigaction reported;
-  int query_rc = old ? query_old_action_locked(sig, &reported) : 0;
-  if (query_rc < 0) {
-    unlock_sigaction();
-    __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_EXIT);
-    return fail(query_rc);
-  }
-
-  int result = sa ? apply_sigaction_locked(sig, sa) : 0;
-
+  int result = old ? query_old_action_locked(sig, &reported) : 0;
+  if (result >= 0 && sa) result = apply_sigaction_locked(sig, sa);
   unlock_sigaction();
   if (result > 0 && __waffle_fork_longjmp) __waffle_fork_longjmp();
-  __waffle_runtime_signal(0, RP_SIGNAL_CRITICAL_EXIT);
 
-  if (result < 0) return fail(result);
-  if (old) *old = reported;
-  return 0;
+  // A handler may query or replace the action, or jump out. Publish the
+  // interrupted call's result before giving the kernel a chance to run it.
+  if (result >= 0 && old) *old = reported;
+  int rc = result < 0 ? fail(result) : 0;
+  __waffle_signal_defer_exit();
+  return rc;
 }
 
 extern __typeof(__sigaction) sigaction
