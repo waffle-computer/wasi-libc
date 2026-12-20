@@ -59,10 +59,14 @@ FILE *freopen(const char *restrict filename, const char *restrict mode, FILE *re
 #endif
 
 		f->flags = (f->flags & F_PERM) | f2->flags;
+#ifdef __wasilibc_unmodified_upstream
 		f->read = f2->read;
 		f->write = f2->write;
 		f->seek = f2->seek;
 		f->close = f2->close;
+#else
+		f->ops = f2->ops;
+#endif
 
 		fclose(f2);
 	}

@@ -21,7 +21,7 @@ int __fseeko_unlocked(FILE *f, off_t off, int whence)
 
 	/* Flush write buffer, and report error on failure. */
 	if (f->wpos != f->wbase) {
-                f->write(f, 0, 0);
+		__wasi_stdio_write(f, 0, 0);
 		if (!f->wpos) return -1;
 	}
 
@@ -29,7 +29,7 @@ int __fseeko_unlocked(FILE *f, off_t off, int whence)
 	f->wpos = f->wbase = f->wend = 0;
 
 	/* Perform the underlying seek. */
-	if (f->seek(f, off, whence) < 0) return -1;
+	if (__wasi_stdio_seek(f, off, whence) < 0) return -1;
 
 	/* If seek succeeded, file is seekable and we discard read buffer. */
 	f->rpos = f->rend = 0;

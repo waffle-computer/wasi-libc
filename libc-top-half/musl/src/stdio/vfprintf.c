@@ -726,7 +726,7 @@ int vfprintf(FILE *restrict f, const char *restrict fmt, va_list ap)
 	if (!f->wend && __towrite(f)) ret = -1;
 	else ret = printf_core(f, fmt, &ap2, nl_arg, nl_type);
 	if (saved_buf) {
-		f->write(f, 0, 0);
+		__wasi_stdio_write(f, 0, 0);
 		if (!f->wpos) ret = -1;
 		f->buf = saved_buf;
 		f->buf_size = 0;

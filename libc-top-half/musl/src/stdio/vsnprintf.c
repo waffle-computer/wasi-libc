@@ -11,7 +11,11 @@ struct cookie {
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t sn_write(FILE *f, const unsigned char *s, size_t l)
+#else
+hidden size_t __wasi_stdio_sn_write(FILE *f, const unsigned char *s, size_t l)
+#endif
 {
 	struct cookie *c = f->cookie;
 	size_t k = MIN(c->n, f->wpos - f->wbase);
@@ -39,7 +43,11 @@ int vsnprintf(char *restrict s, size_t n, const char *restrict fmt, va_list ap)
 	struct cookie c = { .s = n ? s : dummy, .n = n ? n-1 : 0 };
 	FILE f = {
 		.lbf = EOF,
+#ifdef __wasilibc_unmodified_upstream
 		.write = sn_write,
+#else
+		.ops = __STDIO_OP_SN,
+#endif
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 		.lock = __STDIO_LOCK_INIT,
 #endif

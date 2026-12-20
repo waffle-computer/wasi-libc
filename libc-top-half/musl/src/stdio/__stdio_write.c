@@ -4,6 +4,10 @@
 #include <wasi/waffle_cancel.h>
 #endif
 
+#ifndef __wasilibc_unmodified_upstream
+hidden const unsigned char __wasi_stdio_write_needed = 0;
+#endif
+
 size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
 {
 	struct iovec iovs[2] = {

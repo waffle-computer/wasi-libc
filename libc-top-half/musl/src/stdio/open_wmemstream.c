@@ -22,7 +22,11 @@ struct wms_FILE {
 	unsigned char buf[1];
 };
 
+#ifdef __wasilibc_unmodified_upstream
 static off_t wms_seek(FILE *f, off_t off, int whence)
+#else
+hidden off_t __wasi_stdio_wmemstream_seek(FILE *f, off_t off, int whence)
+#endif
 {
 	ssize_t base;
 	struct cookie *c = f->cookie;
@@ -45,14 +49,22 @@ fail:
 	return c->pos = base+off;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t wms_write(FILE *f, const unsigned char *buf, size_t len)
+#else
+hidden size_t __wasi_stdio_wmemstream_write(FILE *f, const unsigned char *buf, size_t len)
+#endif
 {
 	struct cookie *c = f->cookie;
 	size_t len2 = f->wpos - f->wbase;
 	wchar_t *newbuf;
 	if (len2) {
 		f->wpos = f->wbase;
+#ifdef __wasilibc_unmodified_upstream
 		if (wms_write(f, f->wbase, len2) < len2) return 0;
+#else
+		if (__wasi_stdio_wmemstream_write(f, f->wbase, len2) < len2) return 0;
+#endif
 	}
 	if (len + c->pos >= c->space) {
 		len2 = 2*c->space+1 | c->pos+len+1;
@@ -72,10 +84,12 @@ static size_t wms_write(FILE *f, const unsigned char *buf, size_t len)
 	return len;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static int wms_close(FILE *f)
 {
 	return 0;
 }
+#endif
 
 FILE *open_wmemstream(wchar_t **bufp, size_t *sizep)
 {
@@ -102,9 +116,13 @@ FILE *open_wmemstream(wchar_t **bufp, size_t *sizep)
 	f->f.buf = f->buf;
 	f->f.buf_size = 0;
 	f->f.lbf = EOF;
+#ifdef __wasilibc_unmodified_upstream
 	f->f.write = wms_write;
 	f->f.seek = wms_seek;
 	f->f.close = wms_close;
+#else
+	f->f.ops = __STDIO_OP_WMEMSTREAM;
+#endif
 
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 	if (!libc.threaded) __STDIO_LOCK_RESET(f->f.lock);

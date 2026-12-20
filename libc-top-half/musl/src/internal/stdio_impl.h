@@ -24,18 +24,39 @@
 #define F_SVB 64
 #define F_APP 128
 
+enum __stdio_ops {
+	__STDIO_OP_NONE = 0,
+	__STDIO_OP_FD,
+	__STDIO_OP_STDOUT,
+	__STDIO_OP_SN,
+	__STDIO_OP_STRING,
+	__STDIO_OP_SW,
+	__STDIO_OP_WSTRING,
+	__STDIO_OP_WCSTO,
+	__STDIO_OP_MEM,
+	__STDIO_OP_MEMSTREAM,
+	__STDIO_OP_WMEMSTREAM,
+	__STDIO_OP_COOKIE,
+};
+
 struct _IO_FILE {
 	unsigned flags;
 	unsigned char *rpos, *rend;
+#ifdef __wasilibc_unmodified_upstream
 	int (*close)(FILE *);
+#endif
 	unsigned char *wend, *wpos;
 #ifdef __wasilibc_unmodified_upstream // WASI doesn't need backwards-compatibility fields.
 	unsigned char *mustbezero_1;
 #endif
 	unsigned char *wbase;
+#ifdef __wasilibc_unmodified_upstream
 	size_t (*read)(FILE *, unsigned char *, size_t);
 	size_t (*write)(FILE *, const unsigned char *, size_t);
 	off_t (*seek)(FILE *, off_t, int);
+#else
+	unsigned char ops;
+#endif
 	unsigned char *buf;
 	size_t buf_size;
 	FILE *prev, *next;
@@ -71,6 +92,40 @@ hidden size_t __stdio_write(FILE *, const unsigned char *, size_t);
 hidden size_t __stdout_write(FILE *, const unsigned char *, size_t);
 hidden off_t __stdio_seek(FILE *, off_t, int);
 hidden int __stdio_close(FILE *);
+
+#ifndef __wasilibc_unmodified_upstream
+hidden size_t __wasi_stdio_read(FILE *, unsigned char *, size_t);
+hidden size_t __wasi_stdio_write(FILE *, const unsigned char *, size_t);
+hidden off_t __wasi_stdio_seek(FILE *, off_t, int);
+hidden int __wasi_stdio_close(FILE *);
+
+extern hidden const unsigned char __wasi_stdio_read_needed;
+extern hidden const unsigned char __wasi_stdio_write_needed;
+extern hidden const unsigned char __wasi_stdio_stdout_write_needed;
+extern hidden const unsigned char __wasi_stdio_seek_needed;
+extern hidden const unsigned char __wasi_stdio_close_needed;
+
+#define __STDIO_USE_OPS(...) \
+	static __attribute__((__used__)) const void *const __stdio_op_refs[] = { __VA_ARGS__ }
+
+hidden size_t __wasi_stdio_sn_write(FILE *, const unsigned char *, size_t);
+hidden size_t __wasi_stdio_string_read(FILE *, unsigned char *, size_t);
+hidden size_t __wasi_stdio_sw_write(FILE *, const unsigned char *, size_t);
+hidden size_t __wasi_stdio_wstring_read(FILE *, unsigned char *, size_t);
+hidden size_t __wasi_stdio_wcsto_read(FILE *, unsigned char *, size_t);
+hidden void __wasi_stdio_wcsto_init(FILE *, unsigned char *, size_t, const void *);
+hidden size_t __wasi_stdio_mem_read(FILE *, unsigned char *, size_t);
+hidden size_t __wasi_stdio_mem_write(FILE *, const unsigned char *, size_t);
+hidden off_t __wasi_stdio_mem_seek(FILE *, off_t, int);
+hidden size_t __wasi_stdio_memstream_write(FILE *, const unsigned char *, size_t);
+hidden off_t __wasi_stdio_memstream_seek(FILE *, off_t, int);
+hidden size_t __wasi_stdio_wmemstream_write(FILE *, const unsigned char *, size_t);
+hidden off_t __wasi_stdio_wmemstream_seek(FILE *, off_t, int);
+hidden size_t __wasi_stdio_cookie_read(FILE *, unsigned char *, size_t);
+hidden size_t __wasi_stdio_cookie_write(FILE *, const unsigned char *, size_t);
+hidden off_t __wasi_stdio_cookie_seek(FILE *, off_t, int);
+hidden int __wasi_stdio_cookie_close(FILE *);
+#endif
 
 hidden int __toread(FILE *);
 hidden int __towrite(FILE *);

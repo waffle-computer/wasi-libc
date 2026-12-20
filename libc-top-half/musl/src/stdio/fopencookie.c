@@ -17,7 +17,11 @@ struct cookie_FILE {
 	unsigned char buf[UNGET+BUFSIZ];
 };
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t cookieread(FILE *f, unsigned char *buf, size_t len)
+#else
+hidden size_t __wasi_stdio_cookie_read(FILE *f, unsigned char *buf, size_t len)
+#endif
 {
 	struct fcookie *fc = f->cookie;
 	ssize_t ret = -1;
@@ -51,7 +55,11 @@ bail:
 	return readlen;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t cookiewrite(FILE *f, const unsigned char *buf, size_t len)
+#else
+hidden size_t __wasi_stdio_cookie_write(FILE *f, const unsigned char *buf, size_t len)
+#endif
 {
 	struct fcookie *fc = f->cookie;
 	ssize_t ret;
@@ -59,7 +67,11 @@ static size_t cookiewrite(FILE *f, const unsigned char *buf, size_t len)
 	if (!fc->iofuncs.write) return len;
 	if (len2) {
 		f->wpos = f->wbase;
+#ifdef __wasilibc_unmodified_upstream
 		if (cookiewrite(f, f->wpos, len2) < len2) return 0;
+#else
+		if (__wasi_stdio_cookie_write(f, f->wpos, len2) < len2) return 0;
+#endif
 	}
 	ret = fc->iofuncs.write(fc->cookie, (const char *) buf, len);
 	if (ret < 0) {
@@ -70,7 +82,11 @@ static size_t cookiewrite(FILE *f, const unsigned char *buf, size_t len)
 	return ret;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static off_t cookieseek(FILE *f, off_t off, int whence)
+#else
+hidden off_t __wasi_stdio_cookie_seek(FILE *f, off_t off, int whence)
+#endif
 {
 	struct fcookie *fc = f->cookie;
 	int res;
@@ -88,7 +104,11 @@ static off_t cookieseek(FILE *f, off_t off, int whence)
 	return off;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static int cookieclose(FILE *f)
+#else
+hidden int __wasi_stdio_cookie_close(FILE *f)
+#endif
 {
 	struct fcookie *fc = f->cookie;
 	if (fc->iofuncs.close) return fc->iofuncs.close(fc->cookie);
@@ -124,11 +144,15 @@ FILE *fopencookie(void *cookie, const char *mode, cookie_io_functions_t iofuncs)
 	f->f.buf_size = sizeof f->buf - UNGET;
 	f->f.lbf = EOF;
 
+#ifdef __wasilibc_unmodified_upstream
 	/* Initialize op ptrs. No problem if some are unneeded. */
 	f->f.read = cookieread;
 	f->f.write = cookiewrite;
 	f->f.seek = cookieseek;
 	f->f.close = cookieclose;
+#else
+	f->f.ops = __STDIO_OP_COOKIE;
+#endif
 
 	/* Add new FILE to open file list */
 	return __ofl_add(&f->f);
