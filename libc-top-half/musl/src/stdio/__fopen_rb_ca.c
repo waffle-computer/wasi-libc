@@ -5,6 +5,13 @@
 #include <wasi/waffle_cancel.h>
 #endif
 
+#ifndef __wasilibc_unmodified_upstream
+__STDIO_USE_OPS(
+	&__wasi_stdio_read_needed,
+	&__wasi_stdio_seek_needed,
+	&__wasi_stdio_close_needed);
+#endif
+
 FILE *__fopen_rb_ca(const char *filename, FILE *f, unsigned char *buf, size_t len)
 {
 	memset(f, 0, sizeof *f);
@@ -24,9 +31,13 @@ FILE *__fopen_rb_ca(const char *filename, FILE *f, unsigned char *buf, size_t le
 	f->flags = F_NOWR | F_PERM;
 	f->buf = buf + UNGET;
 	f->buf_size = len - UNGET;
+#ifdef __wasilibc_unmodified_upstream
 	f->read = __stdio_read;
 	f->seek = __stdio_seek;
 	f->close = __stdio_close;
+#else
+	f->ops = __STDIO_OP_FD;
+#endif
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 	__STDIO_LOCK_RESET(f->lock);
 #endif

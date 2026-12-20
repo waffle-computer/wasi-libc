@@ -6,6 +6,7 @@
 #include <wctype.h>
 #include <wchar.h>
 
+#ifdef __wasilibc_unmodified_upstream
 /* This read function heavily cheats. It knows:
  *  (1) len will always be 1
  *  (2) non-ascii characters don't matter */
@@ -28,12 +29,14 @@ static size_t do_read(FILE *f, unsigned char *buf, size_t len)
 	}
 	return 0;
 }
+#endif
 
 static unsigned long long wcstox(const wchar_t *s, wchar_t **p, int base, unsigned long long lim)
 {
 	wchar_t *t = (wchar_t *)s;
 	unsigned char buf[64];
 	FILE f = {0};
+#ifdef __wasilibc_unmodified_upstream
 	f.flags = 0;
 	f.rpos = f.rend = f.buf = buf + 4;
 	f.buf_size = sizeof buf - 4;
@@ -43,6 +46,10 @@ static unsigned long long wcstox(const wchar_t *s, wchar_t **p, int base, unsign
 	f.read = do_read;
 	while (iswspace(*t)) t++;
 	f.cookie = (void *)t;
+#else
+	while (iswspace(*t)) t++;
+	__wasi_stdio_wcsto_init(&f, buf, sizeof buf, t);
+#endif
 	shlim(&f, 0);
 	unsigned long long y = __intscan(&f, base, 1, lim);
 	if (p) {

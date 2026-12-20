@@ -13,7 +13,7 @@ int fclose(FILE *f)
 #if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle: popen
 	if (f->pipe_pid) head = __ofl_lock();
 #endif
-	r |= f->close(f);
+	r |= __wasi_stdio_close(f);
 
 	/* Past this point, f is closed and any further explict access
 	 * to it is undefined. However, it still exists as an entry in

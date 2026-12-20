@@ -6,6 +6,10 @@
 #include "stdio_impl.h"
 #include <sys/uio.h>
 
+#ifndef __wasilibc_unmodified_upstream
+hidden const unsigned char __wasi_stdio_read_needed = 0;
+#endif
+
 size_t __stdio_read(FILE *f, unsigned char *buf, size_t len)
 {
 	struct iovec iov[2] = {

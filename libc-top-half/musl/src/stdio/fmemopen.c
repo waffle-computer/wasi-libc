@@ -18,7 +18,11 @@ struct mem_FILE {
 	unsigned char buf[UNGET+BUFSIZ], buf2[];
 };
 
+#ifdef __wasilibc_unmodified_upstream
 static off_t mseek(FILE *f, off_t off, int whence)
+#else
+hidden off_t __wasi_stdio_mem_seek(FILE *f, off_t off, int whence)
+#endif
 {
 	ssize_t base;
 	struct cookie *c = f->cookie;
@@ -40,7 +44,11 @@ fail:
 	return c->pos = base+off;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t mread(FILE *f, unsigned char *buf, size_t len)
+#else
+hidden size_t __wasi_stdio_mem_read(FILE *f, unsigned char *buf, size_t len)
+#endif
 {
 	struct cookie *c = f->cookie;
 	size_t rem = c->len - c->pos;
@@ -60,14 +68,22 @@ static size_t mread(FILE *f, unsigned char *buf, size_t len)
 	return len;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t mwrite(FILE *f, const unsigned char *buf, size_t len)
+#else
+hidden size_t __wasi_stdio_mem_write(FILE *f, const unsigned char *buf, size_t len)
+#endif
 {
 	struct cookie *c = f->cookie;
 	size_t rem;
 	size_t len2 = f->wpos - f->wbase;
 	if (len2) {
 		f->wpos = f->wbase;
+#ifdef __wasilibc_unmodified_upstream
 		if (mwrite(f, f->wpos, len2) < len2) return 0;
+#else
+		if (__wasi_stdio_mem_write(f, f->wpos, len2) < len2) return 0;
+#endif
 	}
 	if (c->mode == 'a') c->pos = c->len;
 	rem = c->size - c->pos;
@@ -86,10 +102,12 @@ static size_t mwrite(FILE *f, const unsigned char *buf, size_t len)
 	return len;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static int mclose(FILE *m)
 {
 	return 0;
 }
+#endif
 
 FILE *fmemopen(void *restrict buf, size_t size, const char *restrict mode)
 {
@@ -128,10 +146,14 @@ FILE *fmemopen(void *restrict buf, size_t size, const char *restrict mode)
 	else if (*mode == 'a') f->c.len = f->c.pos = strnlen(buf, size);
 	else if (plus) *f->c.buf = 0;
 
+#ifdef __wasilibc_unmodified_upstream
 	f->f.read = mread;
 	f->f.write = mwrite;
 	f->f.seek = mseek;
 	f->f.close = mclose;
+#else
+	f->f.ops = __STDIO_OP_MEM;
+#endif
 
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 	if (!libc.threaded) __STDIO_LOCK_RESET(f->f.lock);

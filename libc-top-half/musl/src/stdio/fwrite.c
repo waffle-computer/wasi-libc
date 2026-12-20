@@ -7,13 +7,13 @@ size_t __fwritex(const unsigned char *restrict s, size_t l, FILE *restrict f)
 
 	if (!f->wend && __towrite(f)) return 0;
 
-	if (l > f->wend - f->wpos) return f->write(f, s, l);
+	if (l > f->wend - f->wpos) return __wasi_stdio_write(f, s, l);
 
 	if (f->lbf >= 0) {
 		/* Match /^(.*\n|)/ */
 		for (i=l; i && s[i-1] != '\n'; i--);
 		if (i) {
-			size_t n = f->write(f, s, i);
+			size_t n = __wasi_stdio_write(f, s, i);
 			if (n < i) return n;
 			s += i;
 			l -= i;

@@ -10,6 +10,14 @@
 #include <__function___isatty.h>
 #endif
 
+#ifndef __wasilibc_unmodified_upstream
+__STDIO_USE_OPS(
+	&__wasi_stdio_read_needed,
+	&__wasi_stdio_write_needed,
+	&__wasi_stdio_seek_needed,
+	&__wasi_stdio_close_needed);
+#endif
+
 FILE *__fdopen(int fd, const char *mode)
 {
 	FILE *f;
@@ -68,11 +76,15 @@ FILE *__fdopen(int fd, const char *mode)
 #endif
 		f->lbf = '\n';
 
+#ifdef __wasilibc_unmodified_upstream
 	/* Initialize op ptrs. No problem if some are unneeded. */
 	f->read = __stdio_read;
 	f->write = __stdio_write;
 	f->seek = __stdio_seek;
 	f->close = __stdio_close;
+#else
+	f->ops = __STDIO_OP_FD;
+#endif
 
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 	if (!libc.threaded) __STDIO_LOCK_RESET(f->lock);

@@ -20,7 +20,11 @@ struct ms_FILE {
 	unsigned char buf[BUFSIZ];
 };
 
+#ifdef __wasilibc_unmodified_upstream
 static off_t ms_seek(FILE *f, off_t off, int whence)
+#else
+hidden off_t __wasi_stdio_memstream_seek(FILE *f, off_t off, int whence)
+#endif
 {
 	ssize_t base;
 	struct cookie *c = f->cookie;
@@ -42,14 +46,22 @@ fail:
 	return c->pos = base+off;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t ms_write(FILE *f, const unsigned char *buf, size_t len)
+#else
+hidden size_t __wasi_stdio_memstream_write(FILE *f, const unsigned char *buf, size_t len)
+#endif
 {
 	struct cookie *c = f->cookie;
 	size_t len2 = f->wpos - f->wbase;
 	char *newbuf;
 	if (len2) {
 		f->wpos = f->wbase;
+#ifdef __wasilibc_unmodified_upstream
 		if (ms_write(f, f->wbase, len2) < len2) return 0;
+#else
+		if (__wasi_stdio_memstream_write(f, f->wbase, len2) < len2) return 0;
+#endif
 	}
 	if (len + c->pos >= c->space) {
 		len2 = 2*c->space+1 | c->pos+len+1;
@@ -66,10 +78,12 @@ static size_t ms_write(FILE *f, const unsigned char *buf, size_t len)
 	return len;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 static int ms_close(FILE *f)
 {
 	return 0;
 }
+#endif
 
 FILE *open_memstream(char **bufp, size_t *sizep)
 {
@@ -96,9 +110,13 @@ FILE *open_memstream(char **bufp, size_t *sizep)
 	f->f.buf = f->buf;
 	f->f.buf_size = sizeof f->buf;
 	f->f.lbf = EOF;
+#ifdef __wasilibc_unmodified_upstream
 	f->f.write = ms_write;
 	f->f.seek = ms_seek;
 	f->f.close = ms_close;
+#else
+	f->f.ops = __STDIO_OP_MEMSTREAM;
+#endif
 	f->f.mode = -1;
 
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)

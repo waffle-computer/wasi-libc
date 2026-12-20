@@ -10,12 +10,20 @@ struct cookie {
 	size_t l;
 };
 
+#ifdef __wasilibc_unmodified_upstream
 static size_t sw_write(FILE *f, const unsigned char *s, size_t l)
+#else
+hidden size_t __wasi_stdio_sw_write(FILE *f, const unsigned char *s, size_t l)
+#endif
 {
 	size_t l0 = l;
 	int i = 0;
 	struct cookie *c = f->cookie;
+#ifdef __wasilibc_unmodified_upstream
 	if (s!=f->wbase && sw_write(f, f->wbase, f->wpos-f->wbase)==-1)
+#else
+	if (s!=f->wbase && __wasi_stdio_sw_write(f, f->wbase, f->wpos-f->wbase)==-1)
+#endif
 		return -1;
 	while (c->l && l && (i=mbtowc(c->ws, (void *)s, l))>=0) {
 		if (!i) i=1;
@@ -42,7 +50,11 @@ int vswprintf(wchar_t *restrict s, size_t n, const wchar_t *restrict fmt, va_lis
 	struct cookie c = { s, n-1 };
 	FILE f = {
 		.lbf = EOF,
+#ifdef __wasilibc_unmodified_upstream
 		.write = sw_write,
+#else
+		.ops = __STDIO_OP_SW,
+#endif
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 		.lock = __STDIO_LOCK_INIT,
 #endif
@@ -55,7 +67,11 @@ int vswprintf(wchar_t *restrict s, size_t n, const wchar_t *restrict fmt, va_lis
 		return -1;
 	}
 	r = vfwprintf(&f, fmt, ap);
+#ifdef __wasilibc_unmodified_upstream
 	sw_write(&f, 0, 0);
+#else
+	__wasi_stdio_sw_write(&f, 0, 0);
+#endif
 	if (r>=n) {
 		errno = EOVERFLOW;
 		return -1;
