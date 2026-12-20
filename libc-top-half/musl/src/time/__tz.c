@@ -81,7 +81,6 @@ struct tzif_block {
 	const unsigned char *index;
 	const unsigned char *types;
 	const unsigned char *abbrevs;
-	const unsigned char *abbrevs_end;
 	size_t trans_cnt;
 	size_t type_cnt;
 	size_t char_cnt;
@@ -93,15 +92,12 @@ struct tzif_block {
 struct tz_snapshot {
 	volatile int refs;
 	unsigned char *zi;
-	size_t zi_size;
 	const unsigned char *trans;
 	const unsigned char *index;
 	const unsigned char *types;
 	const unsigned char *abbrevs;
-	const unsigned char *abbrevs_end;
 	size_t trans_cnt;
 	size_t type_cnt;
-	size_t char_cnt;
 	int trans_scale;
 	int has_footer;
 	int has_rules;
@@ -503,11 +499,8 @@ static int parse_tzif_block(const unsigned char *buf, size_t total, size_t offse
 	if (memcmp(hdr, tz_magic, sizeof tz_magic) != 0) return 0;
 
 	unsigned char ver = hdr[4];
-	if (!is_v2) {
-		if (ver != '\0' && ver != '2' && ver != '3') return 0;
-	} else if (ver != expected_ver) {
-		return 0;
-	}
+	if (!is_v2 && ver != '\0' && ver != '2' && ver != '3') return 0;
+	if (is_v2 && ver != expected_ver) return 0;
 
 	uint32_t isutcnt = zi_read32(hdr + 20);
 	uint32_t isstdcnt = zi_read32(hdr + 24);
@@ -540,7 +533,6 @@ static int parse_tzif_block(const unsigned char *buf, size_t total, size_t offse
 	out->index = buf + index_off;
 	out->types = buf + types_off;
 	out->abbrevs = buf + abbrevs_off;
-	out->abbrevs_end = buf + abbrevs_off + charcnt;
 	out->trans_cnt = timecnt;
 	out->type_cnt = typecnt;
 	out->char_cnt = charcnt;
@@ -608,15 +600,12 @@ static enum tz_read_status build_tzif_snapshot(unsigned char *buf, size_t total,
 	if (!snap) return TZ_READ_TRANSIENT;
 
 	snap->zi = buf;
-	snap->zi_size = total;
 	snap->trans = active.trans;
 	snap->index = active.index;
 	snap->types = active.types;
 	snap->abbrevs = active.abbrevs;
-	snap->abbrevs_end = active.abbrevs_end;
 	snap->trans_cnt = active.trans_cnt;
 	snap->type_cnt = active.type_cnt;
-	snap->char_cnt = active.char_cnt;
 	snap->trans_scale = active.scale;
 	snap->has_footer = has_footer;
 
@@ -1046,20 +1035,42 @@ static long long rule_to_secs(const int *rule, long long year)
 	return t + 86400LL * (days + 7 * (n - 1)) + rule[4];
 }
 
+static int in_any_interval(long long t, const long long start[3], const long long end[3])
+{
+	for (int i = 0; i < 3; i++) {
+		if (t >= start[i] && t < end[i]) return 1;
+	}
+	return 0;
+}
+
 static int is_dst_active_by_rules(const struct tz_snapshot *snap, long long t, int local)
 {
 	long long y = t / 31556952 + 70;
 	while (__year_to_secs(y, 0) > t) y--;
 	while (__year_to_secs(y + 1, 0) <= t) y++;
 
-	long long t0 = rule_to_secs(snap->r0, y);
-	long long t1 = rule_to_secs(snap->r1, y);
-	if (!local) {
-		t0 += (long long)snap->std_off;
-		t1 += (long long)snap->dst_off;
+	long long s_loc[3], e_loc[3], s_utc[3], e_utc[3];
+	for (int i = 0; i < 3; i++) {
+		long long yr = y - 1 + i;
+		s_loc[i] = rule_to_secs(snap->r0, yr);
+		e_loc[i] = rule_to_secs(snap->r1, yr);
+		s_utc[i] = s_loc[i] + (long long)snap->std_off;
+		e_utc[i] = e_loc[i] + (long long)snap->dst_off;
 	}
-	if (t0 < t1) return t >= t0 && t < t1;
-	return !(t >= t1 && t < t0);
+
+	if (s_utc[1] < e_utc[1]) {
+		if (!local) return in_any_interval(t, s_utc, e_utc);
+		if (e_utc[0] >= s_utc[1] && e_loc[0] < s_loc[1]) e_loc[0] = s_loc[1];
+		if (e_utc[1] >= s_utc[2] && e_loc[1] < s_loc[2]) e_loc[1] = s_loc[2];
+		return in_any_interval(t, s_loc, e_loc);
+	}
+	if (s_utc[1] > e_utc[1]) {
+		if (!local) return !in_any_interval(t, e_utc, s_utc);
+		if (s_utc[0] >= e_utc[1] && s_loc[0] < e_loc[1]) s_loc[0] = e_loc[1];
+		if (s_utc[1] >= e_utc[2] && s_loc[1] < e_loc[2]) s_loc[1] = e_loc[2];
+		return !in_any_interval(t, e_loc, s_loc);
+	}
+	return 0;
 }
 
 void __secs_to_zone_snap(const struct tz_snapshot *snap, long long t, int local,

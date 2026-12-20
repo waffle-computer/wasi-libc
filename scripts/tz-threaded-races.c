@@ -279,13 +279,17 @@ static void run_displaced_explicit_tzset(void)
 	tzset();
 	check_current_zone(14400, "NEW");
 
-	/* Resume displaced explicit tzset(): must discard OLD, retry, and keep NEW */
+	/* Write a third distinct value V3 before resuming displaced worker to prove
+	 * the displaced explicit tzset() genuinely rereads rather than keeping NEW. */
+	write_simple_tzif("/etc/localtime", 21600, 0, "TV3", "<TV3>-6");
+
+	/* Resume displaced explicit tzset(): must discard OLD, reread, and publish V3 */
 	TZ_CHECK(sem_post(&worker_resume) == 0);
 	TZ_CHECK(pthread_join(w, NULL) == 0);
 	active_race = RACE_NONE;
 
-	check_current_zone(14400, "NEW");
-	TZ_CHECK(strcmp(tzname[0], "NEW") == 0);
+	check_current_zone(21600, "TV3");
+	TZ_CHECK(strcmp(tzname[0], "TV3") == 0);
 }
 
 static void run_fork_during_read(int child_branch)

@@ -501,6 +501,154 @@ static void test_legal_dst_and_dispatch(void)
 	expect_utc_fallback("Invalid/Zone");
 }
 
+static void expect_roundtrip_line(int line, time_t epoch, int year, int mon, int mday,
+                                  int hour, int min, int sec, int want_off, int want_dst,
+                                  const char *want_name, int allow_fold_auto)
+{
+	struct tm tm;
+	int saved = EPROTO;
+	errno = saved;
+	if (localtime_r(&epoch, &tm) != &tm || errno != saved) {
+		fprintf(stderr, "FAIL line %d: localtime_r failed (errno=%d)\n", line, errno);
+		abort();
+	}
+	if (tm.tm_year != year - 1900 || tm.tm_mon != mon - 1 || tm.tm_mday != mday ||
+	    tm.tm_hour != hour || tm.tm_min != min || tm.tm_sec != sec ||
+	    tm.tm_gmtoff != want_off || tm.tm_isdst != want_dst ||
+	    !tm.tm_zone || strcmp(tm.tm_zone, want_name) != 0) {
+		fprintf(stderr,
+		        "FAIL line %d: localtime_r(%lld) got %04d-%02d-%02d %02d:%02d:%02d off=%d dst=%d zone='%s'\n",
+		        line, (long long)epoch, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+		        tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_gmtoff, tm.tm_isdst,
+		        tm.tm_zone ? tm.tm_zone : "(null)");
+		abort();
+	}
+
+	/* Round-trip through mktime with explicit tm_isdst */
+	struct tm mk1 = tm;
+	time_t r1 = mktime(&mk1);
+	if (r1 != epoch || mk1.tm_year != tm.tm_year || mk1.tm_mon != tm.tm_mon ||
+	    mk1.tm_mday != tm.tm_mday || mk1.tm_hour != tm.tm_hour || mk1.tm_min != tm.tm_min ||
+	    mk1.tm_sec != tm.tm_sec || mk1.tm_gmtoff != want_off || mk1.tm_isdst != want_dst ||
+	    !mk1.tm_zone || strcmp(mk1.tm_zone, want_name) != 0) {
+		fprintf(stderr, "FAIL line %d: mktime(explicit) got %lld want %lld\n",
+		        line, (long long)r1, (long long)epoch);
+		abort();
+	}
+
+	/* Also verify mktime with tm_isdst = -1 on unambiguous instants */
+	if (allow_fold_auto) return;
+	struct tm mk2 = tm;
+	mk2.tm_isdst = -1;
+	time_t r2 = mktime(&mk2);
+	if (r2 != epoch || mk2.tm_year != tm.tm_year || mk2.tm_mon != tm.tm_mon ||
+	    mk2.tm_mday != tm.tm_mday || mk2.tm_hour != tm.tm_hour || mk2.tm_min != tm.tm_min ||
+	    mk2.tm_sec != tm.tm_sec || mk2.tm_gmtoff != want_off || mk2.tm_isdst != want_dst ||
+	    !mk2.tm_zone || strcmp(mk2.tm_zone, want_name) != 0) {
+		fprintf(stderr, "FAIL line %d: mktime(-1) got %lld want %lld\n",
+		        line, (long long)r2, (long long)epoch);
+		abort();
+	}
+}
+
+#define expect_roundtrip(e, y, mo, d, h, mi, s, off, dst, name) \
+	expect_roundtrip_line(__LINE__, (e), (y), (mo), (d), (h), (mi), (s), (off), (dst), (name), 0)
+#define expect_roundtrip_fold(e, y, mo, d, h, mi, s, off, dst, name) \
+	expect_roundtrip_line(__LINE__, (e), (y), (mo), (d), (h), (mi), (s), (off), (dst), (name), 1)
+
+static void check_all_year_dst_rule(void)
+{
+	expect_roundtrip(1704067199, 2023, 12, 31, 19, 59, 59, -14400, 1, "EDT");
+	expect_roundtrip(1704067200, 2023, 12, 31, 20, 0, 0, -14400, 1, "EDT");
+	expect_roundtrip(1704077999, 2023, 12, 31, 22, 59, 59, -14400, 1, "EDT");
+	expect_roundtrip(1704078000, 2023, 12, 31, 23, 0, 0, -14400, 1, "EDT");
+	expect_roundtrip(1704081599, 2023, 12, 31, 23, 59, 59, -14400, 1, "EDT");
+	expect_roundtrip(1704081600, 2024, 1, 1, 0, 0, 0, -14400, 1, "EDT");
+}
+
+static void test_year_boundary_dst_rules(void)
+{
+	unsigned char buf[4096];
+	const char *p = "/tmp/yb_rule.tzif";
+
+	/* 1a. RFC 9636 §3.3.1 permanent-DST direct POSIX TZ */
+	TZ_CHECK(setenv("TZ", "XXX3EDT4,0/0,J365/23", 1) == 0);
+	tzset();
+	check_all_year_dst_rule();
+
+	/* 1b. RFC 9636 §3.3.1 permanent-DST zero-transition v2 footer */
+	struct tz_tt_spec tt_perm = { -10800, 0, "XXX" };
+	struct tz_build_spec sp_v2 = { '2', 0, NULL, NULL, 1, &tt_perm, "XXX3EDT4,0/0,J365/23" };
+	size_t n = build_tzif_bytes(buf, sizeof buf, &sp_v2);
+	write_file_bytes(p, buf, n);
+	TZ_CHECK(setenv("TZ", p, 1) == 0);
+	tzset();
+	check_all_year_dst_rule();
+
+	/* 1c. RFC 9636 §3.3.1 permanent-DST zero-transition v3 footer (/25) */
+	struct tz_build_spec sp_v3p = { '3', 0, NULL, NULL, 1, &tt_perm, "XXX3EDT4,0/0,J365/25" };
+	n = build_tzif_bytes(buf, sizeof buf, &sp_v3p);
+	write_file_bytes(p, buf, n);
+	tzset();
+	check_all_year_dst_rule();
+
+	/* 2. Jan 1 local transition falling in Dec UTC (STD-2DST,J1/0,J182/0) */
+	TZ_CHECK(setenv("TZ", "STD-2DST,J1/0,J182/0", 1) == 0);
+	tzset();
+	expect_roundtrip(1704059999, 2023, 12, 31, 23, 59, 59, 7200, 0, "STD");
+	expect_roundtrip(1704060000, 2024, 1, 1, 1, 0, 0, 10800, 1, "DST");
+	expect_roundtrip(1704063600, 2024, 1, 1, 2, 0, 0, 10800, 1, "DST");
+	expect_roundtrip(1704067200, 2024, 1, 1, 3, 0, 0, 10800, 1, "DST");
+	expect_roundtrip_fold(1719781199, 2024, 6, 30, 23, 59, 59, 10800, 1, "DST");
+	expect_roundtrip_fold(1719781200, 2024, 6, 30, 23, 0, 0, 7200, 0, "STD");
+	expect_roundtrip(1719784800, 2024, 7, 1, 0, 0, 0, 7200, 0, "STD");
+
+	/* 3. Southern hemisphere crossing Dec 31 / Jan 1 */
+	TZ_CHECK(setenv("TZ", "AEST-10AEDT,M10.1.0,M4.1.0/3", 1) == 0);
+	tzset();
+	expect_roundtrip(1704067199, 2024, 1, 1, 10, 59, 59, 39600, 1, "AEDT");
+	expect_roundtrip(1704067200, 2024, 1, 1, 11, 0, 0, 39600, 1, "AEDT");
+	expect_roundtrip_fold(1712419199, 2024, 4, 7, 2, 59, 59, 39600, 1, "AEDT");
+	expect_roundtrip_fold(1712419200, 2024, 4, 7, 2, 0, 0, 36000, 0, "AEST");
+	expect_roundtrip(1712422800, 2024, 4, 7, 3, 0, 0, 36000, 0, "AEST");
+	expect_roundtrip(1728143999, 2024, 10, 6, 1, 59, 59, 36000, 0, "AEST");
+	expect_roundtrip(1728144000, 2024, 10, 6, 3, 0, 0, 39600, 1, "AEDT");
+
+	/* 4a. Extended v3 negative hour transition (<-02>2<-01>,M3.5.0/-1,M10.5.0/0) */
+	struct tz_tt_spec tt_nuuk = { -7200, 0, "-02" };
+	struct tz_build_spec sp_nuuk = { '3', 0, NULL, NULL, 1, &tt_nuuk, "<-02>2<-01>,M3.5.0/-1,M10.5.0/0" };
+	n = build_tzif_bytes(buf, sizeof buf, &sp_nuuk);
+	write_file_bytes(p, buf, n);
+	TZ_CHECK(setenv("TZ", p, 1) == 0);
+	tzset();
+	expect_roundtrip(1711846799, 2024, 3, 30, 22, 59, 59, -7200, 0, "-02");
+	expect_roundtrip(1711846800, 2024, 3, 31, 0, 0, 0, -3600, 1, "-01");
+	expect_roundtrip_fold(1729990799, 2024, 10, 26, 23, 59, 59, -3600, 1, "-01");
+	expect_roundtrip_fold(1729990800, 2024, 10, 26, 23, 0, 0, -7200, 0, "-02");
+	expect_roundtrip(1729994400, 2024, 10, 27, 0, 0, 0, -7200, 0, "-02");
+
+	/* 4b. Extended v3 >24h transition (EET-2EEST,M3.4.4/50,M10.4.4/50) */
+	struct tz_tt_spec tt_eet = { 7200, 0, "EET" };
+	struct tz_build_spec sp_eet = { '3', 0, NULL, NULL, 1, &tt_eet, "EET-2EEST,M3.4.4/50,M10.4.4/50" };
+	n = build_tzif_bytes(buf, sizeof buf, &sp_eet);
+	write_file_bytes(p, buf, n);
+	tzset();
+	expect_roundtrip(1711756799, 2024, 3, 30, 1, 59, 59, 7200, 0, "EET");
+	expect_roundtrip(1711756800, 2024, 3, 30, 3, 0, 0, 10800, 1, "EEST");
+	expect_roundtrip_fold(1729897199, 2024, 10, 26, 1, 59, 59, 10800, 1, "EEST");
+	expect_roundtrip_fold(1729897200, 2024, 10, 26, 1, 0, 0, 7200, 0, "EET");
+	expect_roundtrip(1729900800, 2024, 10, 26, 2, 0, 0, 7200, 0, "EET");
+
+	/* 4c. Year-crossing extended v3 negative hour (STD0DST-1,J1/-24,J182/0) */
+	struct tz_tt_spec tt_neg = { 0, 0, "STD" };
+	struct tz_build_spec sp_neg = { '3', 0, NULL, NULL, 1, &tt_neg, "STD0DST-1,J1/-24,J182/0" };
+	n = build_tzif_bytes(buf, sizeof buf, &sp_neg);
+	write_file_bytes(p, buf, n);
+	tzset();
+	expect_roundtrip(1703980799, 2023, 12, 30, 23, 59, 59, 0, 0, "STD");
+	expect_roundtrip(1703980800, 2023, 12, 31, 1, 0, 0, 3600, 1, "DST");
+}
+
 static void test_host_zoneinfo_if_present(void)
 {
 	if (access("/host-zoneinfo/Antarctica/Rothera", R_OK) != 0) return;
@@ -723,6 +871,7 @@ int main(int argc, char **argv)
 		test_offset_extremes_and_wide_mktime();
 		test_type0_zero_one_trans_and_rothera();
 		test_legal_dst_and_dispatch();
+		test_year_boundary_dst_rules();
 		test_host_zoneinfo_if_present();
 		puts("core ok");
 		return 0;

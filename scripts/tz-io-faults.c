@@ -131,21 +131,27 @@ int main(void)
 	TZ_CHECK(read_count > 5 && open_balance == 0);
 	check_zone(10800, "IOOK");
 
-	/* 3. Nonblocking FIFO rejection at /etc/localtime and TZ="/tmp/fifo" */
+	/* 3. Nonblocking FIFO rejection at /etc/localtime and TZ="/tmp/fifo".
+	 * Real guest mkfifo + Waffle fork()/execve fd-cleanup integration tests run under
+	 * Waffle's runtime suite (Wasmtime lacks fork/mkfifo); here we assert the exact
+	 * O_RDONLY | O_NONBLOCK | O_CLOEXEC open flags, S_IFIFO rejection, zero reads,
+	 * unconditional close(fd), and errno preservation. */
 	fake_fifo_mode = 1;
+	open_count = 0;
 	read_count = 0;
 	TZ_CHECK(unsetenv("TZ") == 0);
 	int saved = EPROTO;
 	errno = saved;
 	tzset();
-	TZ_CHECK(errno == saved && read_count == 0 && open_balance == 0);
+	TZ_CHECK(errno == saved && open_count == 1 && read_count == 0 && open_balance == 0);
 	check_zone(0, "UTC");
 
+	open_count = 0;
 	read_count = 0;
 	TZ_CHECK(setenv("TZ", "/tmp/fifo", 1) == 0);
 	errno = saved;
 	tzset();
-	TZ_CHECK(errno == saved && read_count == 0 && open_balance == 0);
+	TZ_CHECK(errno == saved && open_count == 1 && read_count == 0 && open_balance == 0);
 	check_zone(0, "UTC");
 	fake_fifo_mode = 0;
 

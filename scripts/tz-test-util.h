@@ -63,7 +63,7 @@ static size_t append_tzif_block(unsigned char *out, size_t pos, size_t cap,
 		abbr_len += n;
 	}
 
-	size_t tcnt = is_v2 ? spec->trans_cnt : (spec->version == '\0' ? spec->trans_cnt : 0);
+	size_t tcnt = (is_v2 || spec->version == '\0') ? spec->trans_cnt : 0;
 	size_t trans_sz = tcnt * (is_v2 ? 8 : 4);
 	size_t need = 44 + trans_sz + tcnt + spec->type_cnt * 6 + abbr_len;
 	TZ_CHECK(pos + need <= cap);
