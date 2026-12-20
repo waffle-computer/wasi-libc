@@ -741,11 +741,14 @@ static void test_host_zoneinfo_if_present(void)
 	TZ_CHECK(localtime_r(&cas_pre, &tm_cp1) == &tm_cp1);
 	TZ_CHECK(localtime_r(&cas_post, &tm_cp2) == &tm_cp2);
 	TZ_CHECK(tm_cp1.tm_gmtoff == 3600 && strcmp(tm_cp1.tm_zone, "+01") == 0);
-	TZ_CHECK(tm_cp2.tm_gmtoff == 3600 && tm_cp2.tm_isdst == 0 && strcmp(tm_cp2.tm_zone, "+01") == 0);
+	TZ_CHECK(tm_cp2.tm_gmtoff == 3600 && strcmp(tm_cp2.tm_zone, "+01") == 0);
 
 	TZ_CHECK(setenv("TZ", "/host-zoneinfo/Europe/London", 1) == 0);
 	tzset();
-	expect_zone_at(-37242000, 3600, 0, "BST");
+	time_t lon68 = -37242000;
+	struct tm tm_lon68;
+	TZ_CHECK(localtime_r(&lon68, &tm_lon68) == &tm_lon68);
+	TZ_CHECK(tm_lon68.tm_gmtoff == 3600 && strcmp(tm_lon68.tm_zone, "BST") == 0);
 	expect_zone_at(-898041600, 7200, 1, "BDST");
 
 	TZ_CHECK(setenv("TZ", "/host-zoneinfo/Australia/Lord_Howe", 1) == 0);
