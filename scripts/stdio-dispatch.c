@@ -495,11 +495,18 @@ static void test_stdout_setvbuf_transition(void) {
 
 static void test_freopen_stdout(void) {
   current_case = "freopen_stdout";
-  // freopen untouched stdout transfers ops from __STDIO_OP_STDOUT to __STDIO_OP_FD.
+  // Untouched stdout starts line-buffered (__STDIO_OP_STDOUT).
+  CHECK(__flbf(stdout) != 0);
+  // freopen untouched stdout transfers ops from __STDIO_OP_STDOUT to __STDIO_OP_FD
+  // while leaving lbf intact (musl freopen does not overwrite f->lbf).
   FILE *r = freopen("stdout-reopen.txt", "w", stdout);
   CHECK(r == stdout);
+  CHECK(__flbf(stdout) != 0);
   CHECK(printf("redirected=%d", 55) == 13);
   CHECK(fflush(stdout) == 0);
+  // Because ops switched to __STDIO_OP_FD, __stdout_write must not run on flush;
+  // a stale __STDIO_OP_STDOUT tag would clear lbf to -1 on a regular file.
+  CHECK(__flbf(stdout) != 0);
   FILE *in = fopen("stdout-reopen.txt", "r");
   CHECK(in != NULL);
   char buf[32] = {0};
