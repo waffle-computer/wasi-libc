@@ -585,8 +585,9 @@ static void test_year_boundary_dst_rules(void)
 	tzset();
 	check_all_year_dst_rule();
 
-	/* 1c. RFC 9636 §3.3.1 permanent-DST zero-transition v3 footer (/25) */
-	struct tz_build_spec sp_v3p = { '3', 0, NULL, NULL, 1, &tt_perm, "XXX3EDT4,0/0,J365/25" };
+	/* 1c. RFC 9636 Appendix A permanent-DST zero-transition v3 footer (EST5EDT,0/0,J365/25) */
+	struct tz_tt_spec tt_est = { -18000, 0, "EST" };
+	struct tz_build_spec sp_v3p = { '3', 0, NULL, NULL, 1, &tt_est, "EST5EDT,0/0,J365/25" };
 	n = build_tzif_bytes(buf, sizeof buf, &sp_v3p);
 	write_file_bytes(p, buf, n);
 	tzset();
@@ -647,6 +648,68 @@ static void test_year_boundary_dst_rules(void)
 	tzset();
 	expect_roundtrip(1703980799, 2023, 12, 30, 23, 59, 59, 0, 0, "STD");
 	expect_roundtrip(1703980800, 2023, 12, 31, 1, 0, 0, 3600, 1, "DST");
+}
+
+static void test_repeated_hour_and_positive_isdst(void)
+{
+	unsigned char buf[4096];
+	const char *p = "/tmp/iqaluit.tzif";
+
+	/* 1. America/Iqaluit 1999-10-31 repeated midnight:
+	 * type 0 = EST -18000 (isdst=0), trans 923209200 -> EDT -14400 (isdst=1),
+	 * trans 941349600 -> CST -21600 (isdst=0), empty footer. */
+	int64_t t_iq[] = { 923209200LL, 941349600LL };
+	uint8_t idx_iq[] = { 1, 2 };
+	struct tz_tt_spec tt_iq[] = {
+		{ -18000, 0, "EST" },
+		{ -14400, 1, "EDT" },
+		{ -21600, 0, "CST" },
+	};
+	struct tz_build_spec sp_iq = { '2', 2, t_iq, idx_iq, 3, tt_iq, "" };
+	size_t n = build_tzif_bytes(buf, sizeof buf, &sp_iq);
+	write_file_bytes(p, buf, n);
+	TZ_CHECK(setenv("TZ", p, 1) == 0);
+	tzset();
+
+	/* Both 1999-10-31 00:00:00 midnights round-trip cleanly with explicit tm_isdst */
+	expect_roundtrip_fold(941342400, 1999, 10, 31, 0, 0, 0, -14400, 1, "EDT");
+	expect_roundtrip_fold(941349600, 1999, 10, 31, 0, 0, 0, -21600, 0, "CST");
+	expect_roundtrip_fold(941356799, 1999, 10, 31, 1, 59, 59, -21600, 0, "CST");
+	expect_roundtrip(941356800, 1999, 10, 31, 2, 0, 0, -21600, 0, "CST");
+
+	/* 2. Positive tm_isdst > 0 (e.g., 2) must behave identically to tm_isdst == 1 */
+	TZ_CHECK(setenv("TZ", ":America/New_York", 1) == 0);
+	tzset();
+
+	time_t jul = 1721001600;
+	struct tm tm_jul;
+	TZ_CHECK(localtime_r(&jul, &tm_jul) == &tm_jul);
+	TZ_CHECK(tm_jul.tm_isdst == 1 && tm_jul.tm_gmtoff == -14400 && strcmp(tm_jul.tm_zone, "EDT") == 0);
+
+	struct tm mk_one = tm_jul;
+	mk_one.tm_isdst = 1;
+	struct tm mk_two = tm_jul;
+	mk_two.tm_isdst = 2;
+	TZ_CHECK(mktime(&mk_one) == jul);
+	TZ_CHECK(mktime(&mk_two) == jul);
+	TZ_CHECK(mk_two.tm_isdst == 1 && mk_two.tm_gmtoff == -14400 && strcmp(mk_two.tm_zone, "EDT") == 0);
+	TZ_CHECK(mk_two.tm_hour == mk_one.tm_hour && mk_two.tm_mday == mk_one.tm_mday);
+
+	/* On a non-DST instant (Jan), tm_isdst = 1 and tm_isdst = 2 must shift identically */
+	time_t jan = 1705276800;
+	struct tm tm_jan;
+	TZ_CHECK(localtime_r(&jan, &tm_jan) == &tm_jan);
+	TZ_CHECK(tm_jan.tm_isdst == 0 && tm_jan.tm_gmtoff == -18000 && strcmp(tm_jan.tm_zone, "EST") == 0);
+
+	struct tm mk_j0 = tm_jan, mk_j1 = tm_jan, mk_j2 = tm_jan;
+	mk_j0.tm_isdst = 0;
+	mk_j1.tm_isdst = 1;
+	mk_j2.tm_isdst = 2;
+	TZ_CHECK(mktime(&mk_j0) == jan);
+	time_t r_j1 = mktime(&mk_j1);
+	time_t r_j2 = mktime(&mk_j2);
+	TZ_CHECK(r_j1 == jan - 3600 && r_j2 == r_j1);
+	TZ_CHECK(mk_j2.tm_isdst == 0 && mk_j2.tm_gmtoff == -18000 && mk_j2.tm_hour == mk_j1.tm_hour);
 }
 
 static void test_host_zoneinfo_if_present(void)
@@ -878,6 +941,7 @@ int main(int argc, char **argv)
 		test_type0_zero_one_trans_and_rothera();
 		test_legal_dst_and_dispatch();
 		test_year_boundary_dst_rules();
+		test_repeated_hour_and_positive_isdst();
 		test_host_zoneinfo_if_present();
 		puts("core ok");
 		return 0;

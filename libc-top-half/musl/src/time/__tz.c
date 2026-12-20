@@ -958,32 +958,136 @@ struct tz_snapshot *__tz_acquire_snapshot(void)
 	return tz_resolve_snapshot(0);
 }
 
-static size_t find_alt_type(const struct tz_snapshot *snap, size_t a)
+static int candidate_matches_local(const struct tz_snapshot *snap, long long t_local,
+                                   int cand_dst, int32_t cand_off)
+{
+	if (cand_off > 0 && t_local < INT64_MIN + cand_off) return 0;
+	if (cand_off < 0 && t_local > INT64_MAX + cand_off) return 0;
+	long long t_utc = t_local - (long long)cand_off;
+	int got_dst = 0, got_off = 0;
+	const char *got_name = 0;
+	__secs_to_zone_snap(snap, t_utc, 0, &got_dst, &got_off, 0, &got_name);
+	return got_dst == cand_dst && got_off == cand_off;
+}
+
+static int try_type_oppoff(const struct tz_snapshot *snap, long long t, int local,
+                           int cur_dst, size_t cand_type, int64_t *fallback,
+                           int *have_fallback, int64_t *exact)
+{
+	int cand_dst = type_isdst(snap, cand_type);
+	if (cand_dst == cur_dst) return 0;
+	int32_t cand_off = type_utoff(snap, cand_type);
+	if (!*have_fallback) {
+		*fallback = (int64_t)cand_off;
+		*have_fallback = 1;
+	}
+	if (!local || !candidate_matches_local(snap, t, cand_dst, cand_off)) return 0;
+	*exact = (int64_t)cand_off;
+	return 1;
+}
+
+static int try_footer_oppoff(const struct tz_snapshot *snap, long long t, int local,
+                             int cur_dst, int64_t *fallback,
+                             int *have_fallback, int64_t *exact)
+{
+	if (!snap->has_footer) return 0;
+	if (!cur_dst && !snap->daylight) return 0;
+	int32_t cand_off = cur_dst ? -snap->std_off : -snap->dst_off;
+	if (!*have_fallback) {
+		*fallback = (int64_t)cand_off;
+		*have_fallback = 1;
+	}
+	if (!local || !candidate_matches_local(snap, t, !cur_dst, cand_off)) return 0;
+	*exact = (int64_t)cand_off;
+	return 1;
+}
+
+static int64_t resolve_pre_first_oppoff(const struct tz_snapshot *snap, long long t, int local)
+{
+	int cur_dst = type_isdst(snap, 0);
+	int64_t fallback = (int64_t)type_utoff(snap, 0);
+	int have_fallback = 0;
+	int64_t exact = 0;
+
+	if (snap->trans_cnt == 0) return fallback;
+	if (try_type_oppoff(snap, t, local, cur_dst, snap->index[0], &fallback, &have_fallback, &exact))
+		return exact;
+	if (snap->trans_cnt == 1 &&
+	    try_footer_oppoff(snap, t, local, cur_dst, &fallback, &have_fallback, &exact))
+		return exact;
+	if (snap->trans_cnt > 1 &&
+	    try_type_oppoff(snap, t, local, cur_dst, snap->index[1], &fallback, &have_fallback, &exact))
+		return exact;
+	return fallback;
+}
+
+static int64_t resolve_trans_oppoff(const struct tz_snapshot *snap, long long t, int local, size_t a)
 {
 	size_t cur = snap->index[a];
 	int cur_dst = type_isdst(snap, cur);
-	if (a > 0 && type_isdst(snap, snap->index[a - 1]) != cur_dst)
-		return snap->index[a - 1];
-	if (a == 0 && type_isdst(snap, 0) != cur_dst)
-		return 0;
-	if (a + 1 < snap->trans_cnt && type_isdst(snap, snap->index[a + 1]) != cur_dst)
-		return snap->index[a + 1];
-	return cur;
+	int64_t fallback = (int64_t)type_utoff(snap, cur);
+	int have_fallback = 0;
+	int64_t exact = 0;
+
+	if (a + 1 < snap->trans_cnt &&
+	    try_type_oppoff(snap, t, local, cur_dst, snap->index[a + 1], &fallback, &have_fallback, &exact))
+		return exact;
+	if (a + 1 == snap->trans_cnt - 1 &&
+	    try_footer_oppoff(snap, t, local, cur_dst, &fallback, &have_fallback, &exact))
+		return exact;
+
+	size_t prev_type = (a > 0) ? snap->index[a - 1] : 0;
+	if (try_type_oppoff(snap, t, local, cur_dst, prev_type, &fallback, &have_fallback, &exact))
+		return exact;
+
+	if (a + 2 < snap->trans_cnt &&
+	    try_type_oppoff(snap, t, local, cur_dst, snap->index[a + 2], &fallback, &have_fallback, &exact))
+		return exact;
+	if (a + 2 == snap->trans_cnt - 1 &&
+	    try_footer_oppoff(snap, t, local, cur_dst, &fallback, &have_fallback, &exact))
+		return exact;
+	if (a >= 2 &&
+	    try_type_oppoff(snap, t, local, cur_dst, snap->index[a - 2], &fallback, &have_fallback, &exact))
+		return exact;
+	if (a == 1 &&
+	    try_type_oppoff(snap, t, local, cur_dst, 0, &fallback, &have_fallback, &exact))
+		return exact;
+
+	return fallback;
 }
 
-static size_t scan_trans(const struct tz_snapshot *snap, long long t, int local, size_t *alt)
+static int64_t resolve_footer_oppoff(const struct tz_snapshot *snap, long long t, int local,
+                                     int f_dst, int32_t f_opp)
+{
+	if (!local || !snap->zi || snap->trans_cnt == 0) return (int64_t)f_opp;
+	if (candidate_matches_local(snap, t, !f_dst, f_opp)) return (int64_t)f_opp;
+
+	int64_t fallback = (int64_t)f_opp;
+	int have_fallback = 1;
+	int64_t exact = 0;
+	size_t n = snap->trans_cnt;
+
+	if (try_type_oppoff(snap, t, 1, f_dst, snap->index[n - 1], &fallback, &have_fallback, &exact))
+		return exact;
+	size_t prev_type = (n >= 2) ? snap->index[n - 2] : 0;
+	if (try_type_oppoff(snap, t, 1, f_dst, prev_type, &fallback, &have_fallback, &exact))
+		return exact;
+	return fallback;
+}
+
+static size_t scan_trans(const struct tz_snapshot *snap, long long t, int local, int64_t *oppoff)
 {
 	size_t n = snap->trans_cnt;
 	if (n == 0) {
 		if (snap->has_footer) return (size_t)-1;
-		if (alt) *alt = 0;
+		if (oppoff) *oppoff = (int64_t)type_utoff(snap, 0);
 		return 0;
 	}
 
 	int64_t first = read_trans_time(snap->trans, snap->trans_scale, 0);
 	int64_t pre_off = local ? (int64_t)type_utoff(snap, 0) : 0;
 	if (is_before_trans(t, pre_off, first)) {
-		if (alt) *alt = snap->index[0];
+		if (oppoff) *oppoff = resolve_pre_first_oppoff(snap, t, local);
 		return 0;
 	}
 
@@ -1002,7 +1106,7 @@ static size_t scan_trans(const struct tz_snapshot *snap, long long t, int local,
 	}
 
 	if (a == n - 1 && snap->has_footer) return (size_t)-1;
-	if (alt) *alt = find_alt_type(snap, a);
+	if (oppoff) *oppoff = resolve_trans_oppoff(snap, t, local, a);
 	return snap->index[a];
 }
 
@@ -1077,13 +1181,13 @@ void __secs_to_zone_snap(const struct tz_snapshot *snap, long long t, int local,
                          int *isdst, int *offset, int64_t *oppoff, const char **zonename)
 {
 	if (snap->zi) {
-		size_t alt = 0;
-		size_t i = scan_trans(snap, t, local, &alt);
+		int64_t alt_off = 0;
+		size_t i = scan_trans(snap, t, local, oppoff ? &alt_off : 0);
 		if (i != (size_t)-1) {
 			*isdst = type_isdst(snap, i);
 			*offset = type_utoff(snap, i);
 			*zonename = snap->type_names[i];
-			if (oppoff) *oppoff = (int64_t)type_utoff(snap, alt);
+			if (oppoff) *oppoff = alt_off;
 			return;
 		}
 	}
@@ -1091,14 +1195,14 @@ void __secs_to_zone_snap(const struct tz_snapshot *snap, long long t, int local,
 	if (snap->daylight && snap->has_rules && is_dst_active_by_rules(snap, t, local)) {
 		*isdst = 1;
 		*offset = -snap->dst_off;
-		if (oppoff) *oppoff = -(int64_t)snap->std_off;
+		if (oppoff) *oppoff = resolve_footer_oppoff(snap, t, local, 1, -snap->std_off);
 		*zonename = snap->tzname[1];
 		return;
 	}
 
 	*isdst = 0;
 	*offset = -snap->std_off;
-	if (oppoff) *oppoff = -(int64_t)snap->dst_off;
+	if (oppoff) *oppoff = resolve_footer_oppoff(snap, t, local, 0, -snap->dst_off);
 	*zonename = snap->tzname[0];
 }
 

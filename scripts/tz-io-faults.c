@@ -132,10 +132,10 @@ int main(void)
 	check_zone(10800, "IOOK");
 
 	/* 3. Nonblocking FIFO rejection at /etc/localtime and TZ="/tmp/fifo".
-	 * Real guest mkfifo + Waffle fork()/execve fd-cleanup integration tests run under
-	 * Waffle's runtime suite (Wasmtime lacks fork/mkfifo); here we assert the exact
-	 * O_RDONLY | O_NONBLOCK | O_CLOEXEC open flags, S_IFIFO rejection, zero reads,
-	 * unconditional close(fd), and errno preservation. */
+	 * Real guest mkfifo and fork()+exec fd-cleanup integration tests are deferred to
+	 * the upcoming Waffle runtime VFS slice (Wasmtime lacks fork/mkfifo); here we
+	 * assert the exact O_RDONLY | O_NONBLOCK | O_CLOEXEC open flags, S_IFIFO
+	 * rejection, zero reads, unconditional close(fd), and errno preservation. */
 	fake_fifo_mode = 1;
 	open_count = 0;
 	read_count = 0;

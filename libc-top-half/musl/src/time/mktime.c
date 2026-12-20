@@ -11,7 +11,7 @@ time_t mktime(struct tm *tm)
 
 	__secs_to_zone_snap(snap, t, 1, &new.tm_isdst, &new.__tm_gmtoff, &opp, &new.__tm_zone);
 
-	if (tm->tm_isdst >= 0 && new.tm_isdst != tm->tm_isdst)
+	if (tm->tm_isdst >= 0 && (tm->tm_isdst > 0) != (new.tm_isdst > 0))
 		t -= opp - (int64_t)new.__tm_gmtoff;
 
 	t -= (int64_t)new.__tm_gmtoff;
