@@ -1967,6 +1967,7 @@ source "$repo_root/scripts/sem-open.sh"
 source "$repo_root/scripts/ppoll-mask.sh"
 source "$repo_root/scripts/setvbuf.sh"
 source "$repo_root/scripts/stdio-dispatch.sh"
+source "$repo_root/scripts/tz-hardening.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
 # Linking the process profile alone must not add this import.

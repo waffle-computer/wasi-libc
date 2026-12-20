@@ -728,6 +728,7 @@ set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
   musl/src/thread/wasi-threads/__wasilibc_busywait.c
   musl/src/thread/wasi-threads/futex.c
   musl/src/thread/wasi-threads/pthread_kill.c
+  musl/src/time/__tz.c
   PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../libc-bottom-half/headers/private")
 
 add_object_library(top-half ${top_half_sources})
