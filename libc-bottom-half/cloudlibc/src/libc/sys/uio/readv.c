@@ -11,6 +11,9 @@
 #include <unistd.h>
 #include <wasi/api.h>
 #include <wasi/waffle_cancel.h>
+#ifdef __wasip1__
+#include <wasi/waffle_continuation_arena.h>
+#endif
 
 #ifdef __wasip1__
 static_assert(offsetof(struct iovec, iov_base) ==
@@ -37,10 +40,16 @@ ssize_t __readv_nocancel(int fildes, const struct iovec *iov, int iovcnt) {
   }
 #if defined(__wasip1__)
   size_t bytes_read;
-  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
-      __WASI_ERRNO_INTR,
-      __imported_wasi_snapshot_preview1_fd_read(
-          fildes, (int32_t)iov, iovcnt, (int32_t)&bytes_read));
+  __wasi_errno_t error;
+  if (__waffle_sleep_read_hook) {
+    error = __waffle_sleep_read_hook(fildes, (const __wasi_iovec_t *)iov,
+                                     (size_t)iovcnt, &bytes_read);
+  } else {
+    error = WAFFLE_CANCEL_WINDOW(
+        __WASI_ERRNO_INTR,
+        __imported_wasi_snapshot_preview1_fd_read(
+            fildes, (int32_t)iov, iovcnt, (int32_t)&bytes_read));
+  }
   if (error != 0) {
     errno = error;
     return -1;

@@ -6,6 +6,9 @@
 #include <errno.h>
 #include <unistd.h>
 #include <wasi/waffle_cancel.h>
+#if defined(__wasip1__)
+#include <wasi/waffle_continuation_arena.h>
+#endif
 
 #if !defined(__wasip1__)
 #include <stddefer.h>
@@ -21,9 +24,14 @@ ssize_t __read_nocancel(int fildes, void *buf, size_t nbyte) {
 #if defined(__wasip1__)
   __wasi_iovec_t iov = {.buf = buf, .buf_len = nbyte};
   size_t bytes_read;
-  __wasi_errno_t error = WAFFLE_CANCEL_WINDOW(
-      __WASI_ERRNO_INTR, __imported_wasi_snapshot_preview1_fd_read(
-                             fildes, (int32_t)&iov, 1, (int32_t)&bytes_read));
+  __wasi_errno_t error;
+  if (__waffle_sleep_read_hook) {
+    error = __waffle_sleep_read_hook(fildes, &iov, 1, &bytes_read);
+  } else {
+    error = WAFFLE_CANCEL_WINDOW(
+        __WASI_ERRNO_INTR, __imported_wasi_snapshot_preview1_fd_read(
+                               fildes, (int32_t)&iov, 1, (int32_t)&bytes_read));
+  }
   if (error != 0) {
     errno = error == ENOTCAPABLE ? EBADF : error;
     return -1;
