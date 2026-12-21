@@ -219,9 +219,13 @@ EOF
       target_idx="${pair##*:}"
       if ! "$objdump" --disassemble-symbols="$sym" "$work/idle-sleep-cancel.wasm" |
           awk -F'\t' -v req="$cancel_req_idx" -v blk="$target_idx" '
-            $2 == "call" && ($3 + 0) == req { seen_req = 1; next }
-            seen_req && !seen_blk && $2 == "loop" { saw_loop = 1 }
-            seen_req && $2 == "call" && ($3 + 0) == blk { seen_blk = 1 }
+            {
+              op = $2
+              gsub(/^[[:space:]]+|[[:space:]]+$/, "", op)
+            }
+            op == "call" && ($3 + 0) == req { seen_req = 1; next }
+            seen_req && !seen_blk && op == "loop" { saw_loop = 1 }
+            seen_req && op == "call" && ($3 + 0) == blk { seen_blk = 1 }
             END { exit !(seen_req && seen_blk && !saw_loop) }
           '; then
         echo "FAIL: $sym did not keep __waffle_cancel_requested adjacent to blocking import without loop" >&2
