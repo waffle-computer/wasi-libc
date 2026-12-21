@@ -104,7 +104,10 @@ done
 
 # waffle-fork.o needs waffle-process.o, as wasiBuildConfiguration's fork profile links them.
 for objects in waffle-locks.o waffle-process.o waffle-sockets.o \
-  waffle-continuation-fork.o "waffle-process.o waffle-fork.o"; do
+  waffle-continuation-fork.o waffle-idle-sleep.o \
+  "waffle-continuation-fork.o waffle-idle-sleep.o" \
+  "waffle-idle-sleep.o waffle-continuation-fork.o" \
+  "waffle-process.o waffle-fork.o"; do
   inputs=()
   for object in $objects; do
     inputs+=("$libdir/$object")

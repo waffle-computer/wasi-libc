@@ -15,6 +15,7 @@
 #endif
 
 #if defined(__wasip1__)
+#include <wasi/waffle_continuation_arena.h>
 #include <wasi/waffle_posix.h>
 
 // Waffle: a marked event carries the descriptor's state as Linux's poll
@@ -137,14 +138,18 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
   size_t nevents;
   __wasi_event_t events[nsubscriptions];
   __wasi_errno_t error;
-  if (mask)
+  if (__waffle_sleep_poll_hook) {
+    error = __waffle_sleep_poll_hook(subscriptions, events, nsubscriptions,
+                                     &nevents, mask ? &mask->bits : NULL);
+  } else if (mask) {
     error = mask->wait(subscriptions, events, nsubscriptions, &nevents,
                        &mask->bits);
-  else
+  } else {
     error = WAFFLE_CANCEL_WINDOW(
         __WASI_ERRNO_INTR, __imported_wasi_snapshot_preview1_poll_oneoff(
                                (int32_t)subscriptions, (int32_t)events,
                                (int32_t)nsubscriptions, (int32_t)&nevents));
+  }
   if (error != 0) {
     // WASI's poll requires at least one subscription, or else it returns
     // `EINVAL`. Since a `poll` with nothing to wait for is valid in POSIX,

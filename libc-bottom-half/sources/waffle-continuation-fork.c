@@ -29,6 +29,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <wasi/waffle_continuation_arena.h>
 #include <wasi/waffle_signal_modes.h>
 
 #include "libc.h"
@@ -43,32 +44,6 @@
 RUNTIME_PROC("fork_reserve") extern int32_t __waffle_rp_fork_reserve(void);
 RUNTIME_PROC("fork_resume") extern int32_t __waffle_rp_fork_resume(void);
 RUNTIME_PROC("signal") extern int32_t __waffle_rp_signal(int32_t signal, int32_t mode);
-
-// Build-time intrinsic; the wafflify pass replaces it. It returns to libc only
-// when the stack has been rewound.
-__attribute__((__import_module__("wafflify"), __import_name__("suspend")))
-extern int32_t __wafflify_suspend(int32_t arena, int32_t len);
-
-#define WAFFLIFY_RESUMED 1
-
-// The arena is a zeroed static buffer, so nothing is allocated between the
-// prepare handlers and the capture. libc never reads or writes it: the pass
-// writes its header, chunk headers and records. Test builds of this object may
-// set __WAFFLE_TEST_FORK_ARENA_BYTES to exercise the pass's chunk growth; the
-// shipped object always uses 64 KiB.
-#ifdef __WAFFLE_TEST_FORK_ARENA_BYTES
-#define WAFFLE_FORK_ARENA_BYTES __WAFFLE_TEST_FORK_ARENA_BYTES
-#else
-#define WAFFLE_FORK_ARENA_BYTES (64 * 1024)
-#endif
-#define WAFFLE_FORK_ARENA_ALIGN 16
-// The pass's 32-byte arena header and the first 16-byte chunk header.
-#define WAFFLE_FORK_ARENA_HEADERS_BYTES 48
-
-_Static_assert(WAFFLE_FORK_ARENA_BYTES % WAFFLE_FORK_ARENA_ALIGN == 0,
-               "the fork arena size must be a multiple of its alignment");
-_Static_assert(WAFFLE_FORK_ARENA_BYTES > WAFFLE_FORK_ARENA_HEADERS_BYTES,
-               "the fork arena must hold the pass's headers and a record");
 
 __attribute__((__visibility__("hidden"), __aligned__(WAFFLE_FORK_ARENA_ALIGN)))
 uint8_t __waffle_fork_arena[WAFFLE_FORK_ARENA_BYTES];
