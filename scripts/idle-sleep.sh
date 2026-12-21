@@ -183,6 +183,54 @@ EOF
     exit 1
   fi
 
+  # 5b. On threads targets, link with real pthread_cancel retained and verify
+  #     the compiled cancellation check stays adjacent to sleep_read and
+  #     sleep_ppoll with zero loop instruction between them.
+  if [[ "$target" == *-threads ]]; then
+    cat > "$work/idle-sleep-cancel-probe.c" <<'EOF'
+#define _GNU_SOURCE
+#include <poll.h>
+#include <pthread.h>
+#include <unistd.h>
+__attribute__((export_name("keep_cancel")))
+int keep_cancel(pthread_t tid) { return pthread_cancel(tid); }
+int main(void) {
+  char buf[8];
+  struct pollfd pfd = {0, POLLIN, 0};
+  (void)read(0, buf, sizeof(buf));
+  (void)poll(&pfd, 1, 0);
+  return 0;
+}
+EOF
+    "${cc[@]}" "$work/idle-sleep-cancel-probe.c" "$libdir/waffle-process.o" "$sleep_object" \
+      -o "$work/idle-sleep-cancel.wasm"
+    local cancel_info cancel_req_idx sleep_read_idx sleep_ppoll_idx
+    cancel_info=$(inspect_wasm "$work/idle-sleep-cancel.wasm")
+    cancel_req_idx=$(printf '%s\n' "$cancel_info" | sed -n 's/^FUNC=__waffle_cancel_requested://p')
+    sleep_read_idx=$(printf '%s\n' "$cancel_info" | sed -n 's/^FUNC=__waffle_rp_sleep_read://p')
+    sleep_ppoll_idx=$(printf '%s\n' "$cancel_info" | sed -n 's/^FUNC=__waffle_rp_sleep_ppoll://p')
+    if [[ -z "$cancel_req_idx" || -z "$sleep_read_idx" || -z "$sleep_ppoll_idx" ]]; then
+      echo "FAIL: missing cancel/sleep indices in threaded cancel probe" >&2
+      exit 1
+    fi
+    local pair sym target_idx
+    for pair in "waffle_sleep_read_once:$sleep_read_idx" "waffle_sleep_ppoll_once:$sleep_ppoll_idx"; do
+      sym="${pair%%:*}"
+      target_idx="${pair##*:}"
+      if ! "$objdump" --disassemble-symbols="$sym" "$work/idle-sleep-cancel.wasm" |
+          awk -F'\t' -v req="$cancel_req_idx" -v blk="$target_idx" '
+            $2 == "call" && ($3 + 0) == req { seen_req = 1; next }
+            seen_req && !seen_blk && $2 == "loop" { saw_loop = 1 }
+            seen_req && $2 == "call" && ($3 + 0) == blk { seen_blk = 1 }
+            END { exit !(seen_req && seen_blk && !saw_loop) }
+          '; then
+        echo "FAIL: $sym did not keep __waffle_cancel_requested adjacent to blocking import without loop" >&2
+        "$objdump" --disassemble-symbols="$sym" "$work/idle-sleep-cancel.wasm" >&2
+        exit 1
+      fi
+    done
+  fi
+
   # 6. Wrapped runtime tests under WASMTIME (both without and with __waffle_fork_longjmp).
   local wraps=(
     -Wl,--wrap=__waffle_rp_sleep_read

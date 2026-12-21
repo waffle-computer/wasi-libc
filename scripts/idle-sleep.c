@@ -35,6 +35,8 @@ static int32_t read_script[MAX_SCRIPT];
 static size_t read_script_len;
 static size_t read_script_pos;
 static const char *read_payload;
+static size_t last_read_iovcnt;
+static size_t last_read_iov_len[2];
 
 static int32_t poll_script[MAX_SCRIPT];
 static size_t poll_script_len;
@@ -64,6 +66,8 @@ static void trace_push(char ch) {
 static void reset_scripts(void) {
   read_script_len = read_script_pos = 0;
   read_payload = NULL;
+  last_read_iovcnt = 0;
+  last_read_iov_len[0] = last_read_iov_len[1] = 0;
   poll_script_len = poll_script_pos = 0;
   last_poll_had_mask = 0;
   last_poll_mask = 0;
@@ -130,6 +134,9 @@ int32_t __wrap___waffle_rp_sleep_read(int32_t fd, const __wasi_iovec_t *iovs,
                                       size_t iovcnt, size_t *nread) {
   (void)fd;
   trace_push('r');
+  last_read_iovcnt = iovcnt;
+  last_read_iov_len[0] = iovcnt > 0 ? iovs[0].buf_len : 0;
+  last_read_iov_len[1] = iovcnt > 1 ? iovs[1].buf_len : 0;
   if (read_script_pos >= read_script_len) return -EIO;
   int32_t rc = read_script[read_script_pos++];
   if (rc == 0) {
@@ -272,8 +279,10 @@ static void test_stdio_fread_paths(void) {
   check("fdopen succeeds", f != NULL);
   if (!f) return;
 
-  // Buffered fread (>= 2 bytes) exercises __readv_nocancel in __stdio_read.
-  char fbuf[8];
+  // 16-byte buffer leaves 8 bytes after UNGET so fread(2) takes __readv_nocancel
+  // with iovecs (1, 8) and the subsequent fread(1) on the drained buffer takes
+  // __read_nocancel with a single 8-byte iovec.
+  char fbuf[16];
   setvbuf(f, fbuf, _IOFBF, sizeof(fbuf));
   reset_scripts();
   read_script[0] = SLEEP_YIELD_RC;
@@ -286,11 +295,12 @@ static void test_stdio_fread_paths(void) {
   errno = SENTINEL_ERRNO;
   size_t n = fread(out, 1, 2, f);
   check("buffered fread count", n == 2 && memcmp(out, "xy", 2) == 0);
+  check("buffered fread uses readv (1, 8)",
+        last_read_iovcnt == 2 && last_read_iov_len[0] == 1 &&
+            last_read_iov_len[1] == 8);
   check("buffered fread trace", strcmp(trace, "rRSMr") == 0);
   check("buffered fread keeps errno", errno == SENTINEL_ERRNO);
 
-  // Unbuffered fread (len == 1, buf_size == 0) exercises __read_nocancel.
-  setvbuf(f, NULL, _IONBF, 0);
   reset_scripts();
   read_script[0] = SLEEP_YIELD_RC;
   read_script[1] = 0;
@@ -301,9 +311,11 @@ static void test_stdio_fread_paths(void) {
   out[0] = 0;
   errno = SENTINEL_ERRNO;
   n = fread(out, 1, 1, f);
-  check("unbuffered fread count", n == 1 && out[0] == 'z');
-  check("unbuffered fread trace", strcmp(trace, "rRSMr") == 0);
-  check("unbuffered fread keeps errno", errno == SENTINEL_ERRNO);
+  check("single-byte buffered fread count", n == 1 && out[0] == 'z');
+  check("single-byte buffered fread uses single-buffer read (8)",
+        last_read_iovcnt == 1 && last_read_iov_len[0] == 8);
+  check("single-byte buffered fread trace", strcmp(trace, "rRSMr") == 0);
+  check("single-byte buffered fread keeps errno", errno == SENTINEL_ERRNO);
 }
 
 static void test_sleep_poll_paths(void) {

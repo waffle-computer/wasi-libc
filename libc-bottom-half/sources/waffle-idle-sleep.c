@@ -78,11 +78,30 @@ static __wasi_errno_t handle_fork_landing(void) {
   return __WASI_ERRNO_NOSYS;
 }
 
+// Keep each single-attempt WAFFLE_CANCEL_WINDOW in a loop-free noinline helper
+// so LLVM cannot hoist __waffle_cancel_requested above the retry loop header
+// (where Wafflify inserts an interrupt checkpoint). Each helper returns before
+// sleep_reserve so reserve -> suspend -> resume remains inline in both hooks.
+static __attribute__((__noinline__)) int32_t
+waffle_sleep_read_once(int fd, const __wasi_iovec_t *iovs, size_t iovcnt,
+                       size_t *nread) {
+  return WAFFLE_CANCEL_WINDOW(
+      -EINTR, __waffle_rp_sleep_read((int32_t)fd, iovs, iovcnt, nread));
+}
+
+static __attribute__((__noinline__)) int32_t
+waffle_sleep_ppoll_once(const __wasi_subscription_t *in, __wasi_event_t *out,
+                        size_t nsubscriptions, size_t *nevents,
+                        const uint64_t *sigmask) {
+  return WAFFLE_CANCEL_WINDOW(
+      -EINTR,
+      __waffle_rp_sleep_ppoll(in, out, nsubscriptions, nevents, sigmask));
+}
+
 __wasi_errno_t __waffle_sleep_read_hook(int fd, const __wasi_iovec_t *iovs,
                                         size_t iovcnt, size_t *nread) {
   for (;;) {
-    int32_t rc = WAFFLE_CANCEL_WINDOW(
-        -EINTR, __waffle_rp_sleep_read((int32_t)fd, iovs, iovcnt, nread));
+    int32_t rc = waffle_sleep_read_once(fd, iovs, iovcnt, nread);
     if (rc == __WAFFLE_SLEEP_YIELD_RC) {
       waffle_idle_sleep_yield();
       continue;
@@ -96,9 +115,8 @@ __wasi_errno_t __waffle_sleep_poll_hook(const __wasi_subscription_t *in,
                                         size_t nsubscriptions, size_t *nevents,
                                         const uint64_t *sigmask) {
   for (;;) {
-    int32_t rc = WAFFLE_CANCEL_WINDOW(
-        -EINTR,
-        __waffle_rp_sleep_ppoll(in, out, nsubscriptions, nevents, sigmask));
+    int32_t rc =
+        waffle_sleep_ppoll_once(in, out, nsubscriptions, nevents, sigmask);
     if (rc > 0)
       return handle_fork_landing();
     if (rc == __WAFFLE_SLEEP_YIELD_RC) {
