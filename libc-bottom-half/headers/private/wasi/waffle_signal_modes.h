@@ -16,6 +16,11 @@
 // or mask. Returns only as a Phase 1 fork child's pending landing (+1).
 #define RP_SIGNAL_ABORT 9
 
+// ORed into RP_SIGNAL_CRITICAL_ENTER: the fork that follows is a vfork. The
+// child borrows the caller's memory, and the caller waits until it execs or
+// ends. The runtime then puts back only the caller's stack.
+#define RP_SIGNAL_FLAG_VFORK 0x400
+
 // Result bits of the exported __waffle_signal_dispatch() -> i32.
 #define RP_DISPATCH_NONE 0
 #define RP_DISPATCH_RAN 1

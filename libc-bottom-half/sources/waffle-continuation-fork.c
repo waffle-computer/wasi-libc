@@ -275,4 +275,21 @@ pid_t fork(void) {
   return rc;
 }
 
-pid_t vfork(void) { return fork(); }
+pid_t vfork(void) {
+#ifdef WAFFLE_THREADED_FORK
+  return fork();
+#else
+  // No handlers, locks or allocator state to put in order: the child has the
+  // caller's memory itself, and the caller does not run beside it.
+  int32_t rc = __waffle_rp_fork_reserve();
+  if (rc < 0)
+    return fail(rc);
+  __waffle_rp_signal(0, RP_SIGNAL_CRITICAL_ENTER | RP_SIGNAL_FLAG_VFORK);
+  if (__wafflify_suspend((int32_t)(uintptr_t)__waffle_fork_arena,
+                         (int32_t)sizeof __waffle_fork_arena) != WAFFLIFY_RESUMED)
+    __builtin_trap();
+  rc = __waffle_rp_fork_resume();
+  (void)__waffle_rp_signal(0, RP_SIGNAL_CRITICAL_EXIT_DISPATCH);
+  return rc < 0 ? fail(rc) : rc;
+#endif
+}
