@@ -142,7 +142,6 @@ __waffle_rp_tty_openpt
 __waffle_rp_waitid
 __waffle_runtime_claim_signal
 __waffle_runtime_fs_chdir
-__waffle_runtime_fs_cwd_route
 __waffle_runtime_fs_fchdir
 __waffle_runtime_fs_fd_add_seals
 __waffle_runtime_fs_fd_filestat_ext

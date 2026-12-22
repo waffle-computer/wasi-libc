@@ -80,9 +80,6 @@ __attribute__((import_module("runtime_fs"), import_name("path_truncate"))) exter
 __waffle_runtime_fs_path_truncate(uint32_t fd, const char *path, uint32_t path_len,
                                   uint64_t size);
 
-__attribute__((import_module("runtime_fs"), import_name("cwd_route"))) extern int32_t
-__waffle_runtime_fs_cwd_route(void);
-
 __attribute__((import_module("runtime_fs"), import_name("chdir"))) extern uint32_t
 __waffle_runtime_fs_chdir(const char *path, uint32_t path_len);
 
@@ -228,8 +225,9 @@ __wasi_errno_t __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
   return (__wasi_errno_t)__waffle_runtime_fs_path_truncate(fd, path, (uint32_t)strlen(path), size);
 }
 
+// The kernel always knows the working directory, so no path has to ask for it.
 int32_t __waffle_cwd_route_hook(void) {
-  return __waffle_runtime_fs_cwd_route();
+  return __WAFFLE_CWD_KERNEL;
 }
 
 __wasi_errno_t __waffle_chdir_hook(const char *path) {

@@ -145,12 +145,19 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
     return -1;
   }
 
-  // Ensure that we can actually obtain the minimal rights needed.
-  __wasi_fdstat_t fsb_cur;
-  __wasi_errno_t error = __wasi_fd_fdstat_get(fd, &fsb_cur);
-  if (error != 0) {
-    errno = error;
-    return -1;
+  // A plain Preview 1 host refuses rights that the directory does not pass on,
+  // so ask for no more than those. Waffle's kernel gives an open what it asks
+  // for, and looks at the directory itself.
+  __wasi_errno_t error;
+  __wasi_rights_t passed_on = ~(__wasi_rights_t)0;
+  if (!__waffle_path_open_hook) {
+    __wasi_fdstat_t fsb_cur;
+    error = __wasi_fd_fdstat_get(fd, &fsb_cur);
+    if (error != 0) {
+      errno = error;
+      return -1;
+    }
+    passed_on = fsb_cur.fs_rights_inheriting;
   }
 
   // Path lookup properties.
@@ -160,8 +167,8 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
 
   // Open file with appropriate rights.
   __wasi_fdflags_t fs_flags = oflag & PREVIEW1_FDFLAGS;
-  __wasi_rights_t fs_rights_base = max & fsb_cur.fs_rights_inheriting;
-  __wasi_rights_t fs_rights_inheriting = fsb_cur.fs_rights_inheriting;
+  __wasi_rights_t fs_rights_base = max & passed_on;
+  __wasi_rights_t fs_rights_inheriting = passed_on;
   __wasi_fd_t newfd;
   __wasi_oflags_t base_oflags =
       (__wasi_oflags_t)((oflag >> PREVIEW1_OFLAGS_SHIFT) & PREVIEW1_OFLAGS);
