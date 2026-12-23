@@ -23,8 +23,9 @@
   (__WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_WRITE | __WASI_RIGHTS_FD_READDIR | \
    __WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_ALLOCATE |                     \
    __WASI_RIGHTS_FD_FILESTAT_SET_SIZE)
-// With the hook, libc does not ask what the directory passes on.
-#define EVERY_RIGHT ((__WASI_RIGHTS_SOCK_ACCEPT << 1) - 1)
+// With the hook, libc does not ask what the directory passes on. It wants all
+// but the last right, which only a socket can have.
+#define EVERY_FILE_RIGHT (__WASI_RIGHTS_SOCK_ACCEPT - 1)
 
 _Static_assert(O_PATH == O_SEARCH, "O_PATH takes O_SEARCH's bit");
 _Static_assert(O_EXEC != O_PATH, "O_EXEC keeps its own bit");
@@ -67,7 +68,7 @@ static void expect_path_only(const char *what, int ret, const char *path,
                              __wasi_lookupflags_t lookup, __wasi_oflags_t oflags) {
   bool ok = ret == -1 && errno == EACCES && seen.calls == 1 && seen.fd == PREOPEN_FD &&
             strcmp(seen.path, path) == 0 && seen.lookup == lookup && seen.oflags == oflags &&
-            (seen.base & DATA_RIGHTS) == 0 && seen.inheriting == EVERY_RIGHT &&
+            (seen.base & DATA_RIGHTS) == 0 && seen.inheriting == EVERY_FILE_RIGHT &&
             seen.fdflags == 0 && seen.mode == 0;
   if (!ok) {
     printf("FAIL %s: ret %d errno %d calls %d fd %u path %s lookup %u oflags %#x base %#llx "

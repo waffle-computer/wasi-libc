@@ -55,9 +55,9 @@ static int openat_p1(int fd, const char *path, int oflag, bool with_mode,
   (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_DIRECTORY | __WASI_OFLAGS_EXCL |        \
    __WASI_OFLAGS_TRUNC)
 #define PREVIEW1_OFLAGS_SHIFT 12
-// Every right that Preview 1 defines, and no bit above them: a host may refuse
-// a call with an unknown right.
-#define PREVIEW1_RIGHTS ((__WASI_RIGHTS_SOCK_ACCEPT << 1) - 1)
+// Every right that a file or a directory can have. Accepting a connection, the
+// last right, is for sockets: a host may refuse an open that asks for it.
+#define PREVIEW1_FILE_RIGHTS (__WASI_RIGHTS_SOCK_ACCEPT - 1)
 #define WAFFLE_PRIVATE_OFLAGS                                                  \
   (__WAFFLE_OFLAGS_NOCTTY | __WAFFLE_OFLAGS_WRITE | __WAFFLE_OFLAGS_CLOEXEC |  \
    __WAFFLE_OFLAGS_PATH)
@@ -152,7 +152,7 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
   // so ask for no more than those. Waffle's kernel gives an open what it asks
   // for, and looks at the directory itself.
   __wasi_errno_t error;
-  __wasi_rights_t passed_on = PREVIEW1_RIGHTS;
+  __wasi_rights_t passed_on = PREVIEW1_FILE_RIGHTS;
   if (!__waffle_path_open_hook) {
     __wasi_fdstat_t fsb_cur;
     error = __wasi_fd_fdstat_get(fd, &fsb_cur);
