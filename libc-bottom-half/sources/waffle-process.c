@@ -13,6 +13,7 @@
 #include <limits.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_process.h>
 #include <wasi/waffle_reserved_signals.h>
+#include <wasi/waffle_start.h>
 #include "../../libc-top-half/musl/src/process/fdop.h"
 
 #define RUNTIME_PROC(name)                                                     \
@@ -66,19 +68,17 @@ RUNTIME_PROC("probe_process") extern int32_t
     __waffle_rp_probe_process(int32_t pid);
 RUNTIME_PROC("waitid") extern int32_t
     __waffle_rp_waitid(int32_t idtype, int32_t id, int32_t options, void *out);
-RUNTIME_PROC("poll") extern int32_t __waffle_rp_poll(const void *subscriptions,
-                                                     uint32_t count,
-                                                     int32_t timeout,
-                                                     void *events);
-RUNTIME_PROC("job_of") extern int32_t __waffle_rp_job_of(int32_t pid);
-RUNTIME_PROC("spawn") extern int32_t __waffle_rp_spawn(const char *json,
-                                                       uint32_t len);
-RUNTIME_PROC("exec") extern int32_t __waffle_rp_exec(const char *json,
-                                                     uint32_t len);
-RUNTIME_PROC("start_status") extern int32_t
-    __waffle_rp_start_status(int32_t pid);
-RUNTIME_PROC("release_start_status") extern int32_t
-    __waffle_rp_release_start_status(int32_t pid);
+
+_Static_assert(offsetof(struct fdop, cmd) == 8 && offsetof(struct fdop, fd) == 12 &&
+                   offsetof(struct fdop, srcfd) == 16 &&
+                   offsetof(struct fdop, oflag) == 20 &&
+                   offsetof(struct fdop, mode) == 24 &&
+                   offsetof(struct fdop, path) == 28,
+               "the kernel reads struct fdop");
+RUNTIME_PROC("spawn") extern int32_t
+    __waffle_rp_spawn(const struct waffle_spawn *request, uint32_t size);
+RUNTIME_PROC("exec") extern int32_t
+    __waffle_rp_exec(const struct waffle_exec *request, uint32_t size);
 RUNTIME_PROC("clock_nanosleep") extern int32_t
     __waffle_rp_clock_nanosleep(int32_t clock_id, int32_t flags,
                                 const void *req, void *rem);
@@ -103,8 +103,6 @@ __attribute__((__visibility__("hidden"))) int32_t (
 // runtime_proc flag bits (docs/host-abi.md, "Descriptor flags").
 #define RP_CLOEXEC 1u
 #define RP_DUP_EXACT 2u
-// runtime_proc.poll subscription kinds.
-#define RP_POLL_CHILD_START 6u
 
 static int fail(int32_t result) {
   errno = -result;
@@ -359,18 +357,6 @@ struct waffle_waitid_result {
 _Static_assert(sizeof(struct waffle_waitid_result) == 20,
                "waffle_waitid_result must be 20 bytes");
 
-struct poll_subscription {
-  uint32_t kind;
-  uint32_t id;
-  uint64_t userdata;
-};
-
-struct poll_event {
-  uint64_t userdata;
-  uint32_t kind;
-  uint32_t flags;
-};
-
 static int decode_waitid_target(idtype_t idtype, id_t id, int32_t *raw_id) {
   switch (idtype) {
   case P_ALL:
@@ -526,265 +512,6 @@ int __waffle_clock_nanosleep_hook(int32_t clock_id, int flags,
   return rc < 0 ? -rc : 0;
 }
 
-struct json_buf {
-  char *data;
-  size_t len;
-  size_t cap;
-  int oom;
-};
-
-static int json_reserve(struct json_buf *buf, size_t extra) {
-  if (buf->oom)
-    return 0;
-  if (extra > SIZE_MAX - buf->len) {
-    buf->oom = 1;
-    return 0;
-  }
-  size_t needed = buf->len + extra;
-  if (needed <= buf->cap)
-    return 1;
-  size_t next = buf->cap ? buf->cap : 256u;
-  while (next < needed) {
-    if (next > SIZE_MAX / 2u) {
-      next = needed;
-      break;
-    }
-    next *= 2u;
-  }
-  char *grown = realloc(buf->data, next);
-  if (!grown) {
-    buf->oom = 1;
-    return 0;
-  }
-  buf->data = grown;
-  buf->cap = next;
-  return 1;
-}
-
-static void json_append_bytes(struct json_buf *buf, const char *s, size_t n) {
-  if (!json_reserve(buf, n))
-    return;
-  memcpy(buf->data + buf->len, s, n);
-  buf->len += n;
-}
-
-static void json_append_lit(struct json_buf *buf, const char *s) {
-  json_append_bytes(buf, s, strlen(s));
-}
-
-static void json_append_char(struct json_buf *buf, char c) {
-  if (!json_reserve(buf, 1u))
-    return;
-  buf->data[buf->len++] = c;
-}
-
-static void json_append_u64(struct json_buf *buf, uint64_t value) {
-  char tmp[24];
-  size_t n = 0;
-  do {
-    tmp[n++] = (char)('0' + (value % 10u));
-    value /= 10u;
-  } while (value != 0u);
-  if (!json_reserve(buf, n))
-    return;
-  while (n > 0u)
-    buf->data[buf->len++] = tmp[--n];
-}
-
-static void json_append_i32(struct json_buf *buf, int32_t value) {
-  if (value < 0) {
-    json_append_char(buf, '-');
-    uint64_t mag = (uint64_t)(-(int64_t)value);
-    json_append_u64(buf, mag);
-    return;
-  }
-  json_append_u64(buf, (uint64_t)value);
-}
-
-static void json_append_escaped_char(struct json_buf *buf, unsigned char ch) {
-  static const char hex[16] = "0123456789abcdef";
-  switch (ch) {
-  case '"':
-    json_append_bytes(buf, "\\\"", 2u);
-    return;
-  case '\\':
-    json_append_bytes(buf, "\\\\", 2u);
-    return;
-  case '\b':
-    json_append_bytes(buf, "\\b", 2u);
-    return;
-  case '\f':
-    json_append_bytes(buf, "\\f", 2u);
-    return;
-  case '\n':
-    json_append_bytes(buf, "\\n", 2u);
-    return;
-  case '\r':
-    json_append_bytes(buf, "\\r", 2u);
-    return;
-  case '\t':
-    json_append_bytes(buf, "\\t", 2u);
-    return;
-  default:
-    break;
-  }
-  if (ch < 0x20u) {
-    char esc[6] = {'\\', 'u', '0', '0', hex[(ch >> 4) & 0xfu], hex[ch & 0xfu]};
-    json_append_bytes(buf, esc, 6u);
-    return;
-  }
-  json_append_char(buf, (char)ch);
-}
-
-static void json_append_strn(struct json_buf *buf, const char *s, size_t n) {
-  json_append_char(buf, '"');
-  for (size_t i = 0; i < n; i++)
-    json_append_escaped_char(buf, (unsigned char)s[i]);
-  json_append_char(buf, '"');
-}
-
-static void json_append_str(struct json_buf *buf, const char *s) {
-  json_append_strn(buf, s, strlen(s));
-}
-
-static void json_append_argv(struct json_buf *buf, char *const argv[]) {
-  json_append_char(buf, '[');
-  if (argv) {
-    for (size_t i = 0; argv[i] != NULL; i++) {
-      if (i > 0u)
-        json_append_char(buf, ',');
-      json_append_str(buf, argv[i]);
-    }
-  }
-  json_append_char(buf, ']');
-}
-
-static void json_append_env(struct json_buf *buf, char *const envp[]) {
-  json_append_char(buf, '{');
-  if (envp) {
-    int first = 1;
-    for (size_t i = 0; envp[i] != NULL; i++) {
-      const char *entry = envp[i];
-      const char *eq = strchr(entry, '=');
-      if (!eq)
-        continue;
-      if (!first)
-        json_append_char(buf, ',');
-      first = 0;
-      json_append_strn(buf, entry, (size_t)(eq - entry));
-      json_append_char(buf, ':');
-      json_append_str(buf, eq + 1);
-    }
-  }
-  json_append_char(buf, '}');
-}
-
-static int json_append_file_actions(struct json_buf *buf,
-                                    const posix_spawn_file_actions_t *fa) {
-  if (!fa || !fa->__actions)
-    return 0;
-  const struct fdop *op = (const struct fdop *)fa->__actions;
-  while (op->next)
-    op = op->next;
-  json_append_lit(buf, ",\"fileActions\":[");
-  int first = 1;
-  for (; op != NULL; op = op->prev) {
-    if (!first)
-      json_append_char(buf, ',');
-    first = 0;
-    switch (op->cmd) {
-    case FDOP_OPEN:
-      json_append_lit(buf, "{\"kind\":\"open\",\"fd\":");
-      json_append_i32(buf, op->fd);
-      json_append_lit(buf, ",\"path\":");
-      json_append_str(buf, op->path);
-      json_append_lit(buf, ",\"oflags\":");
-      json_append_u64(buf, (uint32_t)op->oflag);
-      json_append_lit(buf, ",\"mode\":");
-      json_append_u64(buf, (uint32_t)(op->mode & 0xffffu));
-      json_append_char(buf, '}');
-      break;
-    case FDOP_CLOSE:
-      json_append_lit(buf, "{\"kind\":\"close\",\"fd\":");
-      json_append_i32(buf, op->fd);
-      json_append_char(buf, '}');
-      break;
-    case FDOP_DUP2:
-      json_append_lit(buf, "{\"kind\":\"dup2\",\"oldFd\":");
-      json_append_i32(buf, op->srcfd);
-      json_append_lit(buf, ",\"newFd\":");
-      json_append_i32(buf, op->fd);
-      json_append_char(buf, '}');
-      break;
-    case FDOP_CHDIR:
-      json_append_lit(buf, "{\"kind\":\"chdir\",\"path\":");
-      json_append_str(buf, op->path);
-      json_append_char(buf, '}');
-      break;
-    case FDOP_FCHDIR:
-      json_append_lit(buf, "{\"kind\":\"fchdir\",\"fd\":");
-      json_append_i32(buf, op->fd);
-      json_append_char(buf, '}');
-      break;
-    case FDOP_CLOSEFROM:
-      json_append_lit(buf, "{\"kind\":\"closefrom\",\"lowFd\":");
-      json_append_i32(buf, op->fd);
-      json_append_char(buf, '}');
-      break;
-    default:
-      return EINVAL;
-    }
-  }
-  json_append_char(buf, ']');
-  return 0;
-}
-
-static char *current_process_cwd(int *oom) {
-  *oom = 0;
-  size_t cap = 256u;
-  for (;;) {
-    char *buf = malloc(cap);
-    if (!buf) {
-      *oom = 1;
-      return NULL;
-    }
-    if (getcwd(buf, cap) != NULL && buf[0] == '/')
-      return buf;
-    int err = errno;
-    free(buf);
-    if (err == ENOMEM) {
-      *oom = 1;
-      return NULL;
-    }
-    if (err != ERANGE || cap >= 65536u)
-      return NULL;
-    cap *= 2u;
-  }
-}
-
-static void reap_failed_spawn(int32_t child) {
-  for (;;) {
-    struct waffle_waitid_result raw;
-    int32_t rc = __waffle_rp_waitid(P_PID, child, WEXITED, &raw);
-    if (rc == 0 || rc != -EINTR)
-      return;
-  }
-}
-
-static int finish_spawn_status(int32_t child, int32_t st, pid_t *pid) {
-  __waffle_rp_release_start_status(child);
-  if (st == 0 || st == -ECANCELED) {
-    if (pid)
-      *pid = child;
-    return 0;
-  }
-  if (st > 0) {
-    reap_failed_spawn(child);
-    return (int)st;
-  }
-  return (int)(-st);
-}
-
 static int validate_spawn_attr(const posix_spawnattr_t *attrp) {
   if (!attrp)
     return 0;
@@ -798,95 +525,44 @@ static int validate_spawn_attr(const posix_spawnattr_t *attrp) {
   return 0;
 }
 
-static int spawn_with_cwd(pid_t *restrict pid, const char *restrict path,
-                          const posix_spawn_file_actions_t *file_actions,
-                          const posix_spawnattr_t *restrict attrp,
-                          char *const argv[restrict],
-                          char *const envp[restrict], const char *cwd,
-                          const char *search_path) {
+static int spawn(pid_t *restrict pid, const char *restrict path,
+                 const posix_spawn_file_actions_t *file_actions,
+                 const posix_spawnattr_t *restrict attrp,
+                 char *const argv[restrict], char *const envp[restrict],
+                 const char *search_path) {
   if (!path || path[0] == '\0')
     return ENOENT;
   int attr_err = validate_spawn_attr(attrp);
   if (attr_err != 0)
     return attr_err;
-  int32_t job = __waffle_rp_job_of(0);
-  if (job <= 0)
-    job = 0;
-  struct json_buf buf = {0};
-  json_append_lit(&buf, "{\"executable\":");
-  json_append_str(&buf, path);
-  json_append_lit(&buf, ",\"argv\":");
-  json_append_argv(&buf, argv);
-  json_append_lit(&buf, ",\"env\":");
-  json_append_env(&buf, envp);
-  json_append_lit(&buf, ",\"cwd\":");
-  json_append_str(&buf, cwd);
-  json_append_lit(&buf, ",\"job\":");
-  json_append_i32(&buf, job);
-  json_append_lit(&buf, ",\"exactDescriptors\":true,\"observeStart\":true");
-  if (search_path != NULL) {
-    json_append_lit(&buf, ",\"searchPath\":");
-    json_append_str(&buf, search_path);
-  }
-  int fa_err = json_append_file_actions(&buf, file_actions);
-  if (fa_err != 0) {
-    free(buf.data);
-    return fa_err;
-  }
+  struct waffle_spawn request = {
+      .exec = {path, argv, envp},
+      .search_path = search_path,
+      .actions = file_actions ? file_actions->__actions : NULL,
+  };
+  uint64_t mask, defaults;
   if (attrp && (attrp->__flags & POSIX_SPAWN_SETSIGMASK) != 0) {
-    json_append_lit(&buf, ",\"signalMask\":\"");
-    json_append_u64(&buf, __waffle_application_sigset(&attrp->__mask));
-    json_append_char(&buf, '"');
+    mask = __waffle_application_sigset(&attrp->__mask);
+    request.signal_mask = &mask;
   }
   if (attrp && (attrp->__flags & POSIX_SPAWN_SETSIGDEF) != 0) {
-    json_append_lit(&buf, ",\"signalDefault\":\"");
-    json_append_u64(&buf, __waffle_application_sigset(&attrp->__def));
-    json_append_char(&buf, '"');
+    defaults = __waffle_application_sigset(&attrp->__def);
+    request.signal_default = &defaults;
   }
-  json_append_char(&buf, '}');
-  if (buf.oom || buf.len > UINT32_MAX) {
-    free(buf.data);
-    return ENOMEM;
-  }
-  int32_t child = __waffle_rp_spawn(buf.data, (uint32_t)buf.len);
-  free(buf.data);
+  // The answer comes once the child's program has started or failed to.
+  int32_t child = __waffle_rp_spawn(&request, sizeof request);
   if (child < 0)
     return (int)(-child);
-  for (;;) {
-    int32_t st = __waffle_rp_start_status(child);
-    if (st != -EAGAIN)
-      return finish_spawn_status(child, st, pid);
-    struct poll_subscription sub = {RP_POLL_CHILD_START, (uint32_t)child, 0};
-    struct poll_event ev;
-    int32_t ready = __waffle_rp_poll(&sub, 1u, -1, &ev);
-    if (ready == 0 || ready == -EINTR)
-      continue;
-    if (ready < 0) {
-      int32_t recheck = __waffle_rp_start_status(child);
-      if (recheck != -EAGAIN)
-        return finish_spawn_status(child, recheck, pid);
-      __waffle_rp_release_start_status(child);
-      return (int)(-ready);
-    }
-  }
+  if (pid)
+    *pid = child;
+  return 0;
 }
 
 int posix_spawn(pid_t *restrict pid, const char *restrict path,
                 const posix_spawn_file_actions_t *file_actions,
                 const posix_spawnattr_t *restrict attrp,
                 char *const argv[restrict], char *const envp[restrict]) {
-  int saved_errno = errno;
-  int oom = 0;
-  char *cwd = current_process_cwd(&oom);
-  if (oom) {
-    errno = saved_errno;
-    return ENOMEM;
-  }
-  int err = spawn_with_cwd(pid, path, file_actions, attrp, argv, envp,
-                           cwd ? cwd : "/", NULL);
-  free(cwd);
-  errno = saved_errno;
-  return err;
+  return spawn(pid, path, file_actions, attrp, argv, envp, NULL);
 }
 
 static const char default_search_path[] = "/bin:/usr/bin";
@@ -897,33 +573,13 @@ static int spawnp(pid_t *restrict pid, const char *restrict file,
                   const posix_spawnattr_t *restrict attrp,
                   char *const argv[restrict], char *const envp[restrict],
                   const char *explicit_path) {
-  int saved_errno = errno;
-  if (!file || file[0] == '\0') {
-    errno = saved_errno;
-    return ENOENT;
-  }
-  int attr_err = validate_spawn_attr(attrp);
-  if (attr_err != 0) {
-    errno = saved_errno;
-    return attr_err;
-  }
-  int oom = 0;
-  char *cwd = current_process_cwd(&oom);
-  if (oom) {
-    errno = saved_errno;
-    return ENOMEM;
-  }
   const char *search_path = NULL;
-  if (strchr(file, '/') == NULL) {
+  if (file && strchr(file, '/') == NULL) {
     search_path = explicit_path ? explicit_path : getenv("PATH");
     if (!search_path)
       search_path = default_search_path;
   }
-  int err = spawn_with_cwd(pid, file, file_actions, attrp, argv, envp,
-                           cwd ? cwd : "/", search_path);
-  free(cwd);
-  errno = saved_errno;
-  return err;
+  return spawn(pid, file, file_actions, attrp, argv, envp, search_path);
 }
 
 int posix_spawnp(pid_t *restrict pid, const char *restrict file,
@@ -944,36 +600,10 @@ int __waffle_spawnp_with_path(pid_t *restrict pid, const char *restrict file,
 }
 
 int execve(const char *path, char *const argv[], char *const envp[]) {
-  if (!path || path[0] == '\0') {
-    errno = ENOENT;
-    return -1;
-  }
-  int oom = 0;
-  char *cwd = current_process_cwd(&oom);
-  if (oom) {
-    errno = ENOMEM;
-    return -1;
-  }
-  struct json_buf buf = {0};
-  json_append_lit(&buf, "{\"executable\":");
-  json_append_str(&buf, path);
-  json_append_lit(&buf, ",\"argv\":");
-  json_append_argv(&buf, argv);
-  json_append_lit(&buf, ",\"env\":");
-  json_append_env(&buf, envp);
-  json_append_lit(&buf, ",\"cwd\":");
-  json_append_str(&buf, cwd ? cwd : "/");
-  json_append_lit(&buf, ",\"exactDescriptors\":true}");
-  free(cwd);
-  if (buf.oom || buf.len > UINT32_MAX) {
-    free(buf.data);
-    errno = ENOMEM;
-    return -1;
-  }
-  int32_t res = __waffle_rp_exec(buf.data, (uint32_t)buf.len);
+  const struct waffle_exec request = {path, argv, envp};
+  int32_t res = __waffle_rp_exec(&request, sizeof request);
   if (res > 0 && __waffle_fork_longjmp)
     __waffle_fork_longjmp();
-  free(buf.data);
   if (res < 0)
     return fail(res);
   errno = EIO;

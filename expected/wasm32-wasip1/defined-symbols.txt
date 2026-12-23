@@ -342,7 +342,6 @@ __waffle_abort_link
 __waffle_chdir_hook
 __waffle_chmod
 __waffle_clock_nanosleep_hook
-__waffle_cwd_route_hook
 __waffle_decode_clock_id
 __waffle_epoll_point
 __waffle_fchdir_hook

@@ -7,7 +7,8 @@
 #include <wasi/preopen_path.h>
 
 #ifndef __webp2__
-// Public lookups always select a real preopen, even on the kernel route.
+// Public lookups always select a real preopen, even when the kernel
+// resolves the paths of file calls.
 // Only chdir requests a prefix that must survive a preopen reset.
 int __wasilibc_find_preopen(const char *path, const char **borrowed,
                             char **owned, char **relative, size_t *capacity,

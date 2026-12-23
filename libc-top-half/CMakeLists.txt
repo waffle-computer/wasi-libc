@@ -731,6 +731,11 @@ set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
   musl/src/time/__tz.c
   PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../libc-bottom-half/headers/private")
 
+# Every program measures and copies its arguments and environment as it starts. These two read
+# 16 bytes at a time in every build. The SIMD option turns on the other vector string functions.
+set_source_files_properties(musl/src/string/strlen.c musl/src/string/stpcpy.c PROPERTIES
+  COMPILE_OPTIONS "-msimd128;-D__wasilibc_simd_string")
+
 add_object_library(top-half ${top_half_sources})
 foreach(obj top-half-shared top-half-static)
   target_link_libraries(${obj} PUBLIC musl-top-half-interface)

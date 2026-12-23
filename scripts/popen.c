@@ -1,5 +1,5 @@
 // popen and pclose against stand-in kernel calls. Wasmtime has no processes or pipes, so the
-// guest wraps runtime_proc's pipe2, spawn, start_status, waitid and fd_cloexec. A "pipe" is a
+// guest wraps runtime_proc's pipe2, spawn, waitid and fd_cloexec. A "pipe" is a
 // pair of descriptors on one file in the preopened directory, and a "child" is the command the
 // spawn request names, run by the stand-in: "echo hello" writes to its stdout pipe while it is
 // spawned, "cat" reads its stdin pipe when it is waited for, and "exit N" exits with N.
@@ -14,9 +14,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wasi/api.h>
-#include <wasi/waffle_posix.h>
 #include <wasi/waffle_process.h>
+#include <wasi/waffle_start.h>
 #include <wasi/version.h>
+
+#include "../libc-top-half/musl/src/process/fdop.h"
 
 enum {
   PREOPEN_FD = 3,
@@ -25,7 +27,7 @@ enum {
   MAX_CHILDREN = 16,
   FIRST_PID = 100,
   NAME_SIZE = 32,
-  REQUEST_SIZE = 1024,
+  MAX_ACTIONS = 16,
   CAPTURE_SIZE = 256,
   RP_CLOEXEC = 1,
   EXIT_STATUS = 3,
@@ -49,7 +51,8 @@ static int pipes, children, spawns, interrupted_waits;
 static int32_t last_pipe[2];
 static int stdin_free;
 static struct child child_table[MAX_CHILDREN];
-static char last_request[REQUEST_SIZE];
+static struct fdop actions[MAX_ACTIONS];
+static int last_actions;
 static char captured[CAPTURE_SIZE];
 static int32_t spawn_error;
 
@@ -69,25 +72,6 @@ static int open_pipe_file(int index, __wasi_oflags_t oflags, __wasi_fd_t *fd) {
   pipe_name(index, name);
   return __wasi_path_open(PREOPEN_FD, 0, name, oflags, pipe_rights,
                           pipe_rights, 0, fd);
-}
-
-int32_t __wrap___waffle_runtime_fs_cwd_route(void) {
-  return __WAFFLE_CWD_PREOPENS;
-}
-
-uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t capacity,
-                                          uint32_t *used) {
-  static const char cwd[] = "/work";
-  *used = sizeof cwd - 1;
-  if (capacity < *used)
-    return ERANGE;
-  memcpy(buf, cwd, *used);
-  return 0;
-}
-
-int32_t __wrap___waffle_rp_job_of(int32_t pid) {
-  (void)pid;
-  return 0;
 }
 
 // After the guest gives up stdin, pipe2's lowest free descriptor is fd 0, so the read end goes
@@ -134,22 +118,15 @@ int32_t __wrap___waffle_rp_fd_cloexec(uint32_t fd, int32_t mode) {
 }
 
 // The descriptor the request's dup2 action installs at target, or -1.
-static int dup2_source(const char *request, int target) {
-  const char *action = request;
-  int source;
-  int installed;
-  while ((action = strstr(action, "{\"kind\":\"dup2\",\"oldFd\":")) != NULL) {
-    if (sscanf(action, "{\"kind\":\"dup2\",\"oldFd\":%d,\"newFd\":%d}", &source,
-               &installed) == 2 &&
-        installed == target)
-      return source;
-    action++;
-  }
+static int dup2_source(int target) {
+  for (int i = 0; i < last_actions; i++)
+    if (actions[i].cmd == FDOP_DUP2 && actions[i].fd == target)
+      return actions[i].srcfd;
   return -1;
 }
 
-static int run_child(struct child *c, const char *request) {
-  int out = dup2_source(request, STDOUT_FILENO);
+static int run_child(struct child *c) {
+  int out = dup2_source(STDOUT_FILENO);
   c->stdin_pipe = -1;
   c->status = 0;
   if (strcmp(c->command, "echo hello") == 0) {
@@ -162,7 +139,7 @@ static int run_child(struct child *c, const char *request) {
     return 0;
   }
   if (strcmp(c->command, "cat") == 0) {
-    int in = dup2_source(request, STDIN_FILENO);
+    int in = dup2_source(STDIN_FILENO);
     if (in < 0)
       return -EINVAL;
     c->stdin_pipe = pipe_of_fd[in];
@@ -173,38 +150,38 @@ static int run_child(struct child *c, const char *request) {
   return -ENOENT;
 }
 
-int32_t __wrap___waffle_rp_spawn(const char *json, uint32_t len) {
-  static const char prefix[] = "{\"executable\":\"/bin/sh\",\"argv\":[\"sh\",\"-c\",\"";
+// The kernel copies what the request points to before the call returns.
+static int copy_actions(const struct fdop *newest) {
+  last_actions = 0;
+  for (const struct fdop *op = newest; op; op = op->next) {
+    if (last_actions == MAX_ACTIONS)
+      return -E2BIG;
+    actions[last_actions++] = *op;
+  }
+  return 0;
+}
+
+int32_t __wrap___waffle_rp_spawn(const struct waffle_spawn *request, uint32_t size) {
   spawns++;
-  if (len >= sizeof last_request || children >= MAX_CHILDREN)
+  if (size != sizeof *request)
+    return -EINVAL;
+  if (children >= MAX_CHILDREN || copy_actions(request->actions) != 0)
     return -E2BIG;
-  memcpy(last_request, json, len);
-  last_request[len] = '\0';
   if (spawn_error)
     return spawn_error;
-  if (strncmp(last_request, prefix, sizeof prefix - 1) != 0)
+  char *const *argv = request->exec.argv;
+  if (strcmp(request->exec.path, "/bin/sh") != 0 || request->search_path ||
+      request->exec.envp != environ || strcmp(argv[0], "sh") != 0 ||
+      strcmp(argv[1], "-c") != 0 || argv[3])
     return -EINVAL;
   struct child *c = &child_table[children];
-  const char *command = last_request + sizeof prefix - 1;
-  const char *end = strstr(command, "\"]");
-  if (!end || end - command >= NAME_SIZE)
+  if (strlen(argv[2]) >= NAME_SIZE)
     return -EINVAL;
-  memcpy(c->command, command, end - command);
-  c->command[end - command] = '\0';
-  int result = run_child(c, last_request);
+  strcpy(c->command, argv[2]);
+  int result = run_child(c);
   if (result < 0)
     return result;
   return FIRST_PID + children++;
-}
-
-int32_t __wrap___waffle_rp_start_status(int32_t pid) {
-  (void)pid;
-  return 0;
-}
-
-int32_t __wrap___waffle_rp_release_start_status(int32_t pid) {
-  (void)pid;
-  return 0;
 }
 
 // The child reads all of its stdin pipe, which the parent has closed by now.
@@ -242,18 +219,17 @@ static int is_open(int fd) {
   return __wasi_fd_fdstat_get(fd, &stat) == 0;
 }
 
-static int requested(const char *fmt, int fd) {
-  char action[NAME_SIZE * 2];
-  snprintf(action, sizeof action, fmt, fd);
-  return strstr(last_request, action) != NULL;
+static int closes(int fd) {
+  for (int i = 0; i < last_actions; i++)
+    if (actions[i].cmd == FDOP_CLOSE && actions[i].fd == fd)
+      return 1;
+  return 0;
 }
-
-static int closes(int fd) { return requested("{\"kind\":\"close\",\"fd\":%d}", fd); }
 
 static int close_actions(void) {
   int count = 0;
-  for (const char *at = last_request; (at = strstr(at, "\"kind\":\"close\"")); at++)
-    count++;
+  for (int i = 0; i < last_actions; i++)
+    count += actions[i].cmd == FDOP_CLOSE;
   return count;
 }
 
@@ -264,7 +240,7 @@ static void read_mode(void) {
   if (!f)
     return;
   int reader = fileno(f);
-  int writer = dup2_source(last_request, STDOUT_FILENO);
+  int writer = dup2_source(STDOUT_FILENO);
   check("r installs the write end as stdout", writer >= 0 && writer != reader);
   check("r closes the child's end in the parent", !is_open(writer));
   check("r clears close-on-exec without e", fcntl(reader, F_GETFD) == 0);
@@ -278,7 +254,7 @@ static void write_mode(void) {
   check("popen w", f != NULL);
   if (!f)
     return;
-  int reader = dup2_source(last_request, STDIN_FILENO);
+  int reader = dup2_source(STDIN_FILENO);
   check("w installs the read end as stdin", reader >= 0 && reader != fileno(f));
   check("w closes the child's end in the parent", !is_open(reader));
   check("w writes", fputs("to the child\n", f) >= 0);
@@ -316,7 +292,7 @@ static void concurrent(void) {
     return;
   check("second child closes the first stream", closes(fileno(first)));
   check("second child keeps its own pipe",
-        !closes(dup2_source(last_request, STDOUT_FILENO)));
+        !closes(dup2_source(STDOUT_FILENO)));
   check("first pclose", pclose(first) == 0);
   FILE *third = popen("echo hello", "r");
   check("popen third", third != NULL);
@@ -354,7 +330,7 @@ static void closed_stdin(void) {
     return;
   check("the read end takes fd 0", last_pipe[0] == STDIN_FILENO);
   check("the child installs fd 0 as itself",
-        requested("{\"kind\":\"dup2\",\"oldFd\":%d,\"newFd\":0}", STDIN_FILENO));
+        dup2_source(STDIN_FILENO) == STDIN_FILENO);
   check("the parent closes fd 0", !is_open(STDIN_FILENO));
   check("w writes with stdin closed", fputs("through fd 0\n", f) >= 0);
   check("w pclose with stdin closed", pclose(f) == 0);

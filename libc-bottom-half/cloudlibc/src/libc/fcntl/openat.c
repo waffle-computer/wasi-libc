@@ -55,6 +55,9 @@ static int openat_p1(int fd, const char *path, int oflag, bool with_mode,
   (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_DIRECTORY | __WASI_OFLAGS_EXCL |        \
    __WASI_OFLAGS_TRUNC)
 #define PREVIEW1_OFLAGS_SHIFT 12
+// Every right that a file or a directory can have. Accepting a connection, the
+// last right, is for sockets: a host may refuse an open that asks for it.
+#define PREVIEW1_FILE_RIGHTS (__WASI_RIGHTS_SOCK_ACCEPT - 1)
 #define WAFFLE_PRIVATE_OFLAGS                                                  \
   (__WAFFLE_OFLAGS_NOCTTY | __WAFFLE_OFLAGS_WRITE | __WAFFLE_OFLAGS_CLOEXEC |  \
    __WAFFLE_OFLAGS_PATH)
@@ -145,12 +148,19 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
     return -1;
   }
 
-  // Ensure that we can actually obtain the minimal rights needed.
-  __wasi_fdstat_t fsb_cur;
-  __wasi_errno_t error = __wasi_fd_fdstat_get(fd, &fsb_cur);
-  if (error != 0) {
-    errno = error;
-    return -1;
+  // A plain Preview 1 host refuses rights that the directory does not pass on,
+  // so ask for no more than those. Waffle's kernel gives an open what it asks
+  // for, and looks at the directory itself.
+  __wasi_errno_t error;
+  __wasi_rights_t passed_on = PREVIEW1_FILE_RIGHTS;
+  if (!__waffle_path_open_hook) {
+    __wasi_fdstat_t fsb_cur;
+    error = __wasi_fd_fdstat_get(fd, &fsb_cur);
+    if (error != 0) {
+      errno = error;
+      return -1;
+    }
+    passed_on = fsb_cur.fs_rights_inheriting;
   }
 
   // Path lookup properties.
@@ -160,8 +170,8 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
 
   // Open file with appropriate rights.
   __wasi_fdflags_t fs_flags = oflag & PREVIEW1_FDFLAGS;
-  __wasi_rights_t fs_rights_base = max & fsb_cur.fs_rights_inheriting;
-  __wasi_rights_t fs_rights_inheriting = fsb_cur.fs_rights_inheriting;
+  __wasi_rights_t fs_rights_base = max & passed_on;
+  __wasi_rights_t fs_rights_inheriting = passed_on;
   __wasi_fd_t newfd;
   __wasi_oflags_t base_oflags =
       (__wasi_oflags_t)((oflag >> PREVIEW1_OFLAGS_SHIFT) & PREVIEW1_OFLAGS);

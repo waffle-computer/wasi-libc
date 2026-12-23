@@ -413,7 +413,7 @@ int __wasilibc_resolve_paths(struct __wasilibc_path *first,
 #ifdef __wasip1__
   // Preserve the spelling of both operands. The kernel chooses the root
   // for absolute names and the current directory for relative AT_FDCWD.
-  if (__waffle_cwd_route() == __WAFFLE_CWD_KERNEL) {
+  if (__waffle_kernel_cwd()) {
     if (*first->name == '/')
       first->fd = AT_FDCWD;
     if (second && *second->name == '/')

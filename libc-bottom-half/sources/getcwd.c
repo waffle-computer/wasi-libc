@@ -173,38 +173,19 @@ static char *local_getcwd(char *buf, size_t size) {
 char *getcwd(char *buf, size_t size) {
 #if defined(__wasip1__) || defined(__wasip2__) || defined(__wasip3__)
 #ifdef __wasip1__
-  int kernel = __waffle_cwd_route() == __WAFFLE_CWD_KERNEL;
-  if (!kernel) {
-    lock_cwd();
-    if (!__waffle_cwd_route_hook || __wasilibc_cwd_mallocd)
-      goto local;
-    unlock_cwd();
+  if (__waffle_kernel_cwd()) {
+    char *result = buf;
+    int error =
+        buf ? waffle_getcwd_into(buf, size) : waffle_getcwd_alloc(size, &result);
+    if (error)
+      errno = error;
+    return error ? NULL : result;
   }
-
-  // A first local chdir may publish while the host is reading the name.
-  // Recheck before accepting either its answer or its error.
-  char *result = buf;
-  int error =
-      buf ? waffle_getcwd_into(buf, size) : waffle_getcwd_alloc(size, &result);
-  if (!kernel) {
-    lock_cwd();
-    if (__wasilibc_cwd_mallocd) {
-      if (!buf)
-        free(result);
-      goto local;
-    }
-    unlock_cwd();
-  }
-  if (error)
-    errno = error;
-  return error ? NULL : result;
-
-local:
 #else
   if (__wasilibc_ensure_cwd() < 0)
     return NULL;
-  lock_cwd();
 #endif
+  lock_cwd();
   buf = local_getcwd(buf, size);
   unlock_cwd();
   return buf;

@@ -6,17 +6,18 @@ routing_flags=()
 if [[ "$target" == *-threads ]]; then
   routing_flags+=(-DWITH_BARRIERS -Wl,--wrap=__unlock)
 fi
-"${routing_cc[@]}" "${routing_flags[@]}" "$repo_root/scripts/cwd-route.c" \
-  -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
-  -Wl,--wrap=__waffle_runtime_fs_chdir,--wrap=__waffle_runtime_fs_fchdir \
-  -Wl,--wrap=__waffle_runtime_fs_path_mkfifo,--wrap=fstatat,--wrap=realloc \
-  -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_fdstat_get \
-  -Wl,--wrap=__imported_wasi_snapshot_preview1_path_open \
-  -Wl,--wrap=__waffle_runtime_fs_path_filestat_ext,--wrap=__waffle_runtime_fs_path_truncate \
-  -Wl,--wrap=__wasi_path_rename,--wrap=__wasi_path_link \
-  "$libdir/waffle-process.o" -o "$work/cwd-route.wasm"
+cwd_route=("${routing_cc[@]}" "${routing_flags[@]}" "$repo_root/scripts/cwd-route.c"
+  -Wl,--wrap=__waffle_runtime_fs_getcwd
+  -Wl,--wrap=__waffle_runtime_fs_chdir,--wrap=__waffle_runtime_fs_fchdir
+  -Wl,--wrap=__waffle_runtime_fs_path_mkfifo,--wrap=fstatat,--wrap=realloc
+  -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_fdstat_get
+  -Wl,--wrap=__imported_wasi_snapshot_preview1_path_open
+  -Wl,--wrap=__waffle_runtime_fs_path_filestat_ext,--wrap=__waffle_runtime_fs_path_truncate
+  -Wl,--wrap=__wasi_path_rename,--wrap=__wasi_path_link)
+"${cwd_route[@]}" "$libdir/waffle-process.o" -o "$work/kernel-cwd.wasm"
+"${cwd_route[@]}" -o "$work/local-cwd.wasm"
 "${routing_cc[@]}" "$repo_root/scripts/preopen-eviction.c" \
-  -Wl,--wrap=calloc,--wrap=strdup,--wrap=free,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__wasi_fd_close \
+  -Wl,--wrap=calloc,--wrap=strdup,--wrap=free,--wrap=__wasi_fd_close \
   -Wl,--wrap=__waffle_rp_fd_dup,--wrap=__waffle_rp_fd_cloexec \
   "$libdir/waffle-process.o" -o "$work/preopen-eviction.wasm"
 "${routing_cc[@]}" "$repo_root/scripts/preopen-scan.c" \
@@ -35,21 +36,10 @@ if [[ -n "${WASMTIME:-}" ]]; then
   if [[ "$target" == *-threads ]]; then
     routing_engine+=(-W threads=y,shared-memory=y)
   fi
-  route_guest=("${routing_engine[@]}" "$work/cwd-route.wasm")
-  "${route_guest[@]}" kernel
-  "${route_guest[@]}" preopens
-  for operation in name single pair; do
-    "${route_guest[@]}" "$operation"
-    "${route_guest[@]}" "$operation" error
-  done
+  "${routing_engine[@]}" "$work/kernel-cwd.wasm" kernel
+  "${routing_engine[@]}" "$work/local-cwd.wasm" preopens
   if [[ "$target" == *-threads ]]; then
-    "${route_guest[@]}" barriers
-  fi
-  if "${route_guest[@]}" invalid > "$work/invalid.out" 2>&1 ||
-     ! grep -q 'unreachable' "$work/invalid.out"; then
-    cat "$work/invalid.out" >&2
-    echo "FAIL: invalid cwd route did not trap" >&2
-    exit 1
+    "${routing_engine[@]}" "$work/local-cwd.wasm" barriers
   fi
   "${routing_engine[@]}" "$work/preopen-eviction.wasm"
   mkdir -p "$work/root/b" "$work/mount"

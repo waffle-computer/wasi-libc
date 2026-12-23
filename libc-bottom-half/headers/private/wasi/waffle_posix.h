@@ -6,6 +6,7 @@
 
 #include <__typedef_clockid_t.h>
 #include <__typedef_sigset_t.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <wasi/api.h>
@@ -68,9 +69,8 @@ typedef struct __waffle_filestat_ext {
 
 // The Waffle profile's hooks. waffle-fs-hooks.c defines each over a
 // runtime_fs import; a plain link leaves them null and imports nothing new.
-// Except for the immutable cwd route, filesystem operations return a WASI
-// errno. The cwd, open, truncate, memfd, seal and mapping hooks' answers
-// are final, ENOSYS included.
+// Filesystem operations return a WASI errno. The cwd, open, truncate, memfd,
+// seal and mapping hooks' answers are final, ENOSYS included.
 // For the others, ENOSYS means the host has no such support, and the
 // caller falls back to plain Preview 1. For system information that means
 // one CPU and release "0.0.0", just as when the profile is absent.
@@ -156,24 +156,20 @@ __waffle_path_mkfifo_hook(__wasi_fd_t fd, const char *path, uint32_t mode);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
                             __wasi_filesize_t size);
-enum { __WAFFLE_CWD_PREOPENS = 0, __WAFFLE_CWD_KERNEL = 1 };
-__WAFFLE_HOOK extern int32_t __waffle_cwd_route_hook(void);
-
-#ifndef __WAFFLE_PROFILE_HOOKS_DEFINED
-static inline int32_t __waffle_cwd_route(void) {
-  if (!__waffle_cwd_route_hook)
-    return __WAFFLE_CWD_PREOPENS;
-  int32_t route = __waffle_cwd_route_hook();
-  if (route != __WAFFLE_CWD_PREOPENS && route != __WAFFLE_CWD_KERNEL)
-    __builtin_trap();
-  return route;
-}
-#endif
-
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_chdir_hook(const char *path);
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used);
+
+#ifndef __WAFFLE_PROFILE_HOOKS_DEFINED
+// Whether the kernel resolves absolute paths and those relative to the working
+// directory. It does so for every program with these hooks. A plain link keeps
+// the working directory in libc and resolves both against its preopens.
+static inline bool __waffle_kernel_cwd(void) {
+  return __waffle_getcwd_hook != 0;
+}
+#endif
+
 __WAFFLE_HOOK extern __wasi_errno_t __waffle_sync_hook(void);
 
 // These local profile hooks have no runtime_fs import. A plain link leaves
