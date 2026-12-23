@@ -512,18 +512,9 @@ int __waffle_clock_nanosleep_hook(int32_t clock_id, int flags,
   return rc < 0 ? -rc : 0;
 }
 
-static int validate_spawn_attr(const posix_spawnattr_t *attrp) {
-  if (!attrp)
-    return 0;
-  const int unsupported = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID;
-  const int supported = POSIX_SPAWN_RESETIDS | POSIX_SPAWN_SETSIGDEF |
-                        POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_USEVFORK;
-  if ((attrp->__flags & unsupported) != 0)
-    return ENOSYS;
-  if ((attrp->__flags & ~(unsupported | supported)) != 0)
-    return EINVAL;
-  return 0;
-}
+// What the kernel does for the child before the file actions.
+#define SPAWN_KERNEL_FLAGS                                                     \
+  (POSIX_SPAWN_RESETIDS | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID)
 
 static int spawn(pid_t *restrict pid, const char *restrict path,
                  const posix_spawn_file_actions_t *file_actions,
@@ -532,9 +523,6 @@ static int spawn(pid_t *restrict pid, const char *restrict path,
                  const char *search_path) {
   if (!path || path[0] == '\0')
     return ENOENT;
-  int attr_err = validate_spawn_attr(attrp);
-  if (attr_err != 0)
-    return attr_err;
   struct waffle_spawn request = {
       .exec = {path, argv, envp},
       .search_path = search_path,
@@ -548,6 +536,10 @@ static int spawn(pid_t *restrict pid, const char *restrict path,
   if (attrp && (attrp->__flags & POSIX_SPAWN_SETSIGDEF) != 0) {
     defaults = __waffle_application_sigset(&attrp->__def);
     request.signal_default = &defaults;
+  }
+  if (attrp) {
+    request.flags = attrp->__flags & SPAWN_KERNEL_FLAGS;
+    request.process_group = attrp->__pgrp;
   }
   // The answer comes once the child's program has started or failed to.
   int32_t child = __waffle_rp_spawn(&request, sizeof request);

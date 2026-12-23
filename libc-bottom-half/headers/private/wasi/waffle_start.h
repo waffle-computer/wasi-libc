@@ -26,6 +26,11 @@ struct waffle_spawn {
   // Signal sets, or NULL to leave the mask and the ignored signals alone.
   const uint64_t *signal_mask;
   const uint64_t *signal_default;
+  // POSIX_SPAWN_SETSID, _SETPGROUP and _RESETIDS, as <spawn.h> has them. The
+  // child does these before the file actions, a new session first.
+  uint32_t flags;
+  // The group for POSIX_SPAWN_SETPGROUP, or 0 for one of the child's own.
+  int32_t process_group;
 };
 
 // The size tells the kernel which record it gets.
@@ -39,7 +44,9 @@ _Static_assert(offsetof(struct waffle_spawn, exec) == 0 &&
                    offsetof(struct waffle_spawn, actions) == 16 &&
                    offsetof(struct waffle_spawn, signal_mask) == 20 &&
                    offsetof(struct waffle_spawn, signal_default) == 24 &&
-                   sizeof(struct waffle_spawn) == 28,
+                   offsetof(struct waffle_spawn, flags) == 28 &&
+                   offsetof(struct waffle_spawn, process_group) == 32 &&
+                   sizeof(struct waffle_spawn) == 36,
                "the kernel reads struct waffle_spawn");
 
 #endif

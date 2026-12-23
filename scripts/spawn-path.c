@@ -25,6 +25,8 @@ static struct {
   const struct fdop *actions;
   uint64_t mask, defaults;
   int has_mask, has_defaults;
+  uint32_t flags;
+  pid_t process_group;
 } want;
 static int calls;
 
@@ -43,6 +45,8 @@ int32_t __wrap___waffle_rp_spawn(const struct waffle_spawn *request, uint32_t si
   assert(!request->signal_default == !want.has_defaults);
   assert(!want.has_mask || *request->signal_mask == want.mask);
   assert(!want.has_defaults || *request->signal_default == want.defaults);
+  assert(request->flags == want.flags);
+  assert(request->process_group == want.process_group);
   calls++;
   return -ENOENT;
 }
@@ -125,6 +129,29 @@ static void signals(char *const argv[], char *const envp[]) {
   assert(posix_spawnattr_destroy(&attr) == 0);
 }
 
+// The kernel makes the session and joins the group, and says what Linux says.
+static void places(char *const argv[], char *const envp[]) {
+  static const short all[] = {POSIX_SPAWN_SETPGROUP, POSIX_SPAWN_SETSID, POSIX_SPAWN_RESETIDS,
+                              POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID};
+  static const pid_t groups[] = {0, 1234, -1};
+  posix_spawnattr_t attr;
+  pid_t pid = -1;
+  assert(posix_spawnattr_init(&attr) == 0);
+  // This one is a hint, and there is nothing to do for it.
+  assert(posix_spawnattr_setflags(&attr, POSIX_SPAWN_USEVFORK) == 0);
+  refused(posix_spawn(&pid, "tool", NULL, &attr, argv, envp), pid);
+  for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i) {
+    for (size_t j = 0; j < sizeof groups / sizeof groups[0]; ++j) {
+      want.flags = all[i];
+      want.process_group = groups[j];
+      assert(posix_spawnattr_setflags(&attr, all[i]) == 0);
+      assert(posix_spawnattr_setpgroup(&attr, groups[j]) == 0);
+      refused(posix_spawn(&pid, "tool", NULL, &attr, argv, envp), pid);
+    }
+  }
+  assert(posix_spawnattr_destroy(&attr) == 0);
+}
+
 int main(void) {
   assert(setenv("PATH", "/parent", 1) == 0);
   // The child's environment and the search path are independent.
@@ -136,6 +163,8 @@ int main(void) {
   paths(argv, envp);
   file_actions(argv, envp);
   signals(argv, envp);
+  want.has_mask = want.has_defaults = 0;
+  places(argv, envp);
   puts("spawn path ok");
   return 0;
 }
