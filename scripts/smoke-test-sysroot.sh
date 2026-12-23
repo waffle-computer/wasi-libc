@@ -197,10 +197,8 @@ rp_mode() {
 
 check_cwd_imports() {
   local info=$1
-  if [[ $(grep -Fc 'IMPORT=runtime_fs.cwd_route:' <<< "$info") != 1 ]] ||
-     ! grep -Fxq 'IMPORT=runtime_fs.cwd_route:()->(i32)' <<< "$info" ||
-     ! grep -Fxq 'IMPORT=runtime_fs.getcwd:(i32,i32,i32)->(i32)' <<< "$info" ||
-     grep -Fq 'IMPORT=runtime_proc.cwd:' <<< "$info"; then
+  if grep -Eq '^IMPORT=(runtime_fs\.cwd_route|runtime_proc\.cwd):' <<< "$info" ||
+     ! grep -Fxq 'IMPORT=runtime_fs.getcwd:(i32,i32,i32)->(i32)' <<< "$info"; then
     echo "FAIL: unexpected filesystem cwd imports" >&2
     echo "$info" >&2
     exit 1
@@ -258,7 +256,7 @@ profile_info=$(inspect_wasm "$work/profile.wasm")
 check_cwd_imports "$profile_info"
 if [[ $(grep -Fc 'IMPORT=runtime_fs.path_open_mode:' <<< "$profile_info") != 1 ]] ||
    grep -Eq '^IMPORT=runtime_proc\.fd_(cloexec|dup):' <<< "$profile_info"; then
-  echo "FAIL: open must use the filesystem cwd and install O_CLOEXEC in path_open_mode" >&2
+  echo "FAIL: open must install O_CLOEXEC in path_open_mode" >&2
   echo "$profile_info" >&2
   exit 1
 fi
@@ -464,8 +462,8 @@ fi
 #     bits naming none). A stock link imports nothing and its FIFO calls fail with ENOSYS. The hook
 #     guest links its own recording hook instead of waffle-process.o, so with WASMTIME set it
 #     checks the dirfd, relative path and mode libc hands the host, and the errno it returns, for
-#     absolute paths, a dirfd, and relative paths after chdir. The kernel-cwd guest also answers
-#     the cwd_route hook and requires the kernel working directory route.
+#     absolute paths, a dirfd, and relative paths after chdir. The kernel-cwd guest also links a
+#     chdir hook, so libc leaves every path to the kernel.
 cat > "$work/fifo-types.h" <<'EOF'
 #include <errno.h>
 #include <fcntl.h>
@@ -603,7 +601,7 @@ int main(void) {
   return fifo_failures != 0;
 }
 EOF
-# The kernel route preserves both absolute and relative spellings, even
+# The kernel gets absolute and relative paths as they are spelled, even
 # without a preopen. Wasmtime itself cannot open a kernel AT_FDCWD path.
 cat > "$work/fifo-kernel-cwd.c" <<'EOF'
 #include <stdlib.h>
@@ -616,7 +614,9 @@ static char seen_path[32];
 static uint32_t seen_mode;
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_posix.h>
-int32_t __waffle_cwd_route_hook(void) { return __WAFFLE_CWD_KERNEL; }
+__wasi_errno_t __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used) {
+  return __WASI_ERRNO_NOSYS;
+}
 __wasi_errno_t __waffle_path_mkfifo_hook(__wasi_fd_t fd, const char *path, uint32_t mode) {
   calls++;
   seen_fd = fd;
@@ -1061,7 +1061,9 @@ static char seen_path[32];
 static __wasi_filesize_t seen_size;
 #define __WAFFLE_PROFILE_HOOKS_DEFINED
 #include <wasi/waffle_posix.h>
-int32_t __waffle_cwd_route_hook(void) { return __WAFFLE_CWD_KERNEL; }
+__wasi_errno_t __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used) {
+  return __WASI_ERRNO_NOSYS;
+}
 __wasi_errno_t __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
                                            __wasi_filesize_t size) {
   calls++;
@@ -3086,8 +3088,8 @@ if [[ -n "${WASMTIME:-}" ]]; then
     "$work/sigtimedwait-behavior.wasm"
 fi
 
-# 6. Process wait/waitpid/waitid/posix_spawn guest: exact waitid & release_start_status
-#    imports and zero retired runtime_proc.wait/wait_pid imports.
+# 6. Process wait/waitpid/waitid/posix_spawn guest: exact waitid and spawn imports, and none of
+#    the calls that asked for the child's job, its start or the working directory.
 cat > "$work/wait-spawn.c" <<'EOF'
 #define _POSIX_C_SOURCE 200809L
 #include <spawn.h>
@@ -3109,46 +3111,29 @@ EOF
   -Wl,--gc-sections -Wl,--max-memory=268435456 \
   "$work/wait-spawn.c" "$libdir/waffle-process.o" -o "$work/wait-spawn.wasm"
 wait_info=$(inspect_wasm "$work/wait-spawn.wasm")
-check_cwd_imports "$wait_info"
 for spec in \
   "waitid:(i32,i32,i32,i32)->(i32)" \
-  "start_status:(i32)->(i32)" \
-  "release_start_status:(i32)->(i32)"; do
+  "spawn:(i32,i32)->(i32)"; do
   if ! grep -qx "IMPORT=runtime_proc.$spec" <<< "$wait_info"; then
     echo "FAIL: wait/spawn guest missing runtime_proc.$spec import" >&2
     exit 1
   fi
 done
-if grep -Eq '^IMPORT=runtime_proc\.(wait|wait_pid):' <<< "$wait_info"; then
-  echo "FAIL: wait/spawn guest still imported retired runtime_proc.wait/wait_pid" >&2
+if grep -Eq '^IMPORT=runtime_(proc\.(wait|wait_pid|job_of|poll|start_status|release_start_status)|fs\.(getcwd|cwd_route)):' \
+    <<< "$wait_info"; then
+  echo "FAIL: wait/spawn guest asked the kernel for more than spawn and waitid" >&2
   exit 1
 fi
 
-# The child environment and the search path are independent spawn inputs.
+# The record of posix_spawn and posix_spawnp, field by field.
 "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
-  -I "$repo_root/libc-bottom-half/headers/private" \
-  -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
-  -Wl,--wrap=__waffle_rp_job_of -Wl,--wrap=__waffle_rp_spawn \
+  -I "$repo_root/libc-bottom-half/headers/private" -Wl,--wrap=__waffle_rp_spawn \
   -Wl,--max-memory=268435456 "$repo_root/scripts/spawn-path.c" \
   "$libdir/waffle-process.o" -o "$work/spawn-path.wasm"
 if [[ -n "${WASMTIME:-}" ]]; then
   "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y \
-    "$work/spawn-path.wasm" > "$work/spawn-path.jsonl"
-  python3 - "$work/spawn-path.jsonl" <<'PY'
-import json, sys
-with open(sys.argv[1]) as stream:
-    calls = [json.loads(line) for line in stream]
-assert [call["searchPath"] for call in calls[:4]] == [
-    "/parent", ":/other", "", "/bin:/usr/bin"
-], calls
-assert [call["executable"] for call in calls] == ["tool"] * 4 + ["./tool", "tool", "tool"], calls
-assert all("searchPath" not in call for call in calls[4:6]), calls
-assert calls[6]["searchPath"] == "/bin:/usr/bin", calls
-for call in calls:
-    assert call["cwd"] == "/work", call
-    assert call["env"] == {"PATH": ":/other"}, call
-    assert call["fileActions"] == [{"kind": "chdir", "path": "child"}], call
-PY
+    "$work/spawn-path.wasm" > "$work/spawn-path.out"
+  diff -u <(echo 'spawn path ok') "$work/spawn-path.out"
 fi
 
 # 6b. <spawn.h> defines a scheduler flag only with the calls that set it. CPython's

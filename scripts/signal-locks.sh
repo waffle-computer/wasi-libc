@@ -35,8 +35,8 @@ check_signal_locks() {
   "${cc[@]}" "${flags[@]}" -I "$repo_root/libc-bottom-half/headers/private" \
     -I "$repo_root/libc-top-half/headers/private" \
     -Wl,--wrap=__waffle_runtime_signal,--wrap=__waffle_runtime_signal_mask \
-    -Wl,--wrap=__waffle_runtime_claim_signal,--wrap=__waffle_runtime_fs_cwd_route \
-    -Wl,--wrap=__waffle_runtime_fs_getcwd,--wrap=fstatat,--wrap=__waffle_signal_lock_enter,--wrap=__waffle_signal_lock_leave \
+    -Wl,--wrap=__waffle_runtime_claim_signal \
+    -Wl,--wrap=__waffle_signal_lock_enter,--wrap=__waffle_signal_lock_leave \
     -Wl,--wrap=__wasi_fd_prestat_get,--wrap=__wasi_fd_prestat_dir_name \
     -Wl,--wrap=__wasi_fd_fdstat_get,--wrap=__wasi_fd_close \
     -Wl,--wrap=__wasi_fd_renumber,--wrap=__waffle_rp_fd_dup \

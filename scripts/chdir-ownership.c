@@ -114,27 +114,6 @@ int __wrap___wasilibc_find_abspath_owned(const char *path, char **prefix,
   return fd;
 }
 
-#ifdef WITH_HOOKS
-#define __WAFFLE_PROFILE_HOOKS_DEFINED
-#include <wasi/waffle_posix.h>
-int32_t __waffle_cwd_route_hook(void) { return __WAFFLE_CWD_PREOPENS; }
-static const char *kernel_cwd = "/";
-static int chdir_hook_calls;
-__wasi_errno_t __waffle_chdir_hook(const char *path) {
-  (void)path;
-  __atomic_add_fetch(&chdir_hook_calls, 1, __ATOMIC_SEQ_CST);
-  return __WASI_ERRNO_NOSYS;
-}
-__wasi_errno_t __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used) {
-  uint32_t len = (uint32_t)strlen(kernel_cwd);
-  *used = len;
-  if (capacity < len)
-    return __WASI_ERRNO_RANGE;
-  memcpy(buf, kernel_cwd, len);
-  return 0;
-}
-#endif
-
 static void expect_cwd(const char *what, const char *want) {
   char buf[64];
   const char *got = getcwd(buf, sizeof buf);
@@ -335,18 +314,6 @@ static void concurrent(const char *target, const char *other, enum pause_point p
 }
 #endif
 
-#ifdef WITH_HOOKS
-static const char *start_cwd(int scoped) {
-  kernel_cwd = scoped ? "/sandbox" : "/";
-  return kernel_cwd;
-}
-#else
-static const char *start_cwd(int scoped) {
-  (void)scoped;
-  return "/";
-}
-#endif
-
 static int run_phase(const char *phase, const char *first, const char *second) {
   if (strcmp(phase, "sequential") == 0) {
     sequential(first, second);
@@ -381,7 +348,7 @@ int main(int argc, char **argv) {
   snprintf(first, sizeof first, "%s/d", mount);
   snprintf(second, sizeof second, "%s/d/e", mount);
   initial_cwd = __wasilibc_cwd;
-  expect_cwd("initial cwd", start_cwd(scoped));
+  expect_cwd("initial cwd", "/");
   // The first path lookup also sets up the preopens, which frees its own scratch. Do it here,
   // before any chdir is tracked.
   struct stat st;
@@ -403,9 +370,6 @@ int main(int argc, char **argv) {
     reset_during_change(scoped ? "/sandbox/file" : "/file", ENOTDIR, first);
   }
   check("the literal initial cwd was never freed", freed_initial == 0);
-#ifdef WITH_HOOKS
-  check("local changes never call the host", chdir_hook_calls == 0);
-#endif
   printf("%s chdir-ownership %s %s\n", failures ? "FAIL" : "ok", argv[1], argv[2]);
   return failures != 0;
 }

@@ -61,7 +61,7 @@ static int publish_directory(int fd, const char *prefix, char *relative) {
 
 int chdir(const char *path) {
 #ifdef __wasip1__
-  if (__waffle_cwd_route() == __WAFFLE_CWD_KERNEL) {
+  if (__waffle_kernel_cwd()) {
     __wasi_errno_t error = __waffle_chdir_hook(path);
     if (error)
       errno = error;

@@ -61,7 +61,6 @@ int __waffle_runtime_signal_mask(int how, const uint64_t *set, uint64_t *old) {
   return 0;
 }
 
-int __waffle_runtime_fs_cwd_route(void) { return 1; }
 uint32_t __waffle_runtime_fs_getcwd(char *buf, uint32_t cap, uint32_t *used) {
   __builtin_trap();
 }
@@ -74,10 +73,8 @@ uint32_t __waffle_runtime_fs_path_open_mode(uint32_t dir, uint32_t lookup,
 
 __wasi_errno_t __real___wasi_fd_fdstat_get(__wasi_fd_t, __wasi_fdstat_t *);
 __wasi_errno_t __wrap___wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *out) {
-  if (fd != AT_FDCWD) return __real___wasi_fd_fdstat_get(fd, out);
-  assert(!depth);
-  *out = (__wasi_fdstat_t){.fs_rights_inheriting = UINT64_MAX};
-  return 0;
+  assert(fd != AT_FDCWD);
+  return __real___wasi_fd_fdstat_get(fd, out);
 }
 
 __wasi_errno_t __wrap___imported_wasi_snapshot_preview1_path_open(

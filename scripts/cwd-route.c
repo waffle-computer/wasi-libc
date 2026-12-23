@@ -1,5 +1,6 @@
-// Drive the actual profile over wrapped imports. Each invocation represents
-// one command image with one route, independent of the registered prefixes.
+// Paths over wrapped imports. With the process object the kernel gets every
+// path as it is spelled. A plain link resolves them against its preopens and
+// its own working directory.
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,21 +14,14 @@
 #include <wasi/waffle_posix.h>
 
 enum { ROOT = 10, MOUNT, NEWEST, EXPLICIT, NEXT };
-enum { INVALID_ROUTE = 2, BAD_DIRFD = 999 };
-static int route = __WAFFLE_CWD_PREOPENS;
-static int host_error, host_reads, publish, changes, fd_changes;
+enum { BAD_DIRFD = 999 };
+static int host_error, host_reads, changes, fd_changes;
 static const char *host_name = "/mount/old";
-
-int32_t __wrap___waffle_runtime_fs_cwd_route(void) { return route; }
 
 uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t cap,
                                            uint32_t *used) {
   host_reads++;
-  if (publish && cap) {
-    publish = 0;
-    assert(chdir("/mount/new") == 0);
-  }
-  if (!publish && host_error)
+  if (host_error)
     return host_error;
   *used = strlen(host_name);
   if (*used > cap)
@@ -37,7 +31,7 @@ uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t cap,
 }
 
 uint32_t __wrap___waffle_runtime_fs_chdir(const char *name, uint32_t len) {
-  assert(route == __WAFFLE_CWD_KERNEL && len == strlen(name));
+  assert(len == strlen(name));
   changes++;
   return host_error;
 }
@@ -49,7 +43,7 @@ uint32_t __wrap___waffle_runtime_fs_fchdir(uint32_t fd) {
 }
 
 int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags) {
-  assert(route == __WAFFLE_CWD_PREOPENS && fd == NEWEST && !flags);
+  assert(fd == NEWEST && !flags);
   if (strcmp(name, "new") && strcmp(name, "old")) {
     errno = EACCES;
     return -1;
@@ -107,10 +101,9 @@ __wasi_errno_t __wrap___wasi_fd_prestat_get(__wasi_fd_t fd,
 
 __wasi_errno_t __wrap___wasi_fd_fdstat_get(__wasi_fd_t fd,
                                            __wasi_fdstat_t *out) {
-  if (fd != (__wasi_fd_t)AT_FDCWD)
-    return __WASI_ERRNO_BADF;
-  *out = (__wasi_fdstat_t){.fs_rights_inheriting = UINT64_MAX};
-  return 0;
+  // An open does not ask the kernel what its directory allows.
+  assert(fd != (__wasi_fd_t)AT_FDCWD);
+  return __WASI_ERRNO_BADF;
 }
 
 static void absolute(uint32_t fd, const char *path, size_t len) {
@@ -195,7 +188,6 @@ static void kernel_absolute(void) {
 }
 
 static void kernel(void) {
-  route = __WAFFLE_CWD_KERNEL;
   kernel_absolute();
   // There is no root. An error cannot cause a retry against the scoped fd.
   expect(AT_FDCWD, "./a", AT_FDCWD, "../b");
@@ -262,27 +254,19 @@ static void errors(void) {
   assert(link("/mountable/a", "b") == -1 && errno == ENOENT);
   assert(rename("/mount/a", "/outside") == -1 && errno == ENOENT);
   assert(chdir("missing") == -1 && errno == EACCES);
-  expect_name(host_name);
+  expect_name("/mount/old");
   fail_resize = 1;
   assert(rename("a", "b") == -1 && errno == ENOMEM && !fail_resize);
   fail_resize = 1;
-  assert(mkfifo("a", 0600) == -1 && errno == ENOMEM && !fail_resize);
-  host_error = ENOSYS;
-  assert(fchdir(-1) == -1 && errno == EBADF && !fd_changes);
-  assert(fchdir(MOUNT) == -1 && errno == ENOSYS && fd_changes == 1);
-  assert(open("a", O_RDONLY) == -1 && errno == ENOSYS);
-  host_error = ENOMEM;
-  assert(rename("a", "b") == -1 && errno == ENOMEM);
-  assert(mkfifo("a", 0600) == -1 && errno == ENOMEM);
-  host_error = EIO;
-  assert(linkat(EXPLICIT, "a", AT_FDCWD, "b", 0) == -1 && errno == EIO);
+  assert(open("a", O_RDONLY) == -1 && errno == ENOMEM && !fail_resize);
+  assert(fchdir(-1) == -1 && errno == EBADF);
+  assert(fchdir(MOUNT) == -1 && errno == ENOSYS);
   assert(!calls);
   mount(ROOT, "/");
   expect(NEWEST, "a", ROOT, "mountable/b");
   denial = EACCES;
   assert(renameat(EXPLICIT, "/mount/a", EXPLICIT, "/mountable/b") == -1 &&
          errno == EACCES && calls == 1);
-  host_error = 0;
 }
 
 #ifdef WITH_BARRIERS
@@ -308,7 +292,6 @@ void __wrap___unlock(volatile int *lock) {
 }
 
 static void interleave(void) {
-  assert(chdir("/mount/old") == 0);
   expect(NEWEST, "old/a", NEWEST, "old/b");
   pending = SWITCH;
   assert(rename("a", "b") == 0 && calls == 1 && !pending);
@@ -327,41 +310,20 @@ static void interleave(void) {
 }
 #endif
 
-static void publication(const char *operation, int error) {
-  publish = 1;
-  host_error = error;
-  expect(NEWEST, "new/a", NEWEST, "new/b");
-  if (!strcmp(operation, "name"))
-    expect_name("/mount/new");
-  else if (!strcmp(operation, "single"))
-    assert(mkfifo("a", 0600) == 0 && calls == 1);
-  else if (!strcmp(operation, "pair"))
-    assert(link("a", "b") == 0 && calls == 1);
-  else
-    abort();
-  assert(!publish && !changes);
-  int before = host_reads;
-  expect_name("/mount/new");
-  assert(host_reads == before);
-}
-
 int main(int argc, char **argv) {
-  assert(argc >= 2);
+  assert(argc == 2);
   if (!strcmp(argv[1], "kernel")) {
     kernel();
     return 0;
   }
   mount(MOUNT, "/mount");
   mount(NEWEST, "/mount");
-  if (!strcmp(argv[1], "invalid")) {
-    route = INVALID_ROUTE;
-    return chdir("/mount/new");
-  }
+  assert(chdir("/mount/old") == 0);
   if (!strcmp(argv[1], "preopens")) {
     public_fd();
     mixed();
     errors();
-    assert(!changes);
+    assert(!changes && !fd_changes && !host_reads);
     return 0;
   }
 #ifdef WITH_BARRIERS
@@ -370,6 +332,5 @@ int main(int argc, char **argv) {
     return 0;
   }
 #endif
-  publication(argv[1], argc == 3 ? EIO : 0);
-  return 0;
+  abort();
 }

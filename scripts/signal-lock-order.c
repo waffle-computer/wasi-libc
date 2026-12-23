@@ -120,7 +120,7 @@ static void install(void) {
 }
 
 #ifdef __wasm_atomics__
-static int lists, cwd_calls;
+static int lists;
 void __real___tl_lock(void);
 void __real___tl_unlock(void);
 
@@ -154,26 +154,21 @@ static void check_list(void) {
   assert(lists > before && !depth);
 }
 
-extern volatile int __waffle_preopens_lock, __wasilibc_cwd_lock;
+extern volatile int __waffle_preopens_lock;
 void __real___lock(volatile int *);
 void __real___unlock(volatile int *);
 
-static int watched(volatile int *word) {
-  return word == &__waffle_preopens_lock || word == &__wasilibc_cwd_lock;
-}
-
 void __wrap___lock(volatile int *word) {
-  if (watched(word)) {
+  if (word == &__waffle_preopens_lock) {
     assert(guarded || depth);
     held++;
-    if (word == &__wasilibc_cwd_lock) cwd_calls++;
   }
   __real___lock(word);
 }
 
 void __wrap___unlock(volatile int *word) {
   __real___unlock(word);
-  if (!watched(word)) return;
+  if (word != &__waffle_preopens_lock) return;
   assert(held && (guarded || depth));
   held--;
 }
@@ -198,12 +193,6 @@ void __wrap___waffle_signal_lock_leave(void) {
   assert(guarded);
   guarded--;
   __real___waffle_signal_lock_leave();
-}
-
-int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags) {
-  assert(!depth && !held);
-  st->st_mode = S_IFDIR;
-  return 0;
 }
 
 static void interrupt(void) {
@@ -255,15 +244,6 @@ int32_t __wrap___waffle_rp_fd_dup(uint32_t fd, uint32_t target, uint32_t flags) 
   return target;
 }
 
-int32_t __wrap___waffle_runtime_fs_cwd_route(void) { return 0; }
-
-uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t cap, uint32_t *used) {
-  assert(!depth && !held && cap >= 1);
-  *buf = '/';
-  *used = 1;
-  return 0;
-}
-
 static void check(int count) {
   assert(errno == ERANGE);
   assert(handled == count && !armed && !pending && !depth && !guarded && !held);
@@ -286,15 +266,6 @@ int main(void) {
   assert(dup2(ROOT, OTHER) == OTHER);
   check(3);
   assert(__wasilibc_find_abspath("/alias/x", NULL, &relative) == ROOT);
-#ifdef __wasm_atomics__
-  int previous = cwd_calls;
-  char path[2];
-  assert(getcwd(path, sizeof path) && !strcmp(path, "/"));
-  assert(cwd_calls > previous);
-  previous = cwd_calls;
-  assert(!chdir("/"));
-  assert(cwd_calls > previous);
-#endif
   armed = 1;
   assert(!close(ROOT));
   check(4);
