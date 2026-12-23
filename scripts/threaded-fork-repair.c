@@ -8,7 +8,8 @@
 // - application mutex and FILE bytes are untouched, and a secondary child
 //   never falsely matches a FILE or errorcheck mutex held by parent main
 //   (WASI_INITIAL_THREAD_TID), while caller-owned atfork mutexes still unlock;
-// - warm heap growth + execve JSON/cwd allocation succeed in the child;
+// - warm heap growth succeeds in the child, and execve hands the kernel the
+//   caller's own lists;
 // - vanished-thread TSD destructors and parent buffered stdout never run.
 #include <errno.h>
 #include <pthread.h>
@@ -17,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <wasi/waffle_posix.h>
+#include <wasi/waffle_start.h>
 
 #include "libc.h"
 #include "pthread_impl.h"
@@ -32,6 +33,8 @@ static int free_calls_in_child;
 static int in_child_repair_window;
 static int dtor_calls;
 static int exec_calls;
+static char *const exec_argv[] = {"/bin/missing", "arg1", NULL};
+static char *const exec_env[] = {"K=V", NULL};
 static int cleanup_popped;
 
 static pthread_key_t tsd_key;
@@ -57,16 +60,8 @@ int32_t __wrap___wasi_thread_spawn(void *arg) {
   return next_tid++;
 }
 
-int32_t __wrap___waffle_runtime_fs_cwd_route(void) { return __WAFFLE_CWD_PREOPENS; }
 // A secondary thread's exit announcement; Wasmtime has no runtime_proc.
 int32_t __wrap___waffle_rp_thread_exit(void) { return 0; }
-uint32_t __wrap___waffle_runtime_fs_getcwd(char *buf, uint32_t cap, uint32_t *used) {
-  static const char cwd[] = "/repair-work";
-  *used = sizeof cwd - 1;
-  if (cap < *used) return ERANGE;
-  memcpy(buf, cwd, *used);
-  return 0;
-}
 
 int32_t __waffle_runtime_signal(int32_t sig, int32_t mode) {
   (void)sig;
@@ -88,10 +83,10 @@ int32_t __waffle_rp_fork_resume(void) {
   in_child_repair_window = 1;
   return 0;
 }
-int32_t __waffle_rp_exec(const char *json, uint32_t len) {
-  require(json != NULL && len > 0);
-  require(strstr(json, "/repair-work") != NULL);
-  require(strstr(json, "/bin/missing") != NULL);
+int32_t __waffle_rp_exec(const struct waffle_exec *request, uint32_t size) {
+  require(size == sizeof *request);
+  require(strcmp(request->path, "/bin/missing") == 0);
+  require(request->argv == exec_argv && request->envp == exec_env);
   exec_calls++;
   return -ENOENT;
 }
@@ -136,11 +131,8 @@ static void verify_warm_heap_and_exec(const unsigned char *warm_buf) {
   require(bigger != NULL && bigger[0] == 0x11 && bigger[grow_bytes - 1] == 0x22);
   free(bigger);
 
-  // execve allocates cwd + JSON buffer using dlmalloc.
-  char *argv[] = {"/bin/missing", "arg1", NULL};
-  char *env[] = {"K=V", NULL};
   errno = 0;
-  require(execve(argv[0], argv, env) == -1 && errno == ENOENT);
+  require(execve(exec_argv[0], exec_argv, exec_env) == -1 && errno == ENOENT);
   require(exec_calls == 1);
 }
 

@@ -27,6 +27,7 @@
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_process.h>
 #include <wasi/waffle_reserved_signals.h>
+#include <wasi/waffle_start.h>
 #include "../../libc-top-half/musl/src/process/fdop.h"
 
 #define RUNTIME_PROC(name)                                                     \
@@ -68,27 +69,6 @@ RUNTIME_PROC("probe_process") extern int32_t
 RUNTIME_PROC("waitid") extern int32_t
     __waffle_rp_waitid(int32_t idtype, int32_t id, int32_t options, void *out);
 
-// What `execve` hands to the kernel. The kernel reads the lists and the strings
-// once, before the call can wait, so nobody can change them under it. A bad
-// pointer is EFAULT, and more than fits is E2BIG.
-struct waffle_exec {
-  const char *path;
-  char *const *argv;
-  char *const *envp;
-};
-// `posix_spawn` adds what the child does before its program starts.
-struct waffle_spawn {
-  struct waffle_exec exec;
-  // Directories to look in, or NULL when `path` names the file itself.
-  const char *search_path;
-  // The file actions as musl keeps them: the newest first, linked by `next`.
-  const struct fdop *actions;
-  // Signal sets, or NULL to leave the mask and the ignored signals alone.
-  const uint64_t *signal_mask;
-  const uint64_t *signal_default;
-};
-_Static_assert(sizeof(struct waffle_exec) == 12, "waffle_exec is ABI");
-_Static_assert(sizeof(struct waffle_spawn) == 28, "waffle_spawn is ABI");
 _Static_assert(offsetof(struct fdop, cmd) == 8 && offsetof(struct fdop, fd) == 12 &&
                    offsetof(struct fdop, srcfd) == 16 &&
                    offsetof(struct fdop, oflag) == 20 &&

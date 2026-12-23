@@ -1,6 +1,6 @@
 // Verify D1 threaded fork lock ordering, reverse unwind, nonblocking ofl/syslog
 // contention, zero copied waiters before child dispatch, preopens cold/populated/
-// reset, cwd fallback/kernel routes, and first/last-peer need_locks transitions.
+// reset, libc's own cwd, and first/last-peer need_locks transitions.
 #define _WASI_EMULATED_MMAN
 #include <errno.h>
 #include <fcntl.h>
@@ -106,7 +106,6 @@ static int inject_child_waiters;
 static int verify_child_unlocked_before_dispatch;
 static int hold_ofl_in_prepare;
 static int hold_syslog_in_prepare;
-static int cwd_route_mode = __WAFFLE_CWD_PREOPENS;
 static int prestat_calls;
 static void *pending_thread_arg;
 static int next_tid = 2;
@@ -259,15 +258,6 @@ __wasi_errno_t __wrap___wasi_fd_prestat_get(__wasi_fd_t fd, __wasi_prestat_t *bu
 int32_t __wrap___wasi_thread_spawn(void *arg) {
   pending_thread_arg = arg;
   return next_tid++;
-}
-
-int32_t __waffle_cwd_route_hook(void) { return cwd_route_mode; }
-__wasi_errno_t __waffle_getcwd_hook(char *buf, uint32_t cap, uint32_t *used) {
-  static const char kcwd[] = "/kdir";
-  *used = sizeof kcwd - 1;
-  if (cap < *used) return __WASI_ERRNO_RANGE;
-  memcpy(buf, kcwd, *used);
-  return 0;
 }
 
 int __waffle_runtime_signal(int sig, int mode) {
@@ -547,12 +537,6 @@ int main(void) {
   require(pthread_create(&t2, NULL, noop_thread, NULL) == 0);
   require(libc.need_locks == 1 && libc.threads_minus_1 == 1);
 
-  // Switch cwd to kernel route and verify across child fork.
-  cwd_route_mode = __WAFFLE_CWD_KERNEL;
-  cwd = getcwd(NULL, 0);
-  require(cwd && strcmp(cwd, "/kdir") == 0);
-  free(cwd);
-
   // 7. Child path with injected copied waiters: zero __unlock / zero __wake,
   //    all locks clear BEFORE RP_SIGNAL_CRITICAL_EXIT_DISPATCH and child cb.
   static const int want_child[] = {
@@ -590,10 +574,6 @@ int main(void) {
   require(msync(mapped, 65536, MS_SYNC) == 0);
   require(munmap(mapped, 65536) == 0);
 
-  cwd = getcwd(NULL, 0);
-  require(cwd && strcmp(cwd, "/kdir") == 0);
-  free(cwd);
-  cwd_route_mode = __WAFFLE_CWD_PREOPENS;
   cwd = getcwd(NULL, 0);
   require(cwd && strcmp(cwd, "/") == 0);
   free(cwd);

@@ -7,7 +7,7 @@ threaded_sources=("$repo_root/scripts/threaded-fork-return.c" "$repo_root/script
 "$clang" "${threaded_flags[@]}" "${threaded_sources[@]}" -o "$work/threaded-stock.wasm"
 threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
 "$clang" "${threaded_flags[@]}" -I "$repo_root/libc-bottom-half/headers/private" \
-  -Wl,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd,--wrap=__waffle_rp_thread_exit \
+  -Wl,--wrap=__waffle_rp_thread_exit \
   -Wl,--wrap=__pthread_rwlock_rdlock "${threaded_sources[@]}" "$libdir/waffle-process.o" \
   "$continuation_object" -o "$work/threaded-return.wasm"
 "$clang" "${threaded_flags[@]}" "$repo_root/scripts/threaded-fork-locks.c" \
@@ -16,7 +16,7 @@ threaded_flags+=(-D_WAFFLE_CONTINUATION_FORK)
   "$continuation_object" -o "$work/threaded-locks.wasm"
 
 # All internal locks active: ordering, reverse unwind, nonblocking ofl/syslog,
-# zero copied waiters/wakes, preopens cold/populated/reset, cwd routes, need_locks.
+# zero copied waiters/wakes, preopens cold/populated/reset, cwd, need_locks.
 "$clang" "${threaded_flags[@]}" "${musl_internal_includes[@]}" \
   "$repo_root/scripts/threaded-fork-order.c" "$repo_root/scripts/threaded-fork-enter.s" \
   -Wl,--wrap=__fork_lock,--wrap=__fork_unlock,--wrap=__fork_reset \
@@ -47,10 +47,9 @@ fi
   -o "$work/threaded-guard.wasm"
 
 # Child repair from both main and secondary callers, deferred stack free, FILE/mutex safety,
-# warm heap growth, and execve JSON/cwd allocation.
+# warm heap growth, and an execve that hands over the caller's own lists.
 "$clang" "${threaded_flags[@]}" "${musl_internal_includes[@]}" \
-  -Wl,--wrap=free,--wrap=__waffle_runtime_fs_cwd_route,--wrap=__waffle_runtime_fs_getcwd \
-  -Wl,--wrap=__waffle_rp_thread_exit \
+  -Wl,--wrap=free,--wrap=__waffle_rp_thread_exit \
   "$repo_root/scripts/threaded-fork-repair.c" "$repo_root/scripts/threaded-fork-enter.s" \
   "$libdir/waffle-process.o" "$continuation_object" -o "$work/threaded-repair.wasm"
 

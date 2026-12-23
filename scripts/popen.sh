@@ -20,9 +20,7 @@ check_popen() {
   fi
 
   local wraps=() call
-  for call in __waffle_runtime_fs_cwd_route __waffle_runtime_fs_getcwd __waffle_rp_job_of \
-    __waffle_rp_pipe2 __waffle_rp_fd_cloexec __waffle_rp_spawn __waffle_rp_start_status \
-    __waffle_rp_release_start_status __waffle_rp_waitid; do
+  for call in __waffle_rp_pipe2 __waffle_rp_fd_cloexec __waffle_rp_spawn __waffle_rp_waitid; do
     wraps+=("-Wl,--wrap=$call")
   done
   "${cc[@]}" -I"$repo_root/libc-bottom-half/headers/private" "${wraps[@]}" \
