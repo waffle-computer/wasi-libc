@@ -1,6 +1,8 @@
 # Sourced by smoke-test-sysroot.sh. Checks:
 # - <sys/ioctl.h> has TIOCGPTLCK and Linux's _IO/_IOR/_IOW/_IOWR encoders, and ioctl() hands
 #   TIOCGPTLCK's int pointer to the TTY hook;
+# - isatty() asks the TTY hook for the terminal's settings and reports its errno, and a program
+#   that only prints imports no terminal call;
 # - ttyname_r is musl's: it reads /proc/self/fd/N and checks that the name it found is the same
 #   file as the descriptor;
 # - forkpty and daemon are declared only with -D_WAFFLE_CONTINUATION_FORK. They are libc.a members
@@ -24,6 +26,19 @@ check_pty() {
       exit 1
     fi
     diff -u <(echo 'pty ok') "$work/pty.out"
+  fi
+
+  printf '#include <stdio.h>\nint main(void) { return puts("text") < 0; }\n' > "$work/prints.c"
+  "${cc[@]}" "$work/prints.c" "$libdir/waffle-process.o" -o "$work/prints.wasm"
+  refuse_import '^IMPORT=runtime_proc\.tty_' "$work/prints.wasm" \
+    "a program that only prints imports a terminal call"
+  printf '#include <unistd.h>\nint main(void) { return isatty(0); }\n' > "$work/asks.c"
+  "${cc[@]}" "$work/asks.c" "$libdir/waffle-process.o" -o "$work/asks.wasm"
+  local asks_info
+  asks_info=$(inspect_wasm "$work/asks.wasm")
+  if ! grep -Fq 'IMPORT=runtime_proc.tty_ioctl:' <<< "$asks_info"; then
+    echo "FAIL: isatty does not ask the terminal" >&2
+    exit 1
   fi
 
   local name
