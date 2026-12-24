@@ -3731,6 +3731,16 @@ EOF
   fi
 done
 
+# The time that wait3() and wait4() tell.
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+  -D_WASI_EMULATED_PROCESS_CLOCKS -Wl,--wrap=__waffle_rp_waitid -Wl,--fatal-warnings \
+  -Wl,--max-memory=268435456 "$repo_root/scripts/wait-usage.c" "$libdir/waffle-process.o" \
+  -o "$work/wait-usage.wasm"
+if [[ -n "${WASMTIME:-}" ]]; then
+  diff -u <(echo 'wait_usage ok') \
+    <("$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y "$work/wait-usage.wasm")
+fi
+
 # 10e. PID 1 boot syscalls: sync(2), reboot(2), and kill(-1, sig).
 #      - Stock sync() compiles with <unistd.h>, imports zero runtime_*, and runs cleanly.
 #      - Profile consumer calling sync(), reboot(), and kill(-1, SIGTERM/0) imports exact

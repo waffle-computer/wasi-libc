@@ -357,6 +357,19 @@ struct waffle_waitid_result {
 _Static_assert(sizeof(struct waffle_waitid_result) == 20,
                "waffle_waitid_result must be 20 bytes");
 
+// Waffle's own option, WUSAGE: the result goes on with the time the child has
+// run, in nanoseconds, together with the children it has waited for.
+#define WAFFLE_WUSAGE 0x02000000
+
+struct waffle_waitid_usage {
+  struct waffle_waitid_result child;
+  uint64_t cpu_time;
+};
+
+_Static_assert(sizeof(struct waffle_waitid_usage) == 32 &&
+                   offsetof(struct waffle_waitid_usage, cpu_time) == 24,
+               "waffle_waitid_usage must be 32 bytes, with cpu_time at 24");
+
 static int decode_waitid_target(idtype_t idtype, id_t id, int32_t *raw_id) {
   switch (idtype) {
   case P_ALL:
@@ -431,7 +444,9 @@ static int waitid_status(const struct waffle_waitid_result *raw, int *status) {
   }
 }
 
-static pid_t waitpid_point(pid_t pid, int *status, int options) {
+// `cpu_time` may be null. It is written only when a child was ready.
+static pid_t waitpid_point(pid_t pid, int *status, int options,
+                           uint64_t *cpu_time) {
   if ((options & ~(WNOHANG | WUNTRACED | WCONTINUED)) != 0) {
     errno = EINVAL;
     return -1;
@@ -451,30 +466,33 @@ static pid_t waitpid_point(pid_t pid, int *status, int options) {
     id = (int32_t)(-pid);
   }
   int32_t wait_options =
-      WEXITED | (options & (WNOHANG | WUNTRACED | WCONTINUED));
-  struct waffle_waitid_result raw;
+      WEXITED | (options & (WNOHANG | WUNTRACED | WCONTINUED)) |
+      (cpu_time ? WAFFLE_WUSAGE : 0);
+  struct waffle_waitid_usage raw;
   int32_t rc = WAFFLE_CANCEL_WINDOW(
       -EINTR, __waffle_rp_waitid(idtype, id, wait_options, &raw));
   if (rc < 0)
     return fail(rc);
-  if (raw.pid == 0)
+  if (raw.child.pid == 0)
     return 0;
   int decoded;
-  if (waitid_status(&raw, &decoded) < 0)
+  if (waitid_status(&raw.child, &decoded) < 0)
     return -1;
   if (status)
     *status = decoded;
-  return (pid_t)raw.pid;
+  if (cpu_time)
+    *cpu_time = raw.cpu_time;
+  return (pid_t)raw.child.pid;
 }
 
 pid_t waitpid(pid_t pid, int *status, int options) {
   int outer = __waffle_cancel_point_enter();
   return __waffle_cancel_point_finish(outer,
-                                      waitpid_point(pid, status, options));
+                                      waitpid_point(pid, status, options, NULL));
 }
 
 pid_t __waitpid_nocancel(pid_t pid, int *status, int options) {
-  return waitpid_point(pid, status, options);
+  return waitpid_point(pid, status, options, NULL);
 }
 
 pid_t wait(int *status) { return waitpid(-1, status, 0); }
@@ -658,10 +676,21 @@ int execvp(const char *file, char *const argv[]) {
 #include "../../libc-top-half/musl/src/process/execlp.c"
 #include "../../libc-top-half/musl/src/process/execv.c"
 
+#define NSEC_PER_SEC 1000000000
+#define NSEC_PER_USEC 1000
+
 pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage) {
-  pid_t rc = waitpid(pid, status, options);
+  uint64_t cpu_time = 0;
+  int outer = __waffle_cancel_point_enter();
+  pid_t rc = __waffle_cancel_point_finish(
+      outer, waitpid_point(pid, status, options, usage ? &cpu_time : NULL));
+  // As getrusage does: all of it is user time.
   if (rc > 0 && usage)
-    memset(usage, 0, sizeof *usage);
+    *usage = (struct rusage){
+        .ru_utime = {
+            .tv_sec = (time_t)(cpu_time / NSEC_PER_SEC),
+            .tv_usec = (suseconds_t)(cpu_time % NSEC_PER_SEC / NSEC_PER_USEC),
+        }};
   return rc;
 }
 
