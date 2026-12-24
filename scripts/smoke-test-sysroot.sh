@@ -4264,6 +4264,24 @@ if LC_ALL=C grep -aFq sigtimedwait "$work/signalfd-only-imports.wasm"; then
   exit 1
 fi
 
+# What the inotify calls hand to the kernel, when libc keeps the working directory and when the
+# kernel does.
+inotify_test() {
+  "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+    -Wl,--gc-sections -Wl,--fatal-warnings -Wl,--max-memory=268435456 \
+    -Wl,--wrap=__waffle_rf_inotify_init1,--wrap=__waffle_rf_inotify_add_watch \
+    -Wl,--wrap=__waffle_rf_inotify_rm_watch \
+    "$repo_root/scripts/inotify.c" "$@" -o "$work/inotify.wasm"
+  if [[ -z "${WASMTIME:-}" ]]; then return; fi
+  rm -rf "$work/inotify-root"
+  mkdir "$work/inotify-root"
+  diff -u <(echo 'inotify ok') \
+    <("$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y \
+        --dir "$work/inotify-root::/" "$work/inotify.wasm")
+}
+inotify_test
+inotify_test -DKERNEL_CWD "$libdir/waffle-process.o"
+
 # 12. Link closure: archives and opt-in objects resolve on their own, and headers declare only
 #     functions the sysroot defines.
 bash "$(dirname "${BASH_SOURCE[0]}")/check-sysroot-closure.sh" "$sysroot" "$target"

@@ -247,6 +247,7 @@ if (WASI STREQUAL "p1")
     sources/waffle-epoll.c
     sources/waffle-epoll-mask.c
     sources/waffle-eventfd.c
+    sources/waffle-inotify.c
     sources/waffle-signalfd.c
     sources/waffle-timerfd.c
     sources/waffle-timers.c
@@ -290,6 +291,7 @@ set_source_files_properties(
   sources/waffle-fs-hooks.c
   sources/waffle-timers.c
   sources/waffle-eventfd.c
+  sources/waffle-inotify.c
   sources/waffle-timerfd.c
   sources/waffle-signalfd.c
   sources/waffle-epoll.c

@@ -69,6 +69,9 @@ __trunctfsf2
 __unordtf2
 __waffle_rf_fd_flock
 __waffle_rf_fd_lock
+__waffle_rf_inotify_add_watch
+__waffle_rf_inotify_init1
+__waffle_rf_inotify_rm_watch
 __waffle_rn_accept4
 __waffle_rn_bind
 __waffle_rn_connect
