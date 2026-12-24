@@ -723,6 +723,7 @@ set_source_files_properties(musl/src/conf/sysconf.c musl/src/misc/uname.c
   musl/src/stdio/pclose.c
   musl/src/stdio/popen.c
   musl/src/stdio/tmpfile.c
+  musl/src/thread/common/__timedwait.c
   musl/src/thread/common/pthread_cancel.c
   musl/src/thread/common/sem_open.c
   musl/src/thread/common/sem_unlink.c
