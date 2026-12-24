@@ -908,6 +908,9 @@
 #define INT_LEAST8_MIN INT8_MIN
 #define INT_MAX 0x7fffffff
 #define INT_MIN (-1-0x7fffffff)
+#define IN_ACCESS 0x00000001
+#define IN_ALL_EVENTS 0x00000fff
+#define IN_ATTRIB 0x00000004
 #define IN_BADCLASS(a) ((((in_addr_t)(a)) & 0xf0000000) == 0xf0000000)
 #define IN_CLASSA(a) ((((in_addr_t)(a)) & 0x80000000) == 0)
 #define IN_CLASSA_HOST (0xffffffff & ~IN_CLASSA_NET)
@@ -924,9 +927,33 @@
 #define IN_CLASSC_NET 0xffffff00
 #define IN_CLASSC_NSHIFT 8
 #define IN_CLASSD(a) ((((in_addr_t)(a)) & 0xf0000000) == 0xe0000000)
+#define IN_CLOEXEC O_CLOEXEC
+#define IN_CLOSE (IN_CLOSE_WRITE | IN_CLOSE_NOWRITE)
+#define IN_CLOSE_NOWRITE 0x00000010
+#define IN_CLOSE_WRITE 0x00000008
+#define IN_CREATE 0x00000100
+#define IN_DELETE 0x00000200
+#define IN_DELETE_SELF 0x00000400
+#define IN_DONT_FOLLOW 0x02000000
+#define IN_EXCL_UNLINK 0x04000000
 #define IN_EXPERIMENTAL(a) ((((in_addr_t)(a)) & 0xe0000000) == 0xe0000000)
+#define IN_IGNORED 0x00008000
+#define IN_ISDIR 0x40000000
 #define IN_LOOPBACKNET 127
+#define IN_MASK_ADD 0x20000000
+#define IN_MASK_CREATE 0x10000000
+#define IN_MODIFY 0x00000002
+#define IN_MOVE (IN_MOVED_FROM | IN_MOVED_TO)
+#define IN_MOVED_FROM 0x00000040
+#define IN_MOVED_TO 0x00000080
+#define IN_MOVE_SELF 0x00000800
 #define IN_MULTICAST(a) IN_CLASSD(a)
+#define IN_NONBLOCK O_NONBLOCK
+#define IN_ONESHOT 0x80000000
+#define IN_ONLYDIR 0x01000000
+#define IN_OPEN 0x00000020
+#define IN_Q_OVERFLOW 0x00004000
+#define IN_UNMOUNT 0x00002000
 #define IOV_MAX 1024
 #define IP 244
 #define IP6F_MORE_FRAG 0x0100
@@ -3142,6 +3169,7 @@
 #define _SYS_EPOLL_H 
 #define _SYS_EVENTFD_H 
 #define _SYS_FILE_H 
+#define _SYS_INOTIFY_H 
 #define _SYS_IOCTL_H 
 #define _SYS_MOUNT_H 
 #define _SYS_PARAM_H 

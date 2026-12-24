@@ -1137,6 +1137,10 @@ inet_ntop
 inet_pton
 initgroups
 initstate
+inotify_add_watch
+inotify_init
+inotify_init1
+inotify_rm_watch
 insque
 ioctl
 iprintf
