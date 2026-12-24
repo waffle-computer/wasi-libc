@@ -402,7 +402,7 @@ int main(void) {
 #endif
   check_info(1, "0.0.0");
 #ifdef RECORD_SYSTEM_INFO
-  assert(count_calls == 6 && release_calls == 3);
+  assert(count_calls == 6 && release_calls == 5);
 #endif
   return 0;
 }
