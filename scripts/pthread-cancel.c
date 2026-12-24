@@ -385,6 +385,40 @@ static void *sem_waiter(void *arg) {
   return NULL;
 }
 
+int __wasilibc_futex_wait_atomic_wait(volatile void *, int, int64_t, volatile int *);
+int __wasilibc_futex_wait_maybe_busy(volatile void *, int, int64_t, volatile int *);
+
+static _Thread_local int cancels_in_wait;
+static int wait_answer;
+static int marker_after = -1;
+
+// libc calls this for every futex wait. For one thread it stands in for a host
+// whose wait a cancel interrupts: it asks the dispatcher, and only the answer
+// "ran, no restart" ends the wait.
+int __wasilibc_futex_wait_maybe_busy(volatile void *addr, int val, int64_t max_wait_ns,
+                                     volatile int *cancel) {
+  if (!cancels_in_wait) return __wasilibc_futex_wait_atomic_wait(addr, val, max_wait_ns, cancel);
+  expect(pthread_cancel(pthread_self()) == 0, "self-cancel");
+  post_signal(SIGCANCEL_NUMBER);
+  wait_answer = __waffle_signal_dispatch();
+  return 0;
+}
+
+static void observe_marker(void *arg) {
+  (void)arg;
+  marker_after = __waffle_cancel_mark(0);
+}
+
+static void *interrupted_sem_waiter(void *arg) {
+  (void)arg;
+  pthread_cleanup_push(observe_marker, NULL);
+  cancels_in_wait = 1;
+  (void)sem_wait(&sem);
+  pthread_cleanup_pop(0);
+  fail("sem_wait returned after a cancel interrupted it");
+  return NULL;
+}
+
 static void *async_self(void *arg) {
   (void)arg;
   pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
@@ -557,6 +591,11 @@ static void futex_points(void) {
   wait_for(&waiting);
   expect(pthread_cancel(thread) == 0, "pthread_cancel");
   expect_canceled(thread, "sem_timedwait did not act");
+
+  expect_canceled(start(interrupted_sem_waiter), "sem_wait did not act");
+  expect(wait_answer == (RP_DISPATCH_RAN | RP_DISPATCH_NO_RESTART),
+         "SIGCANCEL did not end a futex wait");
+  expect(marker_after == 0, "a futex wait left its marker set");
 }
 
 // True when canceling `thread` sent SIGCANCEL, that is while it still runs.

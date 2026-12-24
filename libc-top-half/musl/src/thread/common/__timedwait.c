@@ -31,6 +31,8 @@ static int __futex4_cp(volatile void *addr, int op, int val, const struct timesp
 static volatile int dummy = 0;
 weak_alias(dummy, __eintr_valid_flag);
 #elif defined(__wasi_pthread_exit__)
+#include <wasi/waffle_cancel.h>
+
 /* Waffle: pthread_cancel.o defines it, so a program that never cancels
  * passes no cancellation flag and links no cancellation code. */
 weak hidden long __cancel(void);
@@ -46,14 +48,17 @@ static volatile int *cancel_flag(void)
 /* musl's order: the futex wait tests the flag last before it sleeps, and the
  * flag is tested again after any return. A canceled waiter passes on a wake
  * it may have consumed. Enabled cancellation exits here; masked cancellation
- * (pthread_cond_wait's) returns ECANCELED. */
+ * (pthread_cond_wait's) returns ECANCELED. The marker is set during the wait,
+ * so that SIGCANCEL ends it. Without it the host may make the wait again. */
 static int wait_cp(volatile int *addr, int val, clockid_t clk,
 	const struct timespec *at, int priv)
 {
 	volatile int *cancel = cancel_flag();
+	int outer = cancel ? __waffle_cancel_swap_marker(1) : 0;
 	int r = -__wasilibc_futex_wait_cp(addr, val, clk, at,
 		__WASILIBC_FUTEX_TIMESPEC_ABSOLUTE, cancel);
 	if (!cancel) return r;
+	__waffle_cancel_swap_marker(outer);
 	if (r != ECANCELED && !__atomic_load_n(cancel, __ATOMIC_ACQUIRE)) return r;
 	if (!r || r == EINTR) __wake(addr, 1, priv);
 	return -__cancel();
