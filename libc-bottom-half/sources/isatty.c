@@ -4,7 +4,13 @@
 #include <wasi/api.h>
 #include <wasi/descriptor_table.h>
 
-#if !defined(__wasip1__)
+#if defined(__wasip1__)
+#include <stdint.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
+#include <wasi/waffle_tty.h>
+#else
 #include <common/errors.h>
 #include <stddefer.h>
 #include <wasi/file_utils.h>
@@ -45,4 +51,22 @@ int __isatty(int fd) {
 #endif
 }
 
+#if defined(__wasip1__)
+// stdio asks __isatty how to buffer, which needs only the file type. A program
+// that asks itself gets the terminal's own answer, as on Linux: EIO after a
+// hang-up. So only such a program imports the terminal calls.
+__attribute__((__weak__)) int isatty(int fd) {
+  if (!__waffle_tty_ioctl_hook)
+    return __isatty(fd);
+  struct termios settings;
+  int32_t result =
+      __waffle_tty_ioctl_hook(fd, TCGETS, (uint32_t)(uintptr_t)&settings);
+  if (result < 0) {
+    errno = -result;
+    return 0;
+  }
+  return 1;
+}
+#else
 weak_alias(__isatty, isatty);
+#endif

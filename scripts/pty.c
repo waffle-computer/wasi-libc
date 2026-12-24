@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <unistd.h>
 #include <wasi/waffle_tty.h>
 
@@ -18,7 +19,7 @@ _Static_assert((unsigned)TIOCSPTLCK == _IOW('T', 0x31, int), "TIOCSPTLCK encodin
 _Static_assert(TIOCGPTPEER == _IO('T', 0x41), "TIOCGPTPEER encoding");
 _Static_assert(_IOWR('T', 0x01, int) == 0xc0045401u, "_IOWR sets both direction bits");
 
-enum { SLAVE_FD = 5, STALE_FD = 6, LOCKED = 1 };
+enum { SLAVE_FD = 5, STALE_FD = 6, HUNG_UP_FD = 7, CLOSED_FD = 8, LOCKED = 1 };
 #define SLAVE_NAME "/dev/pts/3"
 #define SLAVE_DEV 0x88
 #define SLAVE_INO 0x1003
@@ -31,12 +32,6 @@ static void check(const char *what, int ok) {
   if (ok) return;
   printf("FAIL %s (errno %d)\n", what, errno);
   failures++;
-}
-
-int isatty(int fd) {
-  if (fd == SLAVE_FD || fd == STALE_FD) return 1;
-  errno = ENOTTY;
-  return 0;
 }
 
 ssize_t readlink(const char *restrict path, char *restrict buf, size_t size) {
@@ -71,13 +66,34 @@ int fstat(int fd, struct stat *st) {
   return 0;
 }
 
+static int32_t settings_of(int32_t fd, uint32_t arg) {
+  if (fd == HUNG_UP_FD) return -EIO;
+  if (fd == CLOSED_FD) return -EBADF;
+  if (fd != SLAVE_FD && fd != STALE_FD) return -ENOTTY;
+  memset((void *)(uintptr_t)arg, 0, sizeof(struct termios));
+  return 0;
+}
+
 int32_t __waffle_tty_ioctl_hook(int32_t fd, uint32_t request, uint32_t arg) {
+  if (request == TCGETS) return settings_of(fd, arg);
   if (request != TIOCGPTLCK) return -ENOTTY;
   ioctl_calls++;
   seen_arg = arg;
   if (fd != SLAVE_FD) return -ENOTTY;
   *(int *)(uintptr_t)arg = LOCKED;
   return 0;
+}
+
+static int refuses(int fd, int error) {
+  errno = 0;
+  return isatty(fd) == 0 && errno == error;
+}
+
+static void check_isatty(void) {
+  check("isatty of a terminal", isatty(SLAVE_FD) == 1);
+  check("isatty after a hang-up", refuses(HUNG_UP_FD, EIO));
+  check("isatty of a file that is no terminal", refuses(STDOUT_FILENO, ENOTTY));
+  check("isatty of a closed descriptor", refuses(CLOSED_FD, EBADF));
 }
 
 static void check_ttyname(void) {
@@ -109,6 +125,7 @@ static void check_lock_ioctl(void) {
 }
 
 int main(void) {
+  check_isatty();
   check_ttyname();
   check_lock_ioctl();
   puts(failures ? "pty FAIL" : "pty ok");

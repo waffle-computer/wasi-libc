@@ -2173,7 +2173,8 @@ fi
 #     P prepare, R fork_reserve, E deferral on, S suspend (arena 16-byte aligned, len 64 KiB),
 #     M fork_resume, X deferral off and dispatch, A parent handler, C child handler.
 #     With WASMTIME set, the guest runs each case and checks the trace, return value and errno,
-#     and a suspend that does not report a resume must trap in fork().
+#     and a suspend that does not report a resume must trap in fork(). vfork() runs no handlers,
+#     and says that it is one (V) before it reserves.
 cat > "$work/stub-runtime-proc.c" <<'EOF'
 #include <wasi/waffle_signal_modes.h>
 #define EXPORT(name) __attribute__((__export_name__(name)))
@@ -2204,6 +2205,8 @@ EXPORT("fork_resume") int fork_resume(void) {
 EXPORT("signal") int signal(int sig, int mode) {
   if (sig == 0 && mode == RP_SIGNAL_CRITICAL_ENTER)
     mark('E');
+  else if (sig == 0 && mode == (RP_SIGNAL_CRITICAL_ENTER | RP_SIGNAL_FLAG_VFORK))
+    mark('V');
   else if (sig == 0 && mode == RP_SIGNAL_CRITICAL_EXIT_DISPATCH)
     mark('X');
   else
@@ -2223,6 +2226,7 @@ __attribute__((__export_name__("suspend"))) int suspend(int arena, int len) {
 }
 EOF
 cat > "$work/fork-flow.c" <<'EOF'
+#define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -2242,11 +2246,11 @@ static void prepare(void) { stub_mark('P'); }
 static void parent(void) { stub_mark('A'); }
 static void child(void) { stub_mark('C'); }
 
-static int check(const char *name, int reserve, int resume, pid_t want_ret, int want_errno,
-                 const char *want_trace) {
+static int check_call(pid_t (*call)(void), const char *name, int reserve, int resume,
+                      pid_t want_ret, int want_errno, const char *want_trace) {
   stub_configure(reserve, RESUMED, resume);
   errno = 0;
-  pid_t ret = fork();
+  pid_t ret = call();
   int err = errno;
   char trace[33];
   int n = stub_event_count();
@@ -2257,6 +2261,10 @@ static int check(const char *name, int reserve, int resume, pid_t want_ret, int 
   printf("%s %s: returned %d, errno %d, trace %s (want %d, errno %d, trace %s)\n",
          ok ? "ok" : "FAIL", name, (int)ret, err, trace, (int)want_ret, want_errno, want_trace);
   return !ok;
+}
+static int check(const char *name, int reserve, int resume, pid_t want_ret, int want_errno,
+                 const char *want_trace) {
+  return check_call(fork, name, reserve, resume, want_ret, want_errno, want_trace);
 }
 
 int main(int argc, char **argv) {
@@ -2279,6 +2287,9 @@ int main(int argc, char **argv) {
   failed |= check("parent", 0, CHILD_PID, CHILD_PID, 0, "PRESMXA");
   failed |= check("child", 0, 0, 0, 0, "PRESMXC");
   failed |= check("resume error", 0, -ENOMEM, -1, ENOMEM, "PRESMXA");
+  failed |= check_call(vfork, "vfork refused", -EAGAIN, CHILD_PID, -1, EAGAIN, "VRX");
+  failed |= check_call(vfork, "vfork parent", 0, CHILD_PID, CHILD_PID, 0, "VRSMX");
+  failed |= check_call(vfork, "vfork child", 0, 0, 0, 0, "VRSMX");
 #endif
   return failed;
 }
@@ -3134,6 +3145,17 @@ if [[ -n "${WASMTIME:-}" ]]; then
   "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y \
     "$work/spawn-path.wasm" > "$work/spawn-path.out"
   diff -u <(echo 'spawn path ok') "$work/spawn-path.out"
+fi
+
+# What execvp tries, what it reports, and that it allocates nothing.
+"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
+  -I "$repo_root/libc-bottom-half/headers/private" -Wl,--wrap=__waffle_rp_exec,--wrap=malloc \
+  -Wl,--max-memory=268435456 "$repo_root/scripts/exec-path.c" \
+  "$libdir/waffle-process.o" -o "$work/exec-path.wasm"
+if [[ -n "${WASMTIME:-}" ]]; then
+  "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y \
+    "$work/exec-path.wasm" > "$work/exec-path.out" || { cat "$work/exec-path.out" >&2; exit 1; }
+  diff -u <(echo 'exec path ok') "$work/exec-path.out"
 fi
 
 # 6b. <spawn.h> defines a scheduler flag only with the calls that set it. CPython's

@@ -90,7 +90,6 @@ setpgid waffle-process.o
 setsid waffle-process.o
 siglongjmp libsetjmp.a
 sigsetjmp -
-system -
 times libwasi-emulated-process-clocks.a
 tmpnam -
 ualarm -

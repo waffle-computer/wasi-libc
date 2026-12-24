@@ -512,18 +512,9 @@ int __waffle_clock_nanosleep_hook(int32_t clock_id, int flags,
   return rc < 0 ? -rc : 0;
 }
 
-static int validate_spawn_attr(const posix_spawnattr_t *attrp) {
-  if (!attrp)
-    return 0;
-  const int unsupported = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID;
-  const int supported = POSIX_SPAWN_RESETIDS | POSIX_SPAWN_SETSIGDEF |
-                        POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_USEVFORK;
-  if ((attrp->__flags & unsupported) != 0)
-    return ENOSYS;
-  if ((attrp->__flags & ~(unsupported | supported)) != 0)
-    return EINVAL;
-  return 0;
-}
+// What the kernel does for the child before the file actions.
+#define SPAWN_KERNEL_FLAGS                                                     \
+  (POSIX_SPAWN_RESETIDS | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID)
 
 static int spawn(pid_t *restrict pid, const char *restrict path,
                  const posix_spawn_file_actions_t *file_actions,
@@ -532,9 +523,6 @@ static int spawn(pid_t *restrict pid, const char *restrict path,
                  const char *search_path) {
   if (!path || path[0] == '\0')
     return ENOENT;
-  int attr_err = validate_spawn_attr(attrp);
-  if (attr_err != 0)
-    return attr_err;
   struct waffle_spawn request = {
       .exec = {path, argv, envp},
       .search_path = search_path,
@@ -548,6 +536,10 @@ static int spawn(pid_t *restrict pid, const char *restrict path,
   if (attrp && (attrp->__flags & POSIX_SPAWN_SETSIGDEF) != 0) {
     defaults = __waffle_application_sigset(&attrp->__def);
     request.signal_default = &defaults;
+  }
+  if (attrp) {
+    request.flags = attrp->__flags & SPAWN_KERNEL_FLAGS;
+    request.process_group = attrp->__pgrp;
   }
   // The answer comes once the child's program has started or failed to.
   int32_t child = __waffle_rp_spawn(&request, sizeof request);
@@ -610,6 +602,19 @@ int execve(const char *path, char *const argv[], char *const envp[]) {
   return -1;
 }
 
+// Tries one entry of PATH. The name is built on the stack, because the child of
+// a vfork would leave an allocation behind in its parent's memory.
+static void exec_in(const char *dir, size_t dir_len, const char *file,
+                    char *const argv[]) {
+  size_t file_len = strlen(file);
+  char path[dir_len + file_len + 2];
+  memcpy(path, dir, dir_len);
+  if (dir_len > 0 && dir[dir_len - 1] != '/')
+    path[dir_len++] = '/';
+  memcpy(path + dir_len, file, file_len + 1);
+  execve(path, argv, environ);
+}
+
 int execvp(const char *file, char *const argv[]) {
   if (!file || file[0] == '\0') {
     errno = ENOENT;
@@ -617,47 +622,31 @@ int execvp(const char *file, char *const argv[]) {
   }
   if (strchr(file, '/') != NULL)
     return execve(file, argv, environ);
-  const char *path_env = getenv("PATH");
-  if (!path_env)
-    path_env = default_search_path;
-  size_t file_len = strlen(file);
-  int seen_eacces = 0;
-  const char *p = path_env;
-  for (;;) {
-    const char *sep = strchr(p, ':');
-    size_t dir_len = sep ? (size_t)(sep - p) : strlen(p);
-    int need_slash = dir_len > 0u && p[dir_len - 1u] != '/';
-    if (dir_len > SIZE_MAX - file_len - 2u) {
-      errno = ENAMETOOLONG;
-      return -1;
-    }
-    char *cand = malloc(dir_len + (size_t)need_slash + file_len + 1u);
-    if (!cand) {
-      errno = ENOMEM;
-      return -1;
-    }
-    size_t pos = 0;
-    if (dir_len > 0u) {
-      memcpy(cand, p, dir_len);
-      pos = dir_len;
-      if (need_slash)
-        cand[pos++] = '/';
-    }
-    memcpy(cand + pos, file, file_len + 1u);
-    execve(cand, argv, environ);
-    int err = errno;
-    free(cand);
-    if (err == EACCES) {
-      seen_eacces = 1;
-    } else if (err != ENOENT && err != ENOTDIR) {
-      errno = err;
-      return -1;
-    }
-    if (!sep)
-      break;
-    p = sep + 1;
+  if (strlen(file) > NAME_MAX) {
+    errno = ENAMETOOLONG;
+    return -1;
   }
-  errno = seen_eacces ? EACCES : ENOENT;
+  const char *dir = getenv("PATH");
+  if (!dir)
+    dir = default_search_path;
+  int seen_eacces = 0;
+  errno = ENOENT;
+  for (;;) {
+    size_t dir_len = strcspn(dir, ":");
+    // As in musl, an entry that is too long for a path is passed over.
+    if (dir_len < PATH_MAX)
+      exec_in(dir, dir_len, file, argv);
+    if (errno == EACCES)
+      seen_eacces = 1;
+    else if (errno != ENOENT && errno != ENOTDIR)
+      return -1;
+    if (dir[dir_len] == '\0')
+      break;
+    dir += dir_len + 1;
+  }
+  // As on Linux: a file that may not run, or else what the last entry said.
+  if (seen_eacces)
+    errno = EACCES;
   return -1;
 }
 
