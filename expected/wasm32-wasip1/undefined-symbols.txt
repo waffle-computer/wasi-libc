@@ -118,6 +118,10 @@ __waffle_rp_setpgid
 __waffle_rp_setsid
 __waffle_rp_signal
 __waffle_rp_signalfd
+__waffle_rp_sleep_ppoll
+__waffle_rp_sleep_read
+__waffle_rp_sleep_reserve
+__waffle_rp_sleep_resume
 __waffle_rp_spawn
 __waffle_rp_thread_id
 __waffle_rp_timer_create

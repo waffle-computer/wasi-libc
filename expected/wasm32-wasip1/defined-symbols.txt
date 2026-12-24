@@ -253,6 +253,7 @@ __res_state
 __rsqrt_tab
 __secs_to_tm
 __secs_to_zone
+__secs_to_zone_snap
 __seed48
 __sem_named_getvalue
 __sem_named_path
@@ -315,7 +316,7 @@ __timezone
 __tl_lock
 __tl_unlock
 __tm_to_secs
-__tm_to_tzname
+__tm_to_tzname_r
 __tolower_l
 __toread
 __toread_needs_stdio_exit
@@ -329,6 +330,8 @@ __tre_mem_alloc_impl
 __tre_mem_destroy
 __tre_mem_new_impl
 __tsearch_balance
+__tz_acquire_snapshot
+__tz_release_snapshot
 __tzname
 __tzname_to_isdst
 __uflow
@@ -409,6 +412,8 @@ __waffle_signal_lock_enter
 __waffle_signal_lock_leave
 __waffle_sigsetjmp_restore
 __waffle_sigsetjmp_save
+__waffle_sleep_poll_hook
+__waffle_sleep_read_hook
 __waffle_spawnp_with_path
 __waffle_suspend_point
 __waffle_sync_hook
@@ -1685,6 +1690,7 @@ syscall
 sysconf
 sysinfo
 syslog
+system
 tan
 tanf
 tanh

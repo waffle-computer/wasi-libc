@@ -31,7 +31,8 @@ int __wrap_sigaction(int sig, const struct sigaction *restrict next, struct siga
 }
 int __wrap_sigprocmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
   if (old) *old = blocked;
-  if (how == SIG_BLOCK) sigorset(&blocked, &blocked, set);
+  for (int sig = 1; how == SIG_BLOCK && sig < NSIG; sig++)
+    if (sigismember(set, sig) == 1) sigaddset(&blocked, sig);
   if (how == SIG_SETMASK) blocked = *set;
   return 0;
 }
