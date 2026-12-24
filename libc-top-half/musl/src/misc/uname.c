@@ -5,6 +5,13 @@
 #include <errno.h>
 #include <string.h>
 #include <wasi/waffle_posix.h>
+
+/* Programs and build scripts look for Linux here, and Waffle behaves as Linux does. The kernel
+ * tells its release; a plain link has no kernel to ask. The node's name is one that resolves. */
+#define SYSTEM "Linux"
+#define NODE "localhost"
+#define VERSION "#1 Waffle"
+#define NO_RELEASE "0.0.0"
 #endif
 
 int uname(struct utsname *uts)
@@ -19,10 +26,10 @@ int uname(struct utsname *uts)
 		errno = err;
 		return -1;
 	}
-	if (err == ENOSYS) strcpy(uts->release, "0.0.0");
-	strcpy(uts->sysname, "wasi");
-	strcpy(uts->nodename, "(none)");
-	strcpy(uts->version, "0.0.0");
+	if (err == ENOSYS) strcpy(uts->release, NO_RELEASE);
+	strcpy(uts->sysname, SYSTEM);
+	strcpy(uts->nodename, NODE);
+	strcpy(uts->version, VERSION);
 #if defined(__wasm32__)
 	strcpy(uts->machine, "wasm32");
 #elif defined(__wasm64__)
