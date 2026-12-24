@@ -377,7 +377,11 @@ static void check_info(long cpus, const char *release) {
   struct utsname name;
   assert(uname(&name) == 0);
   assert(strcmp(name.release, release) == 0);
-  assert(strcmp(name.sysname, "wasi") == 0);
+  assert(strcmp(name.sysname, "Linux") == 0);
+  assert(strcmp(name.nodename, "localhost") == 0);
+  assert(strcmp(name.version, "#1 Waffle") == 0);
+  char host[sizeof name.nodename];
+  assert(gethostname(host, sizeof host) == 0 && strcmp(host, name.nodename) == 0);
   assert(strcmp(name.machine, "wasm32") == 0);
   assert(sysconf(_SC_NPROCESSORS_ONLN) == cpus);
   assert(sysconf(_SC_NPROCESSORS_CONF) == cpus);
@@ -398,7 +402,7 @@ int main(void) {
 #endif
   check_info(1, "0.0.0");
 #ifdef RECORD_SYSTEM_INFO
-  assert(count_calls == 6 && release_calls == 3);
+  assert(count_calls == 6 && release_calls == 5);
 #endif
   return 0;
 }
@@ -3740,6 +3744,22 @@ if [[ -n "${WASMTIME:-}" ]]; then
   diff -u <(echo 'wait_usage ok') \
     <("$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y "$work/wait-usage.wasm")
 fi
+
+# Which ownership changes succeed, when the kernel reports owners and in a plain link.
+chown_test() {
+  "$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror "${shell_flags[@]}" \
+    -I"$repo_root/libc-bottom-half/headers/private" -Wl,--fatal-warnings \
+    -Wl,--max-memory=268435456 "$repo_root/scripts/chown.c" "$@" -o "$work/chown.wasm"
+  if [[ -z "${WASMTIME:-}" ]]; then return; fi
+  rm -rf "$work/chown-root"
+  mkdir "$work/chown-root"
+  diff -u <(echo 'chown ok') \
+    <("$WASMTIME" run "${shell_wasmtime[@]}" -W unknown-imports-trap=y \
+        --dir "$work/chown-root::/" "$work/chown.wasm")
+}
+chown_test
+chown_test -DKERNEL_OWNERS "$libdir/waffle-process.o" \
+  -Wl,--wrap=__waffle_runtime_fs_fd_filestat_ext,--wrap=__waffle_runtime_fs_path_filestat_ext
 
 # 10e. PID 1 boot syscalls: sync(2), reboot(2), and kill(-1, sig).
 #      - Stock sync() compiles with <unistd.h>, imports zero runtime_*, and runs cleanly.
