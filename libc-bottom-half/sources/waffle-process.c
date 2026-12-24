@@ -602,6 +602,19 @@ int execve(const char *path, char *const argv[], char *const envp[]) {
   return -1;
 }
 
+// Tries one entry of PATH. The name is built on the stack, because the child of
+// a vfork would leave an allocation behind in its parent's memory.
+static void exec_in(const char *dir, size_t dir_len, const char *file,
+                    char *const argv[]) {
+  size_t file_len = strlen(file);
+  char path[dir_len + file_len + 2];
+  memcpy(path, dir, dir_len);
+  if (dir_len > 0 && dir[dir_len - 1] != '/')
+    path[dir_len++] = '/';
+  memcpy(path + dir_len, file, file_len + 1);
+  execve(path, argv, environ);
+}
+
 int execvp(const char *file, char *const argv[]) {
   if (!file || file[0] == '\0') {
     errno = ENOENT;
@@ -609,47 +622,31 @@ int execvp(const char *file, char *const argv[]) {
   }
   if (strchr(file, '/') != NULL)
     return execve(file, argv, environ);
-  const char *path_env = getenv("PATH");
-  if (!path_env)
-    path_env = default_search_path;
-  size_t file_len = strlen(file);
-  int seen_eacces = 0;
-  const char *p = path_env;
-  for (;;) {
-    const char *sep = strchr(p, ':');
-    size_t dir_len = sep ? (size_t)(sep - p) : strlen(p);
-    int need_slash = dir_len > 0u && p[dir_len - 1u] != '/';
-    if (dir_len > SIZE_MAX - file_len - 2u) {
-      errno = ENAMETOOLONG;
-      return -1;
-    }
-    char *cand = malloc(dir_len + (size_t)need_slash + file_len + 1u);
-    if (!cand) {
-      errno = ENOMEM;
-      return -1;
-    }
-    size_t pos = 0;
-    if (dir_len > 0u) {
-      memcpy(cand, p, dir_len);
-      pos = dir_len;
-      if (need_slash)
-        cand[pos++] = '/';
-    }
-    memcpy(cand + pos, file, file_len + 1u);
-    execve(cand, argv, environ);
-    int err = errno;
-    free(cand);
-    if (err == EACCES) {
-      seen_eacces = 1;
-    } else if (err != ENOENT && err != ENOTDIR) {
-      errno = err;
-      return -1;
-    }
-    if (!sep)
-      break;
-    p = sep + 1;
+  if (strlen(file) > NAME_MAX) {
+    errno = ENAMETOOLONG;
+    return -1;
   }
-  errno = seen_eacces ? EACCES : ENOENT;
+  const char *dir = getenv("PATH");
+  if (!dir)
+    dir = default_search_path;
+  int seen_eacces = 0;
+  errno = ENOENT;
+  for (;;) {
+    size_t dir_len = strcspn(dir, ":");
+    // As in musl, an entry that is too long for a path is passed over.
+    if (dir_len < PATH_MAX)
+      exec_in(dir, dir_len, file, argv);
+    if (errno == EACCES)
+      seen_eacces = 1;
+    else if (errno != ENOENT && errno != ENOTDIR)
+      return -1;
+    if (dir[dir_len] == '\0')
+      break;
+    dir += dir_len + 1;
+  }
+  // As on Linux: a file that may not run, or else what the last entry said.
+  if (seen_eacces)
+    errno = EACCES;
   return -1;
 }
 

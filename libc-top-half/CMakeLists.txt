@@ -599,10 +599,11 @@ if (WASI STREQUAL "p1")
     musl/src/misc/forkpty.c
   )
 
-  # popen runs /bin/sh -c through posix_spawn, and pclose waits for it. They
-  # reach posix_spawn and the wait in waffle-process.o weakly and fail with
-  # ENOSYS without it, so libc.a still links on its own.
+  # system and popen run /bin/sh -c through posix_spawn, and pclose waits for
+  # popen's. They reach posix_spawn and the wait in waffle-process.o weakly and
+  # fail with ENOSYS without it, so libc.a still links on its own.
   list(APPEND top_half_sources
+    musl/src/process/system.c
     musl/src/stdio/pclose.c
     musl/src/stdio/popen.c
   )

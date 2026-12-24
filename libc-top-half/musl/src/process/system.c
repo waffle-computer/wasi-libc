@@ -4,9 +4,24 @@
 #include <sys/wait.h>
 #include <spawn.h>
 #include <errno.h>
+#ifdef __wasilibc_unmodified_upstream
 #include "pthread_impl.h"
 
 extern char **__environ;
+#else
+#include <pthread.h>
+
+/* Waffle: posix_spawn and waitpid are in waffle-process.o, so libc.a reaches
+ * them weakly and links without it. Without them there is no shell, and system
+ * fails with ENOSYS before it changes a signal. libc's environ is the one
+ * startup fills. */
+__attribute__((__weak__)) int posix_spawn(pid_t *__restrict, const char *__restrict,
+	const posix_spawn_file_actions_t *, const posix_spawnattr_t *__restrict,
+	char *const *__restrict, char *const *__restrict);
+__attribute__((__weak__)) pid_t waitpid(pid_t, int *, int);
+extern char **environ;
+#define __environ environ
+#endif
 
 int system(const char *cmd)
 {
@@ -18,6 +33,13 @@ int system(const char *cmd)
 
 	pthread_testcancel();
 
+#ifndef __wasilibc_unmodified_upstream
+	if (!posix_spawn || !waitpid) {
+		if (!cmd) return 0;
+		errno = ENOSYS;
+		return -1;
+	}
+#endif
 	if (!cmd) return 1;
 
 	sigaction(SIGINT, &sa, &oldint);
