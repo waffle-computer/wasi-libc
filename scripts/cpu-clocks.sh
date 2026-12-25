@@ -39,7 +39,8 @@ check_cpu_clocks() {
     "$suite/conformance/interfaces/pthread_condattr_setclock/1-3.c" -lwasi-emulated-getpid \
     -o "$work/open-posix.wasm"
   if (( ${#engine[@]} )); then
-    timeout 120 "${engine[@]}" "$work/open-posix.wasm" | grep -Fxq 'Test PASSED'
+    timeout 120 "${engine[@]}" "$work/open-posix.wasm" > "$work/open-posix.out"
+    grep -Fxq 'Test PASSED' "$work/open-posix.out"
   fi
 }
 check_cpu_clocks
