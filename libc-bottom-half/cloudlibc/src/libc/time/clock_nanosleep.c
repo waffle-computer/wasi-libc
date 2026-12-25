@@ -37,7 +37,8 @@ static int sleep_point(clockid_t clock_id, int flags,
     return EINVAL;
 
 #if defined(__wasip1__)
-  if (clock_id == NULL)
+  // As on Linux: a thread that sleeps uses no time, so it would never wake.
+  if (clock_id == NULL || clock_id->id == CLOCKID_THREAD_CPUTIME_ID)
     return EINVAL;
   if (clock_id->id == CLOCKID_REALTIME_ALARM ||
       clock_id->id == CLOCKID_BOOTTIME_ALARM)

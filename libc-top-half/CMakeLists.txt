@@ -567,6 +567,7 @@ if (WASI STREQUAL "p1")
     musl/src/sched/waffle_priority.c
     musl/src/sched/waffle_sched_check.c
     musl/src/sched/waffle_sched_target.c
+    musl/src/time/clock_getcpuclockid.c
   )
 
   # Its own member, so a program that defines memalign itself still links.

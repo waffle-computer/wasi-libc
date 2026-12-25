@@ -371,8 +371,10 @@ pid_t gettid(void);
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT) || !defined(_WASI_STRICT_PTHREAD)
 #define _POSIX_THREAD_ATTR_STACKSIZE _POSIX_VERSION
 #endif
-#if defined(__wasilibc_unmodified_upstream) /* WASI has no scheduling control, and wasi-libc doesn't provide pthread_getcpuclockid */
+#if defined(__wasilibc_unmodified_upstream) /* WASI has no scheduling control */
 #define _POSIX_THREAD_PRIORITY_SCHEDULING _POSIX_VERSION
+#endif
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 #define _POSIX_THREAD_CPUTIME   _POSIX_VERSION
 #endif
 #define _POSIX_TIMERS           _POSIX_VERSION
