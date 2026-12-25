@@ -39,7 +39,7 @@ C
 #include <sys/times.h>
 int main(void) { struct tms spent; return times(&spent) < 0; }
 C
-  inspect_wasm "$work/children-time.wasm" |
-    grep -Fxq 'IMPORT=runtime_proc.children_cpu_time:(i32)->(i32)'
+  inspect_wasm "$work/children-time.wasm" > "$work/children-time.info"
+  grep -Fxq 'IMPORT=runtime_proc.children_cpu_time:(i32)->(i32)' "$work/children-time.info"
 }
 check_process_time
