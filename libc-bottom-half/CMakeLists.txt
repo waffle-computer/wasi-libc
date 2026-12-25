@@ -161,7 +161,7 @@ set(bottom_half_sources
   sources/utf8.c
   sources/waffle-abort.c
   sources/waffle-poll-mask.c
-  sources/waffle-signal-dispatch.c
+  sources/waffle-signal-dispatch.s
   sources/waffle-signal-mask.c
   sources/waffle-signal-ops.c
   sources/waffle-signal-wait.c

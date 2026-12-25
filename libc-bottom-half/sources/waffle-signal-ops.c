@@ -1,7 +1,7 @@
 // Signal pending, raise, sigqueue, pause and sigsetjmp's mask over
 // Waffle's runtime_proc imports.
 //
-// Kept separate from waffle-signal.c / waffle-signal-dispatch.c so programs
+// Kept separate from waffle-signal.c / waffle-signal-dispatch.s so programs
 // that only inspect signals or call raise() never pull the exported
 // __waffle_signal_dispatch thunk or runtime_proc.claim_signal.
 
