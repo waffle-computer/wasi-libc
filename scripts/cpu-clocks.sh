@@ -24,7 +24,8 @@ check_cpu_clocks() {
   refuse_import '^IMPORT=runtime_' "$work/cpu-clocks.wasm" \
     "libc.a alone imported a Waffle function for the CPU clocks"
   "${cc[@]}" "${plays[@]}" -DPROFILE -Wl,--wrap=__waffle_rp_process_id \
-    -Wl,--wrap=__waffle_rp_getsid "$src" "$process" -o "$work/cpu-clocks-profile.wasm"
+    -Wl,--wrap=__waffle_rp_getsid,--wrap=__waffle_rp_thread_exit "$src" "$process" \
+    -o "$work/cpu-clocks-profile.wasm"
   if (( ${#engine[@]} )); then
     for program in cpu-clocks cpu-clocks-profile; do
       diff -u <(echo 'cpu clocks ok') <(timeout 120 "${engine[@]}" "$work/$program.wasm")
