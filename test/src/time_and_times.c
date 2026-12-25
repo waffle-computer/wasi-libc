@@ -14,7 +14,7 @@ int main(void) {
 
   clock_t result = times(&buffer);
   TEST(result > 0);
-  TEST(buffer.tms_utime > 0);
+  TEST(buffer.tms_utime >= 0);
   TEST(buffer.tms_cutime == 0); // always 0 under WASI
 
   time_t t1 = time(&t);

@@ -82,6 +82,8 @@ _Static_assert(offsetof(struct fdop, cmd) == 8 && offsetof(struct fdop, fd) == 1
                    offsetof(struct fdop, mode) == 24 &&
                    offsetof(struct fdop, path) == 28,
                "the kernel reads struct fdop");
+RUNTIME_PROC("children_cpu_time") extern int32_t
+    __waffle_rp_children_cpu_time(uint64_t *nanoseconds);
 RUNTIME_PROC("spawn") extern int32_t
     __waffle_rp_spawn(const struct waffle_spawn *request, uint32_t size);
 RUNTIME_PROC("exec") extern int32_t
@@ -278,6 +280,12 @@ pid_t gettid(void) { return __waffle_rp_thread_id(); }
 int __waffle_prlimit_hook(pid_t pid, int resource, const struct rlimit *next,
                           struct rlimit *old) {
   return __waffle_rp_prlimit(pid, resource, next, old);
+}
+
+// The CPU time of the children that were waited for. Returns 0 or an error.
+// getrusage and times reach it weakly.
+int __waffle_children_cpu_time_hook(uint64_t *nanoseconds) {
+  return __waffle_rp_children_cpu_time(nanoseconds);
 }
 
 #ifdef _REENTRANT
