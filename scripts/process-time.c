@@ -42,6 +42,12 @@ int32_t __wrap___waffle_rp_children_cpu_time(uint64_t *out) {
   return children_error;
 }
 
+// sysconf links it, but only asks for it with other names.
+int32_t __wrap___waffle_rp_prlimit(int32_t pid, int32_t resource, const void *next, void *old) {
+  (void)pid, (void)resource, (void)next, (void)old;
+  _Exit(1);
+}
+
 static int is(struct timeval time, uint64_t nanoseconds) {
   return time.tv_sec == (time_t)(nanoseconds / SECOND) &&
          time.tv_usec == (suseconds_t)(nanoseconds % SECOND / 1000);

@@ -21,8 +21,8 @@ check_process_time() {
   "${cc[@]}" "${plays[@]}" "$src" "${clocks[@]}" -o "$work/process-time.wasm"
   refuse_import '^IMPORT=runtime_' "$work/process-time.wasm" \
     "libc.a alone imported a Waffle function for the time of a process"
-  "${cc[@]}" "${plays[@]}" -DPROFILE -Wl,--wrap=__waffle_rp_children_cpu_time \
-    "$src" "$process" "${clocks[@]}" -o "$work/process-time-profile.wasm"
+  "${cc[@]}" "${plays[@]}" -DPROFILE \
+    -Wl,--wrap=__waffle_rp_children_cpu_time,--wrap=__waffle_rp_prlimit "$src" "$process" "${clocks[@]}" -o "$work/process-time-profile.wasm"
   if (( ${#engine[@]} )); then
     for program in process-time process-time-profile; do
       diff -u <(echo 'process time ok') <(timeout 120 "${engine[@]}" "$work/$program.wasm")
