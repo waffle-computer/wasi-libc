@@ -253,10 +253,11 @@ static char *stack_pointer(void) {
 }
 
 // LLVM keeps the locals of a small function that calls nothing below the
-// stack pointer. A handler runs at a loop check there too, and must leave
-// them and the pointer alone.
+// stack pointer: up to 128 bytes, and up to 112 more when they are aligned to
+// 128. A handler runs at a loop check there too, and must leave them and the
+// pointer alone.
 __attribute__((__noinline__)) static void check_below_stack(void) {
-  enum { BELOW = 128, MARK = 0xa5 };
+  enum { BELOW = 128 + 112, MARK = 0xa5 };
   char *before = stack_pointer();
   volatile unsigned char *below = (unsigned char *)before - BELOW;
   for (int at = 0; at < BELOW; at++) below[at] = MARK;
