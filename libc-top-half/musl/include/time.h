@@ -128,7 +128,7 @@ int clock_gettime (clockid_t, struct timespec *);
 int clock_settime (clockid_t, const struct timespec *);
 #endif
 int clock_nanosleep (clockid_t, int, const struct timespec *, struct timespec *);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no clock_getcpuclockid */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int clock_getcpuclockid (pid_t, clockid_t *);
 #endif
 

@@ -99,8 +99,10 @@ set(bottom_half_sources
   cloudlibc/src/libc/time/CLOCK_BOOTTIME.c
   cloudlibc/src/libc/time/CLOCK_BOOTTIME_ALARM.c
   cloudlibc/src/libc/time/CLOCK_MONOTONIC.c
+  cloudlibc/src/libc/time/CLOCK_PROCESS_CPUTIME_ID.c
   cloudlibc/src/libc/time/CLOCK_REALTIME.c
   cloudlibc/src/libc/time/CLOCK_REALTIME_ALARM.c
+  cloudlibc/src/libc/time/CLOCK_THREAD_CPUTIME_ID.c
   cloudlibc/src/libc/time/clock_getres.c
   cloudlibc/src/libc/time/clock_gettime.c
   cloudlibc/src/libc/time/clock_nanosleep.c
