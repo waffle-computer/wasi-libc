@@ -49,7 +49,6 @@ static void reads(clockid_t clock, int number) {
 enum { SELF = 40, OTHER = 41 };
 int32_t __wrap___waffle_rp_process_id(void) { return SELF; }
 int32_t __wrap___waffle_rp_getsid(int32_t pid) { return pid == OTHER ? 1 : -ESRCH; }
-int32_t __wrap___waffle_rp_thread_exit(void) { return 0; }
 #endif
 #else
 enum { PROCESS, THREAD };
@@ -69,7 +68,7 @@ static void own_thread(void) {
   reads(clock, THREAD);
 }
 
-#ifdef _REENTRANT
+#if defined _REENTRANT && !defined PROFILE
 static pthread_barrier_t both;
 static void *thread(void *unused) {
   own_thread();
@@ -89,6 +88,14 @@ static void threads(void) {
   CHECK(pthread_getcpuclockid(other, &clock) == 0);
 #endif
   pthread_barrier_wait(&both);
+  // A thread that has ended and waits for its join has no clock.
+  int refused = 0;
+  while ((refused = pthread_getcpuclockid(other, &clock)) != ESRCH) {
+#ifdef __wasm__
+    CHECK(refused == ENOENT);
+#endif
+    usleep(1000);
+  }
   CHECK(pthread_join(other, NULL) == 0);
 }
 #endif
@@ -121,7 +128,7 @@ int main(void) {
   CHECK(pthread_condattr_init(&attributes) == 0);
   CHECK(pthread_condattr_setclock(&attributes, CLOCK_PROCESS_CPUTIME_ID) == EINVAL);
   CHECK(pthread_condattr_setclock(&attributes, CLOCK_THREAD_CPUTIME_ID) == EINVAL);
-#ifdef _REENTRANT
+#if defined _REENTRANT && !defined PROFILE
   threads();
 #endif
   puts("cpu clocks ok");

@@ -10,33 +10,40 @@ check_cpu_clocks() {
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
             -Wl,--fatal-warnings -Wl,--max-memory=268435456)
   local plays=("-Wl,--wrap=${imported}_clock_time_get" "-Wl,--wrap=${imported}_clock_res_get")
-  local engine=() program
+  local engine=() profile_engine=() memory=() program
+  if [[ -n ${WASMTIME:-} ]]; then
+    engine=("$WASMTIME" run)
+    profile_engine=("$WASMTIME" run -W unknown-imports-trap=y)
+  fi
   if [[ $target == *-threads ]]; then
-    cc+=(-pthread -Wl,--shared-memory,--import-memory,--export-memory)
+    cc+=(-pthread)
+    memory=(-Wl,--import-memory,--export-memory)
+    engine=()
     if [[ -n ${WASMTIME_THREADS:-} ]]; then
-      engine=("$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y,unknown-imports-trap=y)
+      engine=("$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y)
     fi
-  elif [[ -n ${WASMTIME:-} ]]; then
-    engine=("$WASMTIME" run -W unknown-imports-trap=y)
+    # The engine for threads refuses imports that it doesn't know, so the program with the object
+    # runs without it and starts none.
+    if (( ${#profile_engine[@]} )); then profile_engine+=(-W threads=y,shared-memory=y); fi
   fi
 
-  "${cc[@]}" "${plays[@]}" "$src" -o "$work/cpu-clocks.wasm"
+  "${cc[@]}" "${memory[@]}" "${plays[@]}" "$src" -o "$work/cpu-clocks.wasm"
   refuse_import '^IMPORT=runtime_' "$work/cpu-clocks.wasm" \
     "libc.a alone imported a Waffle function for the CPU clocks"
   "${cc[@]}" "${plays[@]}" -DPROFILE -Wl,--wrap=__waffle_rp_process_id \
-    -Wl,--wrap=__waffle_rp_getsid,--wrap=__waffle_rp_thread_exit "$src" "$process" \
-    -o "$work/cpu-clocks-profile.wasm"
+    -Wl,--wrap=__waffle_rp_getsid "$src" "$process" -o "$work/cpu-clocks-profile.wasm"
   if (( ${#engine[@]} )); then
-    for program in cpu-clocks cpu-clocks-profile; do
-      diff -u <(echo 'cpu clocks ok') <(timeout 120 "${engine[@]}" "$work/$program.wasm")
-    done
+    diff -u <(echo 'cpu clocks ok') <(timeout 120 "${engine[@]}" "$work/cpu-clocks.wasm")
+  fi
+  if (( ${#profile_engine[@]} )); then
+    diff -u <(echo 'cpu clocks ok') <(timeout 120 "${profile_engine[@]}" "$work/cpu-clocks-profile.wasm")
   fi
 
   for program in 3-3 3-4 11-1; do
     "${cc[@]}" -std=gnu17 -w -I"$suite/include" \
       -c "$suite/conformance/definitions/time_h/$program.c" -o "$work/open-posix.o"
   done
-  "${cc[@]}" -std=gnu17 -w -D_WASI_EMULATED_GETPID -I"$suite/include" \
+  "${cc[@]}" "${memory[@]}" -std=gnu17 -w -D_WASI_EMULATED_GETPID -I"$suite/include" \
     "$suite/conformance/interfaces/pthread_condattr_setclock/1-3.c" -lwasi-emulated-getpid \
     -o "$work/open-posix.wasm"
   if (( ${#engine[@]} )); then
