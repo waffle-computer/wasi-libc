@@ -49,6 +49,7 @@ static void reads(clockid_t clock, int number) {
 enum { SELF = 40, OTHER = 41 };
 int32_t __wrap___waffle_rp_process_id(void) { return SELF; }
 int32_t __wrap___waffle_rp_getsid(int32_t pid) { return pid == OTHER ? 1 : -ESRCH; }
+int32_t __wrap___waffle_rp_thread_exit(void) { return 0; }
 #endif
 #else
 enum { PROCESS, THREAD };
