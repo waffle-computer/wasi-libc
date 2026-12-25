@@ -66,6 +66,9 @@ static void tell(uint64_t own, uint64_t children) {
   CHECK(spent.tms_utime == (clock_t)(own / tick) && spent.tms_stime == 0);
   CHECK(spent.tms_cutime == (clock_t)(children / tick) && spent.tms_cstime == 0);
   CHECK(times(NULL) == (clock_t)(monotonic / tick));
+  // Nothing traps on a write to address 0, so look there.
+  static volatile uintptr_t nowhere = 0;
+  CHECK(*(const volatile clock_t *)nowhere == 0);
   CHECK(errno == 0);
 }
 
