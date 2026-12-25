@@ -342,12 +342,10 @@ __uselocale
 __utc
 __waffle_abort
 __waffle_abort_link
-__waffle_chdir_hook
 __waffle_chmod
 __waffle_clock_nanosleep_hook
 __waffle_decode_clock_id
 __waffle_epoll_point
-__waffle_fchdir_hook
 __waffle_fd_add_seals_hook
 __waffle_fd_cloexec
 __waffle_fd_dupfd
@@ -369,7 +367,6 @@ __waffle_fork_longjmp
 __waffle_fork_try_exit
 __waffle_fs_hooks_link
 __waffle_getcwd_hook
-__waffle_getcwd_link
 __waffle_memfd_create_hook
 __waffle_mmap_shared_attach_hook
 __waffle_mmap_shared_detach_hook

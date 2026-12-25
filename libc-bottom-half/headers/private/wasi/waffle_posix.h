@@ -156,8 +156,6 @@ __waffle_path_mkfifo_hook(__wasi_fd_t fd, const char *path, uint32_t mode);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
                             __wasi_filesize_t size);
-__WAFFLE_HOOK extern __wasi_errno_t __waffle_chdir_hook(const char *path);
-__WAFFLE_HOOK extern __wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used);
 

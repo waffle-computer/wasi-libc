@@ -33,6 +33,13 @@
 #define RUNTIME_PROC(name)                                                     \
   __attribute__((import_module("runtime_proc"), import_name(name)))
 
+#define RUNTIME_FS(name)                                                       \
+  __attribute__((import_module("runtime_fs"), import_name(name)))
+
+RUNTIME_FS("chdir") extern uint32_t
+    __waffle_runtime_fs_chdir(const char *path, uint32_t path_len);
+RUNTIME_FS("fchdir") extern uint32_t __waffle_runtime_fs_fchdir(uint32_t fd);
+
 RUNTIME_PROC("pipe2") extern int32_t __waffle_rp_pipe2(int32_t *fds,
                                                        uint32_t flags);
 RUNTIME_PROC("dup") extern int32_t __waffle_rp_dup(uint32_t fd);
@@ -99,6 +106,42 @@ extern int32_t __waffle_tty_ioctl_hook(int32_t fd, uint32_t request,
 __attribute__((__visibility__("hidden"))) int32_t (
     *const __waffle_proc_tty_hooks_link)(int32_t, uint32_t, uint32_t) =
     __waffle_tty_ioctl_hook;
+
+// The kernel resolves absolute names and those relative to the working
+// directory, so this program needs no list of preopened folders. These three
+// take the place of the versions in chdir.c and preopens.c, which would link
+// the list, and close and dup2 would then keep it up to date under its lock.
+int __wasilibc_resolve_paths(struct __wasilibc_path *first,
+                             struct __wasilibc_path *second) {
+  if (!*first->name || (second && !*second->name)) {
+    errno = ENOENT;
+    return -1;
+  }
+  if (*first->name == '/')
+    first->fd = AT_FDCWD;
+  if (second && *second->name == '/')
+    second->fd = AT_FDCWD;
+  return 0;
+}
+
+static int directory_result(uint32_t error) {
+  if (error == 0)
+    return 0;
+  errno = error;
+  return -1;
+}
+
+int chdir(const char *path) {
+  return directory_result(__waffle_runtime_fs_chdir(path, strlen(path)));
+}
+
+int fchdir(int fd) {
+  if (fd < 0) {
+    errno = EBADF;
+    return -1;
+  }
+  return directory_result(__waffle_runtime_fs_fchdir(fd));
+}
 
 // runtime_proc flag bits (docs/host-abi.md, "Descriptor flags").
 #define RP_CLOEXEC 1u

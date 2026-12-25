@@ -9,9 +9,6 @@
 #include <unistd.h>
 #include <wasi/report-error.h>
 #include <wasi/preopen_path.h>
-#ifdef __wasip1__
-#include <wasi/waffle_posix.h>
-#endif
 
 #ifndef __webp2__
 DECLARE_WEAK_LOCK(__wasilibc_cwd_lock, extern);
@@ -59,15 +56,9 @@ static int publish_directory(int fd, const char *prefix, char *relative) {
   return 0;
 }
 
+// waffle-process.o has its own chdir and fchdir, for the kernel's working
+// directory, so a program with it never links this file and its preopens.
 int chdir(const char *path) {
-#ifdef __wasip1__
-  if (__waffle_kernel_cwd()) {
-    __wasi_errno_t error = __waffle_chdir_hook(path);
-    if (error)
-      errno = error;
-    return error ? -1 : 0;
-  }
-#endif
   char *prefix = NULL;
   char *relative = NULL;
   size_t capacity = 0;
@@ -95,16 +86,6 @@ int fchdir(int fd) {
     errno = EBADF;
     return -1;
   }
-#ifdef __wasip1__
-  if (__waffle_fchdir_hook) {
-    __wasi_errno_t err = __waffle_fchdir_hook((__wasi_fd_t)fd);
-    if (err != 0) {
-      errno = err;
-      return -1;
-    }
-    return 0;
-  }
-#endif
   errno = ENOSYS;
   return -1;
 }
