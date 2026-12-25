@@ -123,6 +123,10 @@ int main(void) {
 
   CHECK(clock_nanosleep(CLOCK_THREAD_CPUTIME_ID, 0, &none, NULL) == EINVAL);
   CHECK(clock_nanosleep(CLOCK_THREAD_CPUTIME_ID, TIMER_ABSTIME, &none, NULL) == EINVAL);
+#if defined __wasm__ && !defined PROFILE
+  CHECK(clock_nanosleep(CLOCK_PROCESS_CPUTIME_ID, 0, &none, NULL) == ENOTSUP);
+  CHECK(clock_nanosleep(CLOCK_PROCESS_CPUTIME_ID, TIMER_ABSTIME, &none, NULL) == ENOTSUP);
+#endif
 
   pthread_condattr_t attributes;
   CHECK(pthread_condattr_init(&attributes) == 0);

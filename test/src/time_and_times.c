@@ -13,7 +13,7 @@ int main(void) {
   struct tms buffer;
 
   clock_t result = times(&buffer);
-  TEST(result > 0);
+  TEST(result != (clock_t)-1); // the first tick may not be over yet
   TEST(buffer.tms_utime >= 0);
   TEST(buffer.tms_cutime == 0); // always 0 under WASI
 

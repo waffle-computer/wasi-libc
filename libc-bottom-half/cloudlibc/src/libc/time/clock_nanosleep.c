@@ -51,6 +51,9 @@ static int sleep_point(clockid_t clock_id, int flags,
     if (result != ENOSYS)
       return result;
   }
+  // A WASI host may take this clock for the wall clock.
+  if (sleep_clock == CLOCKID_PROCESS_CPUTIME_ID)
+    return ENOTSUP;
   // Prepare polling subscription.
   __wasi_subscription_t sub = {
       .u.tag = __WASI_EVENTTYPE_CLOCK,
