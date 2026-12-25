@@ -16,10 +16,6 @@
 #include <wasi/waffle_fork.h>
 #include <wasi/waffle_posix.h>
 
-// The profile needs getcwd.o's resolver even when the program only calls
-// open. Section collection drops this pointer after archive selection.
-__attribute__((__visibility__("hidden"))) char *(*const __waffle_getcwd_link)(char *, size_t) = getcwd;
-
 // The Waffle profile's hooks (wasi/waffle_posix.h) over runtime_fs. See
 // docs/host-abi.md in the Waffle repository.
 
@@ -79,12 +75,6 @@ __waffle_runtime_fs_path_mkfifo(uint32_t fd, const char *path, uint32_t path_len
 __attribute__((import_module("runtime_fs"), import_name("path_truncate"))) extern uint32_t
 __waffle_runtime_fs_path_truncate(uint32_t fd, const char *path, uint32_t path_len,
                                   uint64_t size);
-
-__attribute__((import_module("runtime_fs"), import_name("chdir"))) extern uint32_t
-__waffle_runtime_fs_chdir(const char *path, uint32_t path_len);
-
-__attribute__((import_module("runtime_fs"), import_name("fchdir"))) extern uint32_t
-__waffle_runtime_fs_fchdir(uint32_t fd);
 
 __attribute__((import_module("runtime_fs"), import_name("getcwd"))) extern uint32_t
 __waffle_runtime_fs_getcwd(char *buf, uint32_t capacity, uint32_t *used);
@@ -223,14 +213,6 @@ __wasi_errno_t __waffle_path_mkfifo_hook(__wasi_fd_t fd, const char *path, uint3
 __wasi_errno_t __waffle_path_truncate_hook(__wasi_fd_t fd, const char *path,
                                            __wasi_filesize_t size) {
   return (__wasi_errno_t)__waffle_runtime_fs_path_truncate(fd, path, (uint32_t)strlen(path), size);
-}
-
-__wasi_errno_t __waffle_chdir_hook(const char *path) {
-  return (__wasi_errno_t)__waffle_runtime_fs_chdir(path, (uint32_t)strlen(path));
-}
-
-__wasi_errno_t __waffle_fchdir_hook(__wasi_fd_t fd) {
-  return (__wasi_errno_t)__waffle_runtime_fs_fchdir(fd);
 }
 
 __wasi_errno_t __waffle_getcwd_hook(char *buf, uint32_t capacity, uint32_t *used) {

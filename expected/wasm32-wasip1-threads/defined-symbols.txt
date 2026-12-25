@@ -366,13 +366,11 @@ __waffle_block_exit_hook
 __waffle_cancel_leave
 __waffle_cancel_mark
 __waffle_cancel_requested
-__waffle_chdir_hook
 __waffle_chmod
 __waffle_clock_nanosleep_hook
 __waffle_decode_clock_id
 __waffle_epoll_block_exit_link
 __waffle_epoll_point
-__waffle_fchdir_hook
 __waffle_fd_add_seals_hook
 __waffle_fd_cloexec
 __waffle_fd_dupfd
@@ -397,7 +395,6 @@ __waffle_fork_thread_return
 __waffle_fork_try_exit
 __waffle_fs_hooks_link
 __waffle_getcwd_hook
-__waffle_getcwd_link
 __waffle_memfd_create_hook
 __waffle_mman_lock
 __waffle_mmap_shared_attach_hook

@@ -47,17 +47,37 @@ fi
 printf 'int main(void) { return 0; }\n' > "$work/main.c"
 failed=0
 
-# Check normal section collection too. A path-free program must not even
-# extract the table, including when the process object brings in getcwd.
+# Only a program that resolves a path in libc links the list of preopens. The process object
+# leaves paths to the kernel, so with it a program needs a call to the public lookup for that.
 cat > "$work/descriptors.c" <<'EOF'
+#include <dirent.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
 #include <unistd.h>
+#include <wasi/libc-find-relpath.h>
 #include <wasi/libc.h>
 int main(void) {
-#ifdef USE_PATH
-  int fd = open("/a", O_RDONLY);
-#else
   int fd = 3;
+#ifdef USE_PATHS
+  char name[4096];
+  struct stat st;
+  struct statfs fs;
+  fd = open("/a", O_RDONLY) + openat(AT_FDCWD, "a", O_RDONLY) + stat("a", &st) +
+       access("a", R_OK) + mkdir("b", 0700) + chmod("b", 0755) + rename("/a", "b/a") +
+       symlink("a", "b/c") + unlink("b/c") + rmdir("b") + truncate("a", 1) + mkfifo("f", 0600) +
+       statfs("/", &fs) + chdir("/") + fchdir(fd) + inotify_add_watch(5, "a", IN_CREATE);
+  return !opendir(".") + !getcwd(name, sizeof name) + !realpath("a", name) + !fopen("a", "r") +
+         dup2(fd, 4) + dup3(fd, 6, O_CLOEXEC) + __wasilibc_fd_renumber(fd, 5) + close(4);
+#endif
+#ifdef USE_LOOKUP
+  char *relative = 0;
+  size_t size = 0;
+  const char *prefix;
+  fd = __wasilibc_find_relpath_alloc("/a", &prefix, &relative, &size, 1);
 #endif
   return dup2(fd, 4) + __wasilibc_fd_renumber(fd, 5) + close(4);
 }
@@ -73,24 +93,47 @@ if LC_ALL=C grep -aFq runtime_proc "$work/open.wasm"; then
   echo "FAIL: stock open imported runtime_proc" >&2
   exit 1
 fi
-for variant in stock process; do
-  profile=()
-  if [[ "$variant" == process ]]; then profile=("$libdir/waffle-process.o"); fi
-  "${guest[@]}" "$work/descriptors.c" "${profile[@]}" -Wl,--why-extract="$work/why" \
-    -o "$work/descriptors.wasm"
+refuse_preopens() {
+  local what=$1
+  shift
+  "${guest[@]}" "$work/descriptors.c" "$@" -Wl,--why-extract="$work/why" -o "$work/descriptors.wasm"
   if grep -F 'libc.a(preopens.c.obj)' "$work/why"; then
-    echo "FAIL: path-free $variant link pulled in preopens" >&2
+    echo "FAIL: $what pulled in preopens" >&2
+    exit 1
+  fi
+}
+refuse_preopens "a path-free stock link"
+refuse_preopens "a path-free process link" "$libdir/waffle-process.o"
+refuse_preopens "a process link with paths" -DUSE_PATHS "$libdir/waffle-process.o"
+# rustc puts libc before the objects of -Clink-arg. The kernel's chdir and fchdir must win there too.
+cat > "$work/folder.c" <<'EOF'
+#include <fcntl.h>
+#include <unistd.h>
+int main(void) { return chdir("/") + fchdir(3) + open("a", O_RDONLY) + close(4); }
+EOF
+"${guest[@]}" "$work/folder.c" -lc "$libdir/waffle-process.o" -Wl,-Map,"$work/folder.map" \
+  -o "$work/folder.wasm"
+for name in chdir fchdir __wasilibc_resolve_paths; do
+  if ! grep -Fq "waffle-process.o:($name)" "$work/folder.map"; then
+    echo "FAIL: with libc before the process object, $name is not the kernel's" >&2
     exit 1
   fi
 done
-"${guest[@]}" -DUSE_PATH "$work/descriptors.c" "$libdir/waffle-process.o" \
-  -Wl,-Map,"$work/paths.map" -o "$work/paths.wasm"
-for op in close renumber dup_exact; do
-  if ! grep -Fq "libc.a(preopens.c.obj):(__wasilibc_${op}_preopen_fd)" "$work/paths.map"; then
-    echo "FAIL: path-using link omitted the strong $op hook" >&2
-    exit 1
-  fi
-done
+# close, renumber and dup2 must keep a list that is there up to date.
+require_hooks() {
+  local what=$1 hooks=$2 op
+  shift 2
+  "${guest[@]}" "$work/descriptors.c" "$@" -Wl,-Map,"$work/paths.map" -o "$work/paths.wasm"
+  for op in $hooks; do
+    if ! grep -Fq "libc.a(preopens.c.obj):(__wasilibc_${op}_preopen_fd)" "$work/paths.map"; then
+      echo "FAIL: $what omitted the strong $op hook" >&2
+      exit 1
+    fi
+  done
+}
+require_hooks "a stock link with a lookup" "close renumber" -DUSE_LOOKUP
+require_hooks "a process link with a lookup" "close renumber dup_exact" -DUSE_LOOKUP \
+  "$libdir/waffle-process.o"
 
 for archive in "$libdir"/*.a; do
   if ! "$clang" "${link_flags[@]}" "$work/main.c" \

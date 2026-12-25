@@ -9,8 +9,11 @@
 #include <unistd.h>
 #include <wasi/report-error.h>
 #include <wasi/preopen_path.h>
+
 #ifdef __wasip1__
-#include <wasi/waffle_posix.h>
+#define WAFFLE_PROCESS_REPLACES __attribute__((__weak__))
+#else
+#define WAFFLE_PROCESS_REPLACES
 #endif
 
 #ifndef __webp2__
@@ -59,15 +62,10 @@ static int publish_directory(int fd, const char *prefix, char *relative) {
   return 0;
 }
 
-int chdir(const char *path) {
-#ifdef __wasip1__
-  if (__waffle_kernel_cwd()) {
-    __wasi_errno_t error = __waffle_chdir_hook(path);
-    if (error)
-      errno = error;
-    return error ? -1 : 0;
-  }
-#endif
+// waffle-process.o has its own chdir and fchdir, for the kernel's working
+// directory. These are weak, so that a program also links when libc.a comes
+// before that object and this file is already in.
+WAFFLE_PROCESS_REPLACES int chdir(const char *path) {
   char *prefix = NULL;
   char *relative = NULL;
   size_t capacity = 0;
@@ -90,21 +88,11 @@ int chdir(const char *path) {
 }
 #endif
 
-int fchdir(int fd) {
+WAFFLE_PROCESS_REPLACES int fchdir(int fd) {
   if (fd < 0) {
     errno = EBADF;
     return -1;
   }
-#ifdef __wasip1__
-  if (__waffle_fchdir_hook) {
-    __wasi_errno_t err = __waffle_fchdir_hook((__wasi_fd_t)fd);
-    if (err != 0) {
-      errno = err;
-      return -1;
-    }
-    return 0;
-  }
-#endif
   errno = ENOSYS;
   return -1;
 }

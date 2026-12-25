@@ -17,7 +17,6 @@
 #include <wasi/libc.h>
 #include <wasi/preopen_path.h>
 #ifdef __wasip1__
-#include <wasi/waffle_posix.h>
 // Only this caller can omit cwd handling in a stock open-only link.
 #pragma weak __wasilibc_absolutize
 #endif
@@ -403,24 +402,16 @@ static int resolve_locked(struct __wasilibc_path *path) {
   return path->fd < 0 ? -1 : 0;
 }
 
+// waffle-process.o has its own version, which leaves both names to the kernel.
+#ifdef __wasip1__
+__attribute__((__weak__))
+#endif
 int __wasilibc_resolve_paths(struct __wasilibc_path *first,
                              struct __wasilibc_path *second) {
   if (!*first->name || (second && !*second->name)) {
     errno = ENOENT;
     return -1;
   }
-
-#ifdef __wasip1__
-  // Preserve the spelling of both operands. The kernel chooses the root
-  // for absolute names and the current directory for relative AT_FDCWD.
-  if (__waffle_kernel_cwd()) {
-    if (*first->name == '/')
-      first->fd = AT_FDCWD;
-    if (second && *second->name == '/')
-      second->fd = AT_FDCWD;
-    return 0;
-  }
-#endif
 
   struct __wasilibc_path *a = uses_cwd(first) ? first : NULL;
   struct __wasilibc_path *b = uses_cwd(second) ? second : NULL;
