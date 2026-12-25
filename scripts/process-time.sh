@@ -8,7 +8,7 @@ check_process_time() {
             -D_WASI_EMULATED_PROCESS_CLOCKS -Wl,--fatal-warnings -Wl,--max-memory=268435456)
   local clocks=(-lwasi-emulated-process-clocks)
   local plays=(-Wl,--wrap=__imported_wasi_snapshot_preview1_clock_time_get)
-  local engine=() program
+  local engine=() program info
   if [[ $target == *-threads ]]; then
     cc+=(-pthread -Wl,--shared-memory,--import-memory,--export-memory)
     if [[ -n ${WASMTIME_THREADS:-} ]]; then
@@ -39,7 +39,7 @@ C
 #include <sys/times.h>
 int main(void) { struct tms spent; return times(&spent) < 0; }
 C
-  inspect_wasm "$work/children-time.wasm" > "$work/children-time.info"
-  grep -Fxq 'IMPORT=runtime_proc.children_cpu_time:(i32)->(i32)' "$work/children-time.info"
+  info=$(inspect_wasm "$work/children-time.wasm")
+  grep -Fxq 'IMPORT=runtime_proc.children_cpu_time:(i32)->(i32)' <<< "$info"
 }
 check_process_time
