@@ -28,7 +28,7 @@ WAFFLE_IMPORT(signal) int __waffle_runtime_signal(int signal, int mode);
 WAFFLE_IMPORT(claim_signal)
 int __waffle_runtime_claim_signal(struct waffle_raw_siginfo *out_info);
 
-// Defined in waffle-signal-dispatch.c. Referenced from __sigaction() so linking
+// Defined in waffle-signal-dispatch.s. Referenced from __sigaction() so linking
 // sigaction() or signal() pulls the exported __waffle_signal_dispatch thunk
 // from libc.a without pulling it for stock WASI or abort()-only binaries.
 extern int32_t __waffle_signal_dispatch(void);

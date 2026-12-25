@@ -244,6 +244,29 @@ int32_t __wrap___waffle_rp_fd_dup(uint32_t fd, uint32_t target, uint32_t flags) 
   return target;
 }
 
+static char *stack_pointer(void) {
+  char *pointer;
+  __asm__(".globaltype __stack_pointer, i32\n"
+          "global.get __stack_pointer\n"
+          "local.set %0" : "=r"(pointer));
+  return pointer;
+}
+
+// LLVM keeps the locals of a small function that calls nothing below the
+// stack pointer. A handler runs at a loop check there too, and must leave
+// them and the pointer alone.
+__attribute__((__noinline__)) static void check_below_stack(void) {
+  enum { BELOW = 128, MARK = 0xa5 };
+  char *before = stack_pointer();
+  volatile unsigned char *below = (unsigned char *)before - BELOW;
+  for (int at = 0; at < BELOW; at++) below[at] = MARK;
+  pending = 1;
+  deliver();
+  int kept = 0;
+  for (int at = 0; at < BELOW; at++) kept += below[at] == MARK;
+  assert(kept == BELOW && stack_pointer() == before);
+}
+
 static void check(int count) {
   assert(errno == ERANGE);
   assert(handled == count && !armed && !pending && !depth && !guarded && !held);
@@ -283,6 +306,8 @@ int main(void) {
   free(ptr);
   assert(!heap_armed);
   check(7);
+  check_below_stack();
+  check(8);
 #ifdef __wasm_atomics__
   check_list();
   check_fork();
