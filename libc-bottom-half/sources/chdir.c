@@ -10,6 +10,12 @@
 #include <wasi/report-error.h>
 #include <wasi/preopen_path.h>
 
+#ifdef __wasip1__
+#define WAFFLE_PROCESS_REPLACES __attribute__((__weak__))
+#else
+#define WAFFLE_PROCESS_REPLACES
+#endif
+
 #ifndef __webp2__
 DECLARE_WEAK_LOCK(__wasilibc_cwd_lock, extern);
 extern char *__wasilibc_cwd;
@@ -57,8 +63,9 @@ static int publish_directory(int fd, const char *prefix, char *relative) {
 }
 
 // waffle-process.o has its own chdir and fchdir, for the kernel's working
-// directory, so a program with it never links this file and its preopens.
-int chdir(const char *path) {
+// directory. These are weak, so that a program also links when libc.a comes
+// before that object and this file is already in.
+WAFFLE_PROCESS_REPLACES int chdir(const char *path) {
   char *prefix = NULL;
   char *relative = NULL;
   size_t capacity = 0;
@@ -81,7 +88,7 @@ int chdir(const char *path) {
 }
 #endif
 
-int fchdir(int fd) {
+WAFFLE_PROCESS_REPLACES int fchdir(int fd) {
   if (fd < 0) {
     errno = EBADF;
     return -1;

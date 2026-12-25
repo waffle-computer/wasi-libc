@@ -1,5 +1,5 @@
-// Keep table lookups out of getcwd.o. The process profile uses getcwd even
-// in programs that never look up a preopen.
+// Keep table lookups out of getcwd.o, for programs that call getcwd and never
+// look up a preopen.
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>

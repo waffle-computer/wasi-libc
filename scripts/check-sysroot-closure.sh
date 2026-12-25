@@ -105,6 +105,20 @@ refuse_preopens() {
 refuse_preopens "a path-free stock link"
 refuse_preopens "a path-free process link" "$libdir/waffle-process.o"
 refuse_preopens "a process link with paths" -DUSE_PATHS "$libdir/waffle-process.o"
+# rustc puts libc before the objects of -Clink-arg. The kernel's chdir and fchdir must win there too.
+cat > "$work/folder.c" <<'EOF'
+#include <fcntl.h>
+#include <unistd.h>
+int main(void) { return chdir("/") + fchdir(3) + open("a", O_RDONLY) + close(4); }
+EOF
+"${guest[@]}" "$work/folder.c" -lc "$libdir/waffle-process.o" -Wl,-Map,"$work/folder.map" \
+  -o "$work/folder.wasm"
+for name in chdir fchdir __wasilibc_resolve_paths; do
+  if ! grep -Fq "waffle-process.o:($name)" "$work/folder.map"; then
+    echo "FAIL: with libc before the process object, $name is not the kernel's" >&2
+    exit 1
+  fi
+done
 # close, renumber and dup2 must keep a list that is there up to date.
 require_hooks() {
   local what=$1 hooks=$2 op
