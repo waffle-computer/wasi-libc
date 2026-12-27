@@ -102,13 +102,15 @@ int main(void) {
   time_to_sleep.tv_nsec = 50E6;
   TEST(clock_nanosleep(CLOCK_MONOTONIC, 0, &time_to_sleep, NULL) == 0);
 
-  clock_gettime(CLOCK_MONOTONIC, &time_to_sleep);
+  // The deadline counts from `start_time` itself. If this thread is held up
+  // before it sleeps, the sleep is shorter, but it still ends 5ms after that.
+  clock_gettime(CLOCK_MONOTONIC, &start_time);
+  time_to_sleep = start_time;
   time_to_sleep.tv_nsec += ns_to_sleep;
   if (time_to_sleep.tv_nsec >= 1E9) {
     time_to_sleep.tv_sec += 1;
     time_to_sleep.tv_nsec -= 1E9;
   }
-  clock_gettime(CLOCK_MONOTONIC, &start_time);
   TEST(clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &time_to_sleep, NULL) ==
        0);
   clock_gettime(CLOCK_MONOTONIC, &end_time);
