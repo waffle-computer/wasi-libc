@@ -62,6 +62,9 @@ IMPORTS
     -Wl,--wrap=free,--wrap=posix_memalign,--wrap=__pread_nocancel \
     -Wl,--wrap=ftruncate,--wrap=__close_nocancel,--wrap=close \
     -o "$work/shm-profile.wasm"
+  "${cc[@]}" -I "$repo_root/libc-bottom-half/headers/private" \
+    "$repo_root/scripts/shared-overlap.c" -lwasi-emulated-mman \
+    -Wl,--wrap=free,--wrap=posix_memalign -o "$work/shm-overlap.wasm"
   if [[ -n "${WASMTIME:-}" ]]; then
     local engine=("$WASMTIME" run)
     if [[ "$target" == *-threads ]]; then
@@ -70,6 +73,7 @@ IMPORTS
     mkdir "$work/shm"
     "${engine[@]}" --dir "$work/shm::/dev/shm" "$work/shm-stock.wasm"
     "${engine[@]}" -W unknown-imports-trap=y "$work/shm-profile.wasm"
+    timeout 120 "${engine[@]}" "$work/shm-overlap.wasm"
   fi
   if [[ "$target" == *-threads && -n "${WASMTIME_THREADS:-}" ]]; then
     "${cc[@]}" -pthread -I "$repo_root/libc-bottom-half/headers/private" \

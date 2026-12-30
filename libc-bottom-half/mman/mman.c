@@ -29,6 +29,8 @@ struct map {
   void *addr;
   size_t rounded_len;
   size_t live;
+  // What the munmap that claims the copy takes from this request.
+  size_t taken;
   // The length that the host knows. It leads the host to the last part of the
   // allocation, so a shared request that shrinks keeps it.
   size_t extent;
@@ -56,6 +58,9 @@ struct allocation {
   size_t bytes;
   // What the host was last told. A page's own state can be stricter.
   int prot;
+  // How often the host counts this copy. There is one for each request, or
+  // fewer after a munmap that failed halfway. Only the claim changes it.
+  unsigned references;
   // Claimed by one operation, from before its host call until its result is
   // in these records. Nobody waits for a claim while holding another.
   bool busy;
@@ -161,7 +166,19 @@ static size_t page_index(const struct map *map, uintptr_t addr) {
   return (addr - (uintptr_t)map->addr) / PAGESIZE;
 }
 
+static size_t live_bytes(const struct map *map, uintptr_t addr, size_t length) {
+  if (map->live == map->rounded_len)
+    return length;
+  size_t first = page_index(map, addr);
+  size_t bytes = 0;
+  for (size_t i = 0; i < length / PAGESIZE; i++)
+    if (map->pages[first + i] != GONE)
+      bytes += PAGESIZE;
+  return bytes;
+}
+
 #include "shared.h"
+#include "unmap.h"
 
 static size_t page_round(size_t length) {
   size_t padded;
@@ -270,94 +287,41 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
   return map_error(error);
 }
 
-static size_t live_bytes(const struct map *map, uintptr_t addr, size_t length) {
-  if (map->live == map->rounded_len)
-    return length;
-  size_t first = page_index(map, addr);
-  size_t bytes = 0;
-  for (size_t i = 0; i < length / PAGESIZE; i++)
-    if (map->pages[first + i] != GONE)
-      bytes += PAGESIZE;
-  return bytes;
+// A request of exactly this range, with all its pages.
+static struct map *request_locked(void *addr, size_t length) {
+  for (struct map *map = mappings; map; map = map->next)
+    if (map->addr == addr && map->rounded_len == length && map->live == length)
+      return map;
+  return NULL;
 }
 
-// Prefer the actual request over a larger alias covering the same address.
-// A private allocation continues to require a whole-range unmap.
-static struct map *request_locked(void *addr, size_t length, bool partial) {
-  struct map *candidate = NULL;
-  for (struct map *map = mappings; map; map = map->next) {
-    if (!contains(map, (uintptr_t)addr, length))
-      continue;
-    bool exact = map->addr == addr && map->rounded_len == length;
-    if (exact && map->live == length)
-      return map;
-    if (!partial || !map->copy || !live_bytes(map, (uintptr_t)addr, length))
-      continue;
-    if (exact || !candidate || map->live < candidate->live)
-      candidate = map;
-  }
-  return candidate;
-}
-
-// Another thread can change or drop the request during a wait. Look it up
-// again each time.
-static struct map *idle_request_locked(void *addr, size_t length,
-                                       bool partial) {
-  for (;;) {
-    struct map *map = request_locked(addr, length, partial);
-    if (!map || !map->copy || !map->copy->busy)
-      return map;
-    await_locked(map->copy->base);
-  }
+// A private mapping has no aliases and goes only as a whole.
+static bool unmap_private(void *addr, size_t length) {
+  STRONG_LOCK(mappings_lock);
+  struct map *map = request_locked(addr, length);
+  if (map && map->copy)
+    map = NULL;
+  if (map)
+    retire_locked(map, false);
+  STRONG_UNLOCK(mappings_lock);
+  if (!map)
+    return false;
+  free(addr);
+  free(map);
+  return true;
 }
 
 int munmap(void *addr, size_t length) {
   size_t rounded = page_round(length);
   if (!addr || ((uintptr_t)addr & (PAGESIZE - 1)) || !rounded)
     return status(EINVAL);
-
-  STRONG_LOCK(mappings_lock);
-  struct map *map = idle_request_locked(addr, rounded, true);
-  if (!map) {
-    STRONG_UNLOCK(mappings_lock);
-    return status(EINVAL);
-  }
-  if (!map->copy) {
-    retire_locked(map, false);
-    STRONG_UNLOCK(mappings_lock);
-    free(addr);
-    free(map);
+  if (unmap_private(addr, rounded))
     return 0;
-  }
-  size_t drop = live_bytes(map, (uintptr_t)addr, rounded);
-  if (map->live > drop) {
-    memset(map->pages + page_index(map, (uintptr_t)addr), GONE,
-           rounded / PAGESIZE);
-    map->live -= drop;
-    STRONG_UNLOCK(mappings_lock);
-    return 0;
-  }
-  // Leave the last pages live until the host has dropped this reference.
-  map->copy->busy = true;
-  begin_change_locked();
-  STRONG_UNLOCK(mappings_lock);
-  bool released = false;
-  int error = ENOTSUP;
 #ifdef __wasip1__
-  error = finish_shared(map, __WAFFLE_UNMAP, &released);
+  return status(unmap_shared((uintptr_t)addr, rounded));
+#else
+  return status(EINVAL);
 #endif
-  STRONG_LOCK(mappings_lock);
-  if (error)
-    release_locked(map->copy);
-  else
-    retire_locked(map, released);
-  STRONG_UNLOCK(mappings_lock);
-  if (released)
-    release_allocation(map->copy);
-  if (!error)
-    free(map);
-  complete_change();
-  return status(error);
 }
 
 #ifdef __wasip1__
@@ -384,6 +348,17 @@ static int resize_private(struct map *old, size_t length, bool may_move,
   return 0;
 }
 
+// Another thread can change or drop the request during a wait. Look it up
+// again each time.
+static struct map *idle_request_locked(void *addr, size_t length) {
+  for (;;) {
+    struct map *map = request_locked(addr, length);
+    if (!map || !map->copy || !map->copy->busy)
+      return map;
+    await_locked(map->copy->base);
+  }
+}
+
 static int remap_private_locked(struct map *old, size_t length, bool may_move,
                                 void **result) {
   retire_locked(old, false);
@@ -405,6 +380,9 @@ static int remap_shared_locked(struct map *old, size_t length, bool may_move,
     return 0;
   }
   struct allocation *source = old->copy;
+  // A move takes a host reference along. The others may need the last one.
+  if (source->references == 1 && several_requests_locked(source))
+    may_move = false;
   struct change c = {.op = __WAFFLE_REMAP,
                      .fd = -1,
                      .old = old,
@@ -442,7 +420,7 @@ void *mremap(void *addr, size_t old_len, size_t new_len, int flags, ...) {
   int error;
   STRONG_LOCK(mappings_lock);
   do {
-    struct map *old = idle_request_locked(addr, before, false);
+    struct map *old = idle_request_locked(addr, before);
     if (!old)
       error = EFAULT;
     else if (old->copy)

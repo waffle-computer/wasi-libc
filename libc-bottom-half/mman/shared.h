@@ -81,6 +81,13 @@ static void resize_in_place_locked(struct map *map, size_t length) {
     add_pages_locked(map, before, map->pages[before - 1]);
 }
 
+static bool several_requests_locked(const struct allocation *a) {
+  unsigned requests = 0;
+  for (struct map *m = mappings; m; m = m->next)
+    requests += m->copy == a;
+  return requests > 1;
+}
+
 // Map and Remap install a new request. Protect changes the existing copy.
 // The source, if any, is claimed until the caller finishes publishing.
 struct change {
@@ -171,6 +178,7 @@ static bool must_move(const struct change *c, const __waffle_mapping_t *plan) {
 // The caller releases the target, also after an error.
 static int negotiate(struct change *c, __waffle_mapping_t *out) {
   int error;
+  bool refused = false;
   do {
     __waffle_mapping_t plan;
     error = mapping_call(c, NULL, NULL, 0, &plan);
@@ -181,8 +189,20 @@ static int negotiate(struct change *c, __waffle_mapping_t *out) {
     STRONG_LOCK(mappings_lock);
     error = hold_target_locked(c, &plan);
     STRONG_UNLOCK(mappings_lock);
-    if (!error)
-      error = commit_change(c, plan, out);
+    if (error) {
+      refused = false;
+      continue;
+    }
+    // The answer still names the copy that the host refused.
+    if (refused && c->target)
+      return EINVAL;
+    error = commit_change(c, plan, out);
+    // A Map finds its file and its right to write by the descriptor, each time
+    // anew. Another thread can change either after the query. The claimed copy
+    // is then in the way of the new mapping, which the host calls EINVAL.
+    refused = error == EINVAL && c->op == __WAFFLE_MAP && c->target;
+    if (refused)
+      error = EAGAIN;
   } while (error == EAGAIN);
   return error;
 }
@@ -199,6 +219,8 @@ static void install_locked(struct map *map, struct allocation **spare,
     **link = (struct allocation){.base = out->base, .bytes = out->bytes};
   }
   map->copy = *link;
+  if (!c->old || c->old->copy != map->copy)
+    map->copy->references++;
   if (out->shadow)
     map->copy->shadow = out->shadow;
   // Mapping a reader onto an existing writer does not downgrade it.
@@ -230,6 +252,8 @@ static int map_or_remap(struct map *map, struct change *c, void **result) {
     *result = map->addr;
   }
   release_target_locked(c);
+  if (retired && retired->copy != map->copy)
+    retired->copy->references--;
   if (retired)
     retire_locked(retired, out.released);
   STRONG_UNLOCK(mappings_lock);

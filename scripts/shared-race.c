@@ -30,12 +30,17 @@ static struct file {
 } files[FILES];
 static pthread_mutex_t host = PTHREAD_MUTEX_INITIALIZER;
 
-// The next call of this kind on this file stops at one of these points.
+// The file that each descriptor leads to now.
+static int leads_to[FILES] = {0, 1, 2, 3};
+
+// The next call of this kind on this file stops at one of these points, or
+// the one after `skip` others.
 enum point { NOWHERE, ANSWERED, FINISHED };
 static struct {
   enum point point;
   uint32_t op;
   struct file *file;
+  int skip;
 } stop;
 static sem_t stopped, resume, waiting;
 static int calls[__WAFFLE_SYNC + 1];
@@ -99,6 +104,10 @@ static struct file *file_at(void *ptr) {
 static void stop_at(enum point point, uint32_t op, struct file *file) {
   if (stop.point != point || stop.op != op || stop.file != file)
     return;
+  if (stop.skip) {
+    stop.skip--;
+    return;
+  }
   stop.point = NOWHERE;
   assert(!pthread_mutex_unlock(&host));
   assert(!sem_post(&stopped) && !sem_wait(&resume));
@@ -188,7 +197,7 @@ __wasi_errno_t __waffle_mmap_shared_hook(uint32_t op, int fd, int64_t offset,
   struct file *target = source;
   if (op == __WAFFLE_MAP) {
     assert(!old && !old_length && fd >= FIRST_FD && fd < FIRST_FD + FILES);
-    target = files + (fd - FIRST_FD);
+    target = files + leads_to[fd - FIRST_FD];
   } else {
     assert(source && fd == -1 && old_length && old_length % PAGE == 0);
   }
@@ -223,6 +232,7 @@ struct call {
   char *at;
   size_t length;
   int file;
+  int prot;
   bool watched;
   char *result;
   pthread_t thread;
@@ -252,7 +262,7 @@ static void *run_call(void *arg) {
     assert(mremap(c->at, c->length, PAGE, 0) == c->at);
     return NULL;
   case MAP:
-    c->result = map_file(c->file, c->length, RW);
+    c->result = map_file(c->file, c->length, c->prot);
     return NULL;
   default:
     assert(!"an action");
@@ -288,7 +298,8 @@ static void check_unused(void) {
 // A holder that has yet to hear from the host, and an alias in every call.
 static void waits_for(uint32_t op, enum action action) {
   struct call holder = {.action = op == __WAFFLE_SYNC ? SYNC : UNMAP};
-  struct call alias = {.action = action, .length = COVER, .watched = true};
+  struct call alias = {
+      .action = action, .length = COVER, .prot = RW, .watched = true};
   size_t length = action == GROW ? PAGE : COVER;
   char *kept = map_file(0, PAGE, RW);
   holder.at = map_file(0, PAGE, RW);
@@ -375,24 +386,50 @@ static void crossed_moves(void) {
 }
 
 // After the answer for one file, its copy goes and another file gets the
-// address with the same size and twin.
-static void address_used_again(void) {
+// address with the same size and twin. A move asks for file 0 from file 1.
+static void address_used_again(enum action action) {
   char *old = map_file(0, PAGE, RW);
   void *shadow = files[0].shadow;
-  struct call mapper = {.action = MAP, .file = 0, .length = PAGE};
-  arm(ANSWERED, __WAFFLE_MAP, 0);
-  start(&mapper);
+  struct call user = {.action = action, .length = PAGE, .prot = RW};
+  crossing = action == GROW;
+  if (crossing)
+    user.at = map_file(1, PAGE, RW);
+  else
+    arm(ANSWERED, __WAFFLE_MAP, 0);
+  start(&user);
   assert(!sem_wait(&stopped));
   assert(!munmap(old, PAGE) && !files[0].base);
   char *other = map_file(2, PAGE, RW);
   assert(other == old && files[2].shadow == shadow);
   other[0] = 'g';
   assert(!sem_post(&resume));
-  finish(&mapper);
-  assert(mapper.result == files[0].base && mapper.result != other);
+  finish(&user);
+  crossing = false;
+  assert(user.result == files[0].base && user.result != other);
   assert(files[0].references == 1 && files[2].references == 1);
-  assert(other[0] == 'g' && !munmap(other, PAGE));
-  assert(!munmap(mapper.result, PAGE));
+  assert(!files[1].base && other[0] == 'g' && !munmap(other, PAGE));
+  assert(!munmap(user.result, action == GROW ? COVER : PAGE));
+  check_unused();
+}
+
+// After the last query the descriptor leads to a file without a copy. For a
+// reader, a seal on its own file does the same: the copy no longer fits it.
+static void changed_after_query(int prot) {
+  char *old = map_file(0, PAGE, RW);
+  old[0] = 'g';
+  struct call mapper = {.action = MAP, .length = PAGE, .prot = prot};
+  arm(ANSWERED, __WAFFLE_MAP, 0);
+  stop.skip = 1;
+  start(&mapper);
+  assert(!sem_wait(&stopped));
+  leads_to[0] = 2;
+  assert(!sem_post(&resume));
+  finish(&mapper);
+  leads_to[0] = 0;
+  assert(mapper.result == files[2].base && mapper.result != old);
+  assert(files[0].references == 1 && files[2].references == 1);
+  assert(files[0].base == old && old[0] == 'g');
+  assert(!munmap(mapper.result, PAGE) && !munmap(old, PAGE));
   check_unused();
 }
 
@@ -410,10 +447,24 @@ static void *pool_thread(void *arg) {
   return arg;
 }
 
-static void pool(void) {
+// The same with two ranges that overlap, in pieces.
+static void *pieces_thread(void *arg) {
+  for (int i = 0; i < TURNS; i++) {
+    size_t length = i % 3 ? COVER : PAGE;
+    char *p = map_file(3, length, RW);
+    char *last = p + length - PAGE;
+    assert(!mprotect(last, PAGE, PROT_READ));
+    assert(!msync(p, length, MS_SYNC));
+    assert(!munmap(last, PAGE));
+    assert(last == p || !munmap(p, PAGE));
+  }
+  return arg;
+}
+
+static void pool(void *(*work)(void *)) {
   pthread_t threads[POOL];
   for (int i = 0; i < POOL; i++)
-    assert(!pthread_create(threads + i, NULL, pool_thread, NULL));
+    assert(!pthread_create(threads + i, NULL, work, NULL));
   for (int i = 0; i < POOL; i++)
     assert(!pthread_join(threads[i], NULL));
   check_unused();
@@ -428,7 +479,11 @@ int main(void) {
   }
   range_keeps_nothing();
   crossed_moves();
-  address_used_again();
-  pool();
+  address_used_again(MAP);
+  address_used_again(GROW);
+  changed_after_query(RW);
+  changed_after_query(PROT_READ);
+  pool(pool_thread);
+  pool(pieces_thread);
   return 0;
 }

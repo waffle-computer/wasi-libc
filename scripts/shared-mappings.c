@@ -40,6 +40,12 @@ static struct {
   struct cover *release;
   int query_error, error;
   int retry, lost_race, query_only, claimed;
+  // A refused commit with the reason gone or still there at the next query.
+  struct cover *replacement;
+  int refuse;
+  // The munmap finishes one more request, of this length.
+  size_t then_length;
+  int then_error;
   char prefix;
 } call;
 
@@ -155,6 +161,8 @@ static int query(__waffle_mapping_t *out) {
     out->base = call.target->base;
     out->shadow = call.target->shadow;
   }
+  if (call.refuse > 1)
+    return 0;
   if (!call.query_only)
     call.phase = answers_again(out) ? QUERY : COMMIT;
   return 0;
@@ -178,6 +186,16 @@ static int commit(void *copy, void *twin, size_t capacity,
     call.retry = 0;
     call.phase = QUERY;
     return EAGAIN;
+  }
+  if (call.replacement || call.refuse) {
+    assert(a->base);
+    if (call.replacement)
+      call.target = call.replacement;
+    call.replacement = NULL;
+    call.claimed = 0;
+    call.refuse += call.refuse;
+    call.phase = QUERY;
+    return EINVAL;
   }
   call.phase = DONE;
   if (call.error)
@@ -224,6 +242,12 @@ uint32_t __wrap___waffle_runtime_fs_mmap_shared(uint32_t op, int fd,
     assert(op == __WAFFLE_SYNC);
     call.old = call.other_sync;
     call.other_sync = NULL;
+    return 0;
+  }
+  if (!call.error && call.then_length) {
+    call.old_length = call.then_length;
+    call.error = call.then_error;
+    call.then_length = 0;
     return 0;
   }
   call.phase = DONE;
@@ -581,6 +605,101 @@ static void shrink(void) {
   assert(!munmap(p + PAGE, PAGE) && !active);
 }
 
+// Two components unmap their own requests in pieces. Each call takes one
+// reference off each of its pages, so nothing is left after the last one.
+static void unmap_in_pieces(void) {
+  struct cover a = {.bytes = 3 * PAGE};
+  expect_map(a.bytes, RW, &a);
+  char *p = mmap(NULL, a.bytes, RW, MAP_SHARED, FILE_FD, 0);
+  expect_map(2 * PAGE, RW, &a);
+  assert(mmap(NULL, 2 * PAGE, RW, MAP_SHARED, FILE_FD, 0) == p);
+  assert(!munmap(p, PAGE));
+  assert(!munmap(p + PAGE, 2 * PAGE));
+  FAILS(munmap(p + 2 * PAGE, PAGE), -1, EINVAL);
+  // Both requests have one page left. The second release fails, so none goes.
+  expect_drop(p, a.bytes, NULL);
+  call.then_length = 2 * PAGE;
+  call.then_error = EIO;
+  FAILS(munmap(p, 2 * PAGE), -1, EIO);
+  assert(!madvise(p, 2 * PAGE, MADV_NORMAL) && active == 2);
+  expect_drop(p, a.bytes, &a);
+  assert(!munmap(p, 2 * PAGE) && !active);
+}
+
+// The host has one reference left for two requests. A move would take it along
+// and leave the other request without a copy.
+static void move_after_failure(void) {
+  struct cover a = {.bytes = 2 * PAGE}, larger = {.bytes = 4 * PAGE};
+  expect_map(a.bytes, RW, &a);
+  char *p = mmap(NULL, a.bytes, RW, MAP_SHARED, FILE_FD, 0);
+  assert(!munmap(p, PAGE));
+  expect_map(PAGE, RW, &a);
+  assert(mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, 0) == p);
+  expect_drop(p, a.bytes, NULL);
+  call.then_length = PAGE;
+  call.then_error = EIO;
+  FAILS(munmap(p, a.bytes), -1, EIO);
+
+  expect(__WAFFLE_REMAP, p, PAGE, larger.bytes, RW, &larger);
+  call.query_only = 1;
+  FAILS(mremap(p, PAGE, larger.bytes, MREMAP_MAYMOVE), MAP_FAILED, ENOMEM);
+  assert(!munmap(p, PAGE));
+  expect_drop(p, a.bytes, &a);
+  assert(!munmap(p + PAGE, PAGE) && !active);
+}
+
+static void unmap_equal_requests(void) {
+  struct cover a = {.bytes = 3 * PAGE};
+  expect_map(a.bytes, RW, &a);
+  char *p = mmap(NULL, a.bytes, RW, MAP_SHARED, FILE_FD, 0);
+  expect_map(a.bytes, RW, &a);
+  assert(mmap(NULL, a.bytes, RW, MAP_SHARED, FILE_FD, 0) == p);
+  assert(!munmap(p, PAGE));
+  assert(!munmap(p, 2 * PAGE));
+  expect_drop(p, a.bytes, NULL);
+  assert(!munmap(p + PAGE, 2 * PAGE));
+  expect_drop(p, a.bytes, &a);
+  assert(!munmap(p + 2 * PAGE, PAGE) && !active);
+}
+
+// The descriptor or a seal changes after the last query. The old copy is then
+// in the way, and the caller has done nothing wrong.
+static void changed_at_commit(int prot) {
+  struct cover old = {.bytes = PAGE}, other = {.bytes = PAGE};
+  expect_map(PAGE, RW, &old);
+  char *p = mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, 0);
+  expect_map(PAGE, prot, &old);
+  call.replacement = &other;
+  char *q = mmap(NULL, PAGE, prot, MAP_SHARED, FILE_FD, 0);
+  assert(q == other.base && q != p && p == old.base);
+  assert(!other.shadow == !(prot & PROT_WRITE));
+  // Changed again, to a file that has a copy.
+  expect_map(PAGE, prot, &old);
+  call.replacement = &other;
+  assert(mmap(NULL, PAGE, prot, MAP_SHARED, FILE_FD, 0) == q);
+  expect_drop(q, PAGE, NULL);
+  assert(!munmap(q, PAGE));
+  expect_drop(q, PAGE, &other);
+  assert(!munmap(q, PAGE));
+
+  // The same answer again makes the refusal final. Nothing stays claimed.
+  expect_map(PAGE, prot, &old);
+  call.refuse = 1;
+  FAILS(mmap(NULL, PAGE, prot, MAP_SHARED, FILE_FD, 0), MAP_FAILED, EINVAL);
+  const int errors[] = {EPERM, EACCES, EBADF, ENOSPC};
+  for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); i++) {
+    expect_map(PAGE, prot, &old);
+    call.error = errors[i];
+    FAILS(mmap(NULL, PAGE, prot, MAP_SHARED, FILE_FD, 0), MAP_FAILED,
+          errors[i]);
+  }
+  expect_map(PAGE, prot, &other);
+  call.error = EINVAL;
+  FAILS(mmap(NULL, PAGE, prot, MAP_SHARED, FILE_FD, 0), MAP_FAILED, EINVAL);
+  expect_drop(p, PAGE, &old);
+  assert(!munmap(p, PAGE) && !active);
+}
+
 void shared_mappings(void) {
   assert(!active);
   failures();
@@ -594,5 +713,10 @@ void shared_mappings(void) {
   alias_downgrade(0);
   alias_downgrade(1);
   shrink();
+  unmap_in_pieces();
+  unmap_equal_requests();
+  move_after_failure();
+  changed_at_commit(RW);
+  changed_at_commit(PROT_READ);
   assert(call.phase == DONE && !active);
 }
