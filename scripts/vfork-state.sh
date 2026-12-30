@@ -19,8 +19,9 @@ check_vfork_state() {
     cc -O2 "$src" -o "$work/vfork-state"
     "$work/vfork-state" > "$work/vfork-state.linux"
     test "$(wc -l < "$work/vfork-state.linux")" = 13
-    diff -u "$work/vfork-state.linux" \
-      <(timeout 60 "$WASMTIME" run -W unknown-imports-trap=y "$work/vfork-state-fake.wasm")
+    # On its own, not inside the diff: a failed assertion after the last line shows only in the status.
+    timeout 60 "$WASMTIME" run -W unknown-imports-trap=y "$work/vfork-state-fake.wasm" > "$work/vfork-state.out"
+    diff -u "$work/vfork-state.linux" "$work/vfork-state.out"
   fi
 
   "${cc[@]}" -x c - -x none "${objects[@]}" -o "$work/vfork-alone.wasm" <<'C'
