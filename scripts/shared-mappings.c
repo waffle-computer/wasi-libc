@@ -648,6 +648,55 @@ static void move_after_failure(void) {
   assert(!munmap(p + PAGE, PAGE) && !active);
 }
 
+// Two requests end in one munmap, and the host refuses the second release. The
+// repeated call drops just the reference that is left. One release too many
+// would be a call that nobody announced.
+static void unmap_after_refusal(struct cover *a) {
+  char *p = a->base;
+  expect_drop(p, a->bytes, NULL);
+  call.then_length = PAGE;
+  call.then_error = EIO;
+  FAILS(munmap(p, a->bytes), -1, EIO);
+  assert(!madvise(p, a->bytes, MADV_NORMAL) && p[0] == 'x');
+  expect_drop(p, a->bytes, a);
+  assert(!munmap(p, a->bytes) && !a->base);
+}
+
+// A request that moves takes its reference to the new copy.
+static void unmap_after_move(void) {
+  struct cover a = {.bytes = 2 * PAGE}, larger = {.bytes = 3 * PAGE};
+  expect_map(a.bytes, RW, &a);
+  char *p = mmap(NULL, a.bytes, RW, MAP_SHARED, FILE_FD, 0);
+  p[0] = 'x';
+  assert(!munmap(p, PAGE));
+  for (int i = 0; i < 2; i++) {
+    expect_map(PAGE, RW, &a);
+    assert(mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, 0) == p);
+  }
+  expect(__WAFFLE_REMAP, p, PAGE, larger.bytes, RW, &larger);
+  char *q = mremap(p, PAGE, larger.bytes, MREMAP_MAYMOVE);
+  assert(q == larger.base && q != p && q[0] == 'x' && active == 4);
+  unmap_after_refusal(&a);
+  assert(active == 2 && q[0] == 'x');
+  expect_drop(q, larger.bytes, &larger);
+  assert(!munmap(q, larger.bytes) && !active);
+}
+
+// A request that grows where it is keeps the reference it has.
+static void unmap_after_growth(void) {
+  struct cover a = {.bytes = 3 * PAGE};
+  expect_map(2 * PAGE, RW, &a);
+  char *p = mmap(NULL, 2 * PAGE, RW, MAP_SHARED, FILE_FD, 0);
+  p[0] = 'x';
+  expect(__WAFFLE_REMAP, p, 2 * PAGE, a.bytes, RW, &a);
+  assert(mremap(p, 2 * PAGE, a.bytes, 0) == p && active == 2);
+  assert(!munmap(p, PAGE));
+  expect_map(PAGE, RW, &a);
+  assert(mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, 0) == p);
+  unmap_after_refusal(&a);
+  assert(!active);
+}
+
 static void unmap_equal_requests(void) {
   struct cover a = {.bytes = 3 * PAGE};
   expect_map(a.bytes, RW, &a);
@@ -716,6 +765,8 @@ void shared_mappings(void) {
   unmap_in_pieces();
   unmap_equal_requests();
   move_after_failure();
+  unmap_after_move();
+  unmap_after_growth();
   changed_at_commit(RW);
   changed_at_commit(PROT_READ);
   assert(call.phase == DONE && !active);
