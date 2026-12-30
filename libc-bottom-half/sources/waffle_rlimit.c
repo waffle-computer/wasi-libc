@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/resource.h>
+#define __WAFFLE_VFORK_STATE_DEFINED
+#include <wasi/waffle_vfork.h>
 
 // waffle-process.o's hook: 0 or a negative errno.
 __attribute__((__weak__)) int __waffle_prlimit_hook(pid_t pid, int resource,
@@ -22,12 +24,12 @@ __attribute__((__weak__)) extern unsigned char __stack_low;
 
 // How far this image lowered its stack limits below the linked size: the soft
 // limit's drop in the high half, the hard limit's in the low half. Zero at start.
-static uint64_t stack_drops;
+uint64_t __waffle_stack_drops;
 
 #define SOFT_DROP_SHIFT 32
 
 _Static_assert(sizeof(uintptr_t) == sizeof(uint32_t),
-               "a stack size fits half of stack_drops");
+               "a stack size fits half of __waffle_stack_drops");
 
 // The linked stack's size, or 0 when this link does not say.
 static uint32_t linked_stack(void) {
@@ -38,14 +40,15 @@ static uint32_t linked_stack(void) {
 
 // RLIMIT_STACK, by prlimit's rules. On Linux the limit sizes the stack an exec
 // creates. Here the linker fixes it, so both limits start at the linked size and
-// belong to the image: a fork copies them with its memory, and a spawned or
-// exec'd program starts from its own. The kernel never stores them, since a
-// child linked with a larger stack would inherit a limit that is not its own.
+// belong to the image: a fork copies them with its memory, vfork puts the
+// parent's back, and a spawned or exec'd program starts from its own. The kernel
+// never stores them, since a child linked with a larger stack would inherit a
+// limit that is not its own.
 // One compare-and-swap replaces both: a fork child may call setrlimit, and a
 // lock held by another thread at the fork would never be released there.
 static int stack_limit(uint32_t linked, const struct rlimit *next,
                        struct rlimit *old) {
-  uint64_t drops = __atomic_load_n(&stack_drops, __ATOMIC_SEQ_CST);
+  uint64_t drops = __atomic_load_n(&__waffle_stack_drops, __ATOMIC_SEQ_CST);
   struct rlimit current;
   uint64_t lowered;
   do {
@@ -59,7 +62,7 @@ static int stack_limit(uint32_t linked, const struct rlimit *next,
       return -EPERM;
     lowered = (linked - next->rlim_cur) << SOFT_DROP_SHIFT |
               (linked - next->rlim_max);
-  } while (!__atomic_compare_exchange_n(&stack_drops, &drops, lowered, 0,
+  } while (!__atomic_compare_exchange_n(&__waffle_stack_drops, &drops, lowered, 0,
                                         __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
   if (old)
     *old = current;

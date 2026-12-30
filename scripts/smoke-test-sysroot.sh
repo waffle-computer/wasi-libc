@@ -1882,6 +1882,7 @@ fi
 source "$repo_root/scripts/chdir-ownership.sh"
 source "$repo_root/scripts/profile-routing.sh"
 source "$repo_root/scripts/signal-locks.sh"
+source "$repo_root/scripts/vfork-state.sh"
 
 # 3. Fork-profile guest: imports runtime_proc.fork_{begin,exit,restore} and uses exnref EH tag.
 cat > "$work/fork.c" <<'EOF'
