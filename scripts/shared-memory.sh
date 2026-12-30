@@ -74,6 +74,7 @@ IMPORTS
   if [[ "$target" == *-threads && -n "${WASMTIME_THREADS:-}" ]]; then
     "${cc[@]}" -pthread -I "$repo_root/libc-bottom-half/headers/private" \
       "$repo_root/scripts/shared-race.c" "$libdir/waffle-continuation-fork.o" -lwasi-emulated-mman \
+      -Wl,--wrap=free,--wrap=posix_memalign,--wrap=__wasilibc_futex_wait \
       -Wl,--import-memory,--export-memory,--shared-memory -o "$work/shm-race.wasm"
     timeout 120 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
       "$work/shm-race.wasm"

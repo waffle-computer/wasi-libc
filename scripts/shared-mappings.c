@@ -39,7 +39,7 @@ static struct {
   size_t bias;
   struct cover *release;
   int query_error, error;
-  int retry, lost_race, query_only;
+  int retry, lost_race, query_only, claimed;
   char prefix;
 } call;
 
@@ -135,6 +135,15 @@ static void release(__waffle_mapping_t *out) {
   a->base = a->shadow = NULL;
 }
 
+// A copy that the caller hasn't claimed can go before the answer arrives. So
+// the first answer that names one is followed by a second query.
+static int answers_again(const __waffle_mapping_t *out) {
+  uintptr_t old = (uintptr_t)call.old, base = (uintptr_t)out->base;
+  if (!base || call.claimed || (old >= base && old - base < out->bytes))
+    return 0;
+  return call.claimed = 1;
+}
+
 static int query(__waffle_mapping_t *out) {
   call.phase = DONE;
   if (call.query_error)
@@ -147,7 +156,7 @@ static int query(__waffle_mapping_t *out) {
     out->shadow = call.target->shadow;
   }
   if (!call.query_only)
-    call.phase = COMMIT;
+    call.phase = answers_again(out) ? QUERY : COMMIT;
   return 0;
 }
 
@@ -361,9 +370,9 @@ static void failures(void) {
 }
 
 static void aliases(void) {
-  struct cover a = {.bytes = 3 * PAGE};
+  struct cover a = {.bytes = 4 * PAGE};
   expect_map(3 * PAGE, PROT_READ, &a);
-  char *all = mmap(NULL, a.bytes, PROT_READ, MAP_SHARED, FILE_FD, 0);
+  char *all = mmap(NULL, 3 * PAGE, PROT_READ, MAP_SHARED, FILE_FD, 0);
   assert(all == a.base && active == 1);
   expect_map(PAGE, RW, &a);
   call.bias = call.offset = PAGE;
@@ -381,8 +390,8 @@ static void aliases(void) {
   expect_drop(middle, PAGE, NULL);
   assert(!munmap(middle, 1) && active == 2);
   // The original reader now owns the twin added through its alias.
-  expect(__WAFFLE_REMAP, all, a.bytes, a.bytes, RW, &a);
-  assert(mremap(all, a.bytes, a.bytes, 0) == all);
+  expect(__WAFFLE_REMAP, all, 3 * PAGE, a.bytes, RW, &a);
+  assert(mremap(all, 3 * PAGE, a.bytes, 0) == all);
   expect_drop(all, a.bytes, &a);
   assert(!munmap(all, a.bytes) && !active);
 }
@@ -462,6 +471,116 @@ static void after_close(void) {
   assert(!munmap(p, 4 * PAGE) && !active);
 }
 
+static void expect_protect(void *old, size_t length, int prot,
+                           struct cover *target) {
+  expect(__WAFFLE_PROTECT, old, length, length, prot, target);
+}
+
+// The host protects a whole copy, and one for reading no longer publishes its
+// bytes. Any call that expect() did not announce stops the test.
+static void partial_downgrade(void) {
+  struct cover a = {.bytes = 2 * PAGE};
+  expect_map(a.bytes, RW, &a);
+  char *p = mmap(NULL, a.bytes, RW, MAP_SHARED, FILE_FD, 0);
+  assert(p == a.base);
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  assert(!mprotect(p, a.bytes, RW));
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  // A refused downgrade leaves the first page writable.
+  expect_protect(p, a.bytes, PROT_READ, &a);
+  call.error = EIO;
+  FAILS(mprotect(p, PAGE, PROT_READ), -1, EIO);
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  expect_protect(p, a.bytes, PROT_READ, &a);
+  assert(!mprotect(p, PAGE, PROT_READ));
+  assert(!mprotect(p, a.bytes, PROT_READ));
+
+  // One page for writing upgrades the copy, and its unmap leaves no writer.
+  expect_protect(p, a.bytes, RW, &a);
+  assert(!mprotect(p, PAGE, RW));
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  assert(!munmap(p, PAGE));
+  expect_protect(p, a.bytes, PROT_READ, &a);
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  expect_drop(p, a.bytes, &a);
+  assert(!munmap(p + PAGE, PAGE) && !active);
+}
+
+// Two components map the same range, and only one of them writes. Nothing in
+// their later calls tells which of the two is asking.
+static void alias_downgrade(int writer_first) {
+  struct cover a = {.bytes = 2 * PAGE};
+  int first = writer_first ? RW : PROT_READ;
+  int second = writer_first ? PROT_READ : RW;
+  expect_map(a.bytes, first, &a);
+  char *p = mmap(NULL, a.bytes, first, MAP_SHARED, FILE_FD, 0);
+  expect_map(a.bytes, second, &a);
+  assert(mmap(NULL, a.bytes, second, MAP_SHARED, FILE_FD, 0) == p);
+  assert(!mprotect(p, a.bytes, PROT_READ));
+  // A third request for one page neither hides nor ends the writer's.
+  expect_map(PAGE, PROT_READ, &a);
+  call.bias = call.offset = PAGE;
+  assert(mmap(NULL, PAGE, PROT_READ, MAP_SHARED, FILE_FD, PAGE) == p + PAGE);
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  expect_drop(p + PAGE, PAGE, NULL);
+  assert(!munmap(p + PAGE, PAGE));
+  expect_drop(p, a.bytes, NULL);
+  assert(!munmap(p, a.bytes));
+  // Whoever is left may be the writer. Its own downgrade is the last one.
+  assert(!mprotect(p, PAGE, PROT_READ));
+  expect_protect(p, a.bytes, PROT_READ, &a);
+  assert(!mprotect(p + PAGE, PAGE, PROT_READ));
+  expect_drop(p, a.bytes, &a);
+  assert(!munmap(p, a.bytes) && !active);
+}
+
+// The host finds a request by the last part of its first length, so every
+// later call has to name that length.
+static void shrink(void) {
+  struct cover small = {.bytes = PAGE}, two = {.bytes = 2 * PAGE};
+  struct cover three = {.bytes = 3 * PAGE};
+  expect_map(PAGE, RW, &small);
+  char *p = mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, 0);
+  p[0] = 'x';
+  expect(__WAFFLE_REMAP, p, PAGE, two.bytes, RW, &two);
+  call.release = &small;
+  p = mremap(p, PAGE, two.bytes, MREMAP_MAYMOVE);
+  assert(p == two.base && p[0] == 'x' && active == 2);
+
+  assert(mremap(p, two.bytes, 1, 0) == p);
+  FAILS(msync(p, two.bytes, MS_SYNC), -1, ENOMEM);
+  FAILS(munmap(p + PAGE, PAGE), -1, EINVAL);
+  FAILS(mremap(p, two.bytes, PAGE, 0), MAP_FAILED, EFAULT);
+  assert(mremap(p, PAGE, PAGE, 0) == p);
+  expect(__WAFFLE_SYNC, p, two.bytes, 0, 0, NULL);
+  assert(!msync(p, PAGE, MS_SYNC));
+  assert(mremap(p, PAGE, two.bytes, 0) == p);
+  assert(!madvise(p, two.bytes, MADV_NORMAL));
+
+  // The page that goes was the last one for writing.
+  assert(!mprotect(p, PAGE, PROT_READ));
+  assert(mremap(p, two.bytes, PAGE, MREMAP_MAYMOVE) == p);
+  expect_protect(p, two.bytes, PROT_READ, &two);
+  assert(!mprotect(p, PAGE, PROT_READ));
+  assert(mremap(p, PAGE, two.bytes, 0) == p);
+  expect_protect(p, two.bytes, RW, &two);
+  assert(!mprotect(p + PAGE, PAGE, RW));
+  assert(mremap(p, two.bytes, PAGE, 0) == p);
+
+  expect(__WAFFLE_REMAP, p, two.bytes, three.bytes, RW, &three);
+  call.query_only = 1;
+  FAILS(mremap(p, PAGE, three.bytes, 0), MAP_FAILED, ENOMEM);
+  expect(__WAFFLE_REMAP, p, two.bytes, three.bytes, RW, &three);
+  call.release = &two;
+  p = mremap(p, PAGE, three.bytes, MREMAP_MAYMOVE);
+  assert(p == three.base && p[0] == 'x' && active == 2);
+  assert(mremap(p, three.bytes, 2 * PAGE, 0) == p);
+  assert(!munmap(p, PAGE));
+  expect_drop(p, three.bytes, &three);
+  assert(!munmap(p + PAGE, PAGE) && !active);
+}
+
 void shared_mappings(void) {
   assert(!active);
   failures();
@@ -471,5 +590,9 @@ void shared_mappings(void) {
   aliases();
   growth();
   after_close();
+  partial_downgrade();
+  alias_downgrade(0);
+  alias_downgrade(1);
+  shrink();
   assert(call.phase == DONE && !active);
 }

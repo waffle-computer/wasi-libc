@@ -1,5 +1,6 @@
-// Stall a change to one request. Its aliases share that claim, but unrelated
-// operations must still reach the allocator and the mapping list.
+// Run mapping calls against a small host that keeps the kernel's rules for
+// claims. A second call on a claimed copy has to wait in libc and then succeed.
+// Nothing here measures time. A call that never returns is a hang.
 #define _GNU_SOURCE
 #define _WAFFLE_CONTINUATION_FORK
 #define _WASI_EMULATED_MMAN
@@ -8,14 +9,172 @@
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <wasi/libc.h>
 #include <wasi/waffle_posix.h>
 
-enum { FILE_FD = 42, PAGE = 65536 };
-static sem_t dropping, resume;
-static int attempts, references;
-static __waffle_mapping_t shared;
+enum { PAGE = 65536, COVER = 2 * PAGE, RW = PROT_READ | PROT_WRITE };
+// Files 0 and 1 stand for each other's grown range, so two moves can cross.
+enum { FILES = 4, FIRST_FD = 40, SLOTS = 12 };
+
+// One copy per file. `changing` is the kernel's own mark, not libc's claim.
+static struct file {
+  char *base;
+  void *shadow;
+  int references;
+  bool changing;
+} files[FILES];
+static pthread_mutex_t host = PTHREAD_MUTEX_INITIALIZER;
+
+// The next call of this kind on this file stops at one of these points.
+enum point { NOWHERE, ANSWERED, FINISHED };
+static struct {
+  enum point point;
+  uint32_t op;
+  struct file *file;
+} stop;
+static sem_t stopped, resume, waiting;
+static int calls[__WAFFLE_SYNC + 1];
+static bool crossing;
+static _Thread_local bool crossed, watched;
+
+// The lowest free slot comes first, so a freed address is used again at once
+// and two copies without a twin are neighbors.
+static _Alignas(PAGE) char arena[SLOTS][COVER];
+static bool used[SLOTS];
+int __real_posix_memalign(void **, size_t, size_t);
+int __wrap_posix_memalign(void **ptr, size_t alignment, size_t bytes) {
+  if (alignment != PAGE || bytes != COVER)
+    return __real_posix_memalign(ptr, alignment, bytes);
+  assert(!pthread_mutex_lock(&host));
+  int slot = 0;
+  while (used[slot])
+    assert(++slot < SLOTS);
+  used[slot] = true;
+  *ptr = arena[slot];
+  return pthread_mutex_unlock(&host);
+}
+
+void __real_free(void *);
+void __wrap_free(void *ptr) {
+  size_t slot = ((char *)ptr - arena[0]) / COVER;
+  if ((char *)ptr < arena[0] || slot >= SLOTS) {
+    __real_free(ptr);
+    return;
+  }
+  assert(!pthread_mutex_lock(&host));
+  for (int i = 0; i < FILES; i++)
+    assert(files[i].base != ptr && files[i].shadow != ptr);
+  assert(used[slot]);
+  used[slot] = false;
+  assert(!pthread_mutex_unlock(&host));
+}
+
+// Report when a watched call waits for a claim. libc's own locks name no clock,
+// and the only other lock that such a call takes is the host's.
+int __real___wasilibc_futex_wait(volatile int *, int, clockid_t,
+                                 const struct timespec *, unsigned);
+int __wrap___wasilibc_futex_wait(volatile int *addr, int value, clockid_t clock,
+                                 const struct timespec *at, unsigned flags) {
+  char *lock = (char *)&host;
+  bool in_host = (char *)addr >= lock && (char *)addr < lock + sizeof(host);
+  if (watched && clock && !in_host)
+    assert(!sem_post(&waiting));
+  return __real___wasilibc_futex_wait(addr, value, clock, at, flags);
+}
+
+static struct file *file_at(void *ptr) {
+  for (int i = 0; i < FILES; i++)
+    if (files[i].base && (char *)ptr - files[i].base < COVER &&
+        (char *)ptr >= files[i].base)
+      return files + i;
+  assert(!"a file for this address");
+  return NULL;
+}
+
+static void stop_at(enum point point, uint32_t op, struct file *file) {
+  if (stop.point != point || stop.op != op || stop.file != file)
+    return;
+  stop.point = NOWHERE;
+  assert(!pthread_mutex_unlock(&host));
+  assert(!sem_post(&stopped) && !sem_wait(&resume));
+  assert(!pthread_mutex_lock(&host));
+}
+
+// Both movers hold their source before either sees the other's copy.
+static void cross(uint32_t op) {
+  if (!crossing || crossed || op != __WAFFLE_REMAP)
+    return;
+  crossed = true;
+  assert(!pthread_mutex_unlock(&host));
+  assert(!sem_post(&stopped) && !sem_wait(&resume));
+  assert(!pthread_mutex_lock(&host));
+}
+
+static bool taken(void *ptr) {
+  for (int i = 0; i < FILES; i++)
+    if (files[i].base == ptr || files[i].shadow == ptr)
+      return true;
+  return false;
+}
+
+static int adopt(struct file *f, uint32_t prot, void *copy, void *twin) {
+  if (f->base && (copy != f->base || (f->shadow && twin != f->shadow)))
+    return EAGAIN;
+  if (!f->base && taken(copy))
+    return EINVAL;
+  assert(copy && (twin || !(prot & PROT_WRITE)));
+  f->base = copy;
+  if (twin)
+    f->shadow = twin;
+  return 0;
+}
+
+static bool release(struct file *f) {
+  assert(f->references > 0);
+  if (--f->references)
+    return false;
+  f->base = f->shadow = NULL;
+  return true;
+}
+
+static int answer(uint32_t op, struct file *source, struct file *target,
+                  uint32_t prot, void *copy, void *twin, uint32_t capacity,
+                  __waffle_mapping_t *out) {
+  bool query = op <= __WAFFLE_PROTECT && !capacity;
+  // libc lets one operation at a time use a copy that it knows.
+  assert(!source || !source->changing);
+  if (target->changing)
+    return EAGAIN;
+  *out = (__waffle_mapping_t){
+      .bytes = COVER, .base = target->base, .shadow = target->shadow};
+  if (query) {
+    cross(op);
+    stop_at(ANSWERED, op, target);
+    return 0;
+  }
+  int error = op <= __WAFFLE_PROTECT ? adopt(target, prot, copy, twin) : 0;
+  if (error)
+    return error;
+  calls[op]++;
+  target->changing = true;
+  assert(!pthread_mutex_unlock(&host));
+  assert(!pthread_mutex_lock(&host));
+  target->changing = false;
+  out->base = target->base;
+  out->shadow = target->shadow;
+  if (op == __WAFFLE_MAP || (op == __WAFFLE_REMAP && source != target))
+    target->references++;
+  if (op == __WAFFLE_UNMAP || (op == __WAFFLE_REMAP && source != target))
+    out->released = release(source);
+  // The kernel is done, but the caller has not heard of it.
+  stop_at(FINISHED, op, target);
+  return 0;
+}
 
 __wasi_errno_t __waffle_mmap_shared_hook(uint32_t op, int fd, int64_t offset,
                                          uint32_t length, uint32_t prot,
@@ -23,31 +182,21 @@ __wasi_errno_t __waffle_mmap_shared_hook(uint32_t op, int fd, int64_t offset,
                                          void *copy, void *twin,
                                          uint32_t capacity,
                                          __waffle_mapping_t *out) {
+  assert(!offset && op >= __WAFFLE_MAP && op <= __WAFFLE_SYNC);
+  assert(!pthread_mutex_lock(&host));
+  struct file *source = old ? file_at(old) : NULL;
+  struct file *target = source;
   if (op == __WAFFLE_MAP) {
-    assert(fd == FILE_FD && !old && !old_length && prot == PROT_WRITE);
-    assert(length == PAGE && (offset == 0 || offset == PAGE));
-    shared.bytes = 2 * PAGE;
-    if (capacity) {
-      assert(copy && twin && capacity == shared.bytes);
-      assert(!references || (shared.base == copy && shared.shadow == twin));
-      shared.base = copy;
-      shared.shadow = twin;
-      references++;
-    }
-    *out = shared;
-    out->bias = offset;
-    return 0;
+    assert(!old && !old_length && fd >= FIRST_FD && fd < FIRST_FD + FILES);
+    target = files + (fd - FIRST_FD);
+  } else {
+    assert(source && fd == -1 && old_length && old_length % PAGE == 0);
   }
-  assert(op == __WAFFLE_UNMAP && fd == -1 && !length && !prot && !offset);
-  assert(!copy && !twin && !capacity && old_length == PAGE);
-  assert(old == (char *)shared.base + (references - 1) * PAGE);
-  if (!attempts++) {
-    assert(!sem_post(&dropping));
-    assert(!sem_wait(&resume));
-    return EBUSY;
-  }
-  *out = (__waffle_mapping_t){.released = !--references};
-  return 0;
+  if (op == __WAFFLE_REMAP && crossing)
+    target = files + (source == files);
+  int error = answer(op, source, target, prot, copy, twin, capacity, out);
+  assert(!pthread_mutex_unlock(&host));
+  return error;
 }
 
 // As in threaded-fork-tz.c, a successful reservation resumes the parent.
@@ -61,31 +210,225 @@ int32_t __waffle_rp_fork_reserve(void) {
 int32_t __wafflify_suspend(int32_t arena, int32_t len) { return 1; }
 int32_t __waffle_rp_fork_resume(void) { return CHILD_PID; }
 
-static void *drop_view(void *ptr) {
-  assert(munmap(ptr, 1) == -1 && errno == EBUSY);
-  return NULL;
+static char *map_file(int file, size_t length, int prot) {
+  char *p = mmap(NULL, length, prot, MAP_SHARED, FIRST_FD + file, 0);
+  assert(p != MAP_FAILED);
+  return p;
+}
+
+// One call by a second thread, and what it has to return.
+enum action { UNMAP, SYNC, PROTECT, DOWNGRADE, GROW, SHRINK, MAP, ACTIONS };
+struct call {
+  enum action action;
+  char *at;
+  size_t length;
+  int file;
+  bool watched;
+  char *result;
+  pthread_t thread;
+};
+
+static void *run_call(void *arg) {
+  struct call *c = arg;
+  watched = c->watched;
+  switch (c->action) {
+  case UNMAP:
+    assert(!munmap(c->at, c->length));
+    return NULL;
+  case SYNC:
+    assert(!msync(c->at, c->length, MS_SYNC));
+    return NULL;
+  case PROTECT:
+    assert(!mprotect(c->at, c->length, RW));
+    return NULL;
+  case DOWNGRADE:
+    assert(!mprotect(c->at, c->length, PROT_READ));
+    return NULL;
+  case GROW:
+    c->result = mremap(c->at, PAGE, COVER, MREMAP_MAYMOVE);
+    assert(c->result != MAP_FAILED);
+    return NULL;
+  case SHRINK:
+    assert(mremap(c->at, c->length, PAGE, 0) == c->at);
+    return NULL;
+  case MAP:
+    c->result = map_file(c->file, c->length, RW);
+    return NULL;
+  default:
+    assert(!"an action");
+    return NULL;
+  }
+}
+
+static void start(struct call *c) {
+  assert(!pthread_create(&c->thread, NULL, run_call, c));
+}
+
+static void finish(struct call *c) { assert(!pthread_join(c->thread, NULL)); }
+
+static void arm(enum point point, uint32_t op, int file) {
+  assert(stop.point == NOWHERE);
+  stop.op = op;
+  stop.file = files + file;
+  stop.point = point;
+}
+
+static void drain(sem_t *sem) {
+  while (!sem_trywait(sem)) {
+  }
+}
+
+static void check_unused(void) {
+  for (int i = 0; i < FILES; i++)
+    assert(!files[i].base && !files[i].references && !files[i].changing);
+  for (int i = 0; i < SLOTS; i++)
+    assert(!used[i]);
+}
+
+// A holder that has yet to hear from the host, and an alias in every call.
+static void waits_for(uint32_t op, enum action action) {
+  struct call holder = {.action = op == __WAFFLE_SYNC ? SYNC : UNMAP};
+  struct call alias = {.action = action, .length = COVER, .watched = true};
+  size_t length = action == GROW ? PAGE : COVER;
+  char *kept = map_file(0, PAGE, RW);
+  holder.at = map_file(0, PAGE, RW);
+  holder.length = PAGE;
+  alias.at = map_file(0, length, RW);
+  assert(kept == holder.at && kept == alias.at && files[0].references == 3);
+
+  drain(&waiting);
+  arm(FINISHED, op, 0);
+  start(&holder);
+  assert(!sem_wait(&stopped));
+  start(&alias);
+  assert(!sem_wait(&waiting));
+  // Neither a fork nor unrelated memory waits for the claim.
+  int reserved = reservations;
+  assert(fork() == -1 && errno == EAGAIN && reservations == reserved);
+  char *other = mmap(NULL, 1, PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+  assert(other != MAP_FAILED && !munmap(other, 1));
+  char *file = map_file(1, PAGE, RW);
+  assert(!msync(file, PAGE, MS_SYNC) && !munmap(file, PAGE));
+  assert(!sem_post(&resume));
+  finish(&holder);
+  finish(&alias);
+  assert(fork() == CHILD_PID && reservations == reserved + 1);
+
+  if (action == GROW || action == MAP)
+    assert(alias.result == kept);
+  if (action == MAP)
+    assert(!munmap(alias.result, COVER));
+  if (action != UNMAP)
+    assert(!munmap(alias.at, action == SHRINK ? PAGE : COVER));
+  if (op == __WAFFLE_SYNC)
+    assert(!munmap(holder.at, PAGE));
+  assert(files[0].references == 1 && !munmap(kept, PAGE));
+  check_unused();
+}
+
+// A sync of two copies waits for the second and must not keep the first.
+static void range_keeps_nothing(void) {
+  char *first = map_file(0, COVER, PROT_READ);
+  char *second = map_file(1, COVER, PROT_READ);
+  assert(second == first + COVER);
+  struct call holder = {.action = SYNC, .at = second, .length = COVER};
+  struct call range = {
+      .action = SYNC, .at = first, .length = 2 * COVER, .watched = true};
+  drain(&waiting);
+  arm(FINISHED, __WAFFLE_SYNC, 1);
+  start(&holder);
+  assert(!sem_wait(&stopped));
+  start(&range);
+  assert(!sem_wait(&waiting));
+  assert(!msync(first, COVER, MS_SYNC));
+  int before = calls[__WAFFLE_SYNC];
+  assert(!sem_post(&resume));
+  finish(&holder);
+  finish(&range);
+  assert(calls[__WAFFLE_SYNC] == before + 2);
+  assert(!munmap(first, COVER) && !munmap(second, COVER));
+  check_unused();
+}
+
+static void crossed_moves(void) {
+  char *kept[2];
+  struct call moves[2];
+  for (int i = 0; i < 2; i++) {
+    kept[i] = map_file(i, PAGE, RW);
+    moves[i] = (struct call){.action = GROW, .at = map_file(i, PAGE, RW)};
+  }
+  crossing = true;
+  start(moves);
+  start(moves + 1);
+  assert(!sem_wait(&stopped) && !sem_wait(&stopped));
+  assert(!sem_post(&resume) && !sem_post(&resume));
+  finish(moves);
+  finish(moves + 1);
+  crossing = false;
+  assert(moves[0].result == kept[1] && moves[1].result == kept[0]);
+  assert(files[0].references == 2 && files[1].references == 2);
+  for (int i = 0; i < 2; i++) {
+    assert(!munmap(moves[i].result, COVER));
+    assert(!munmap(kept[i], PAGE));
+  }
+  check_unused();
+}
+
+// After the answer for one file, its copy goes and another file gets the
+// address with the same size and twin.
+static void address_used_again(void) {
+  char *old = map_file(0, PAGE, RW);
+  void *shadow = files[0].shadow;
+  struct call mapper = {.action = MAP, .file = 0, .length = PAGE};
+  arm(ANSWERED, __WAFFLE_MAP, 0);
+  start(&mapper);
+  assert(!sem_wait(&stopped));
+  assert(!munmap(old, PAGE) && !files[0].base);
+  char *other = map_file(2, PAGE, RW);
+  assert(other == old && files[2].shadow == shadow);
+  other[0] = 'g';
+  assert(!sem_post(&resume));
+  finish(&mapper);
+  assert(mapper.result == files[0].base && mapper.result != other);
+  assert(files[0].references == 1 && files[2].references == 1);
+  assert(other[0] == 'g' && !munmap(other, PAGE));
+  assert(!munmap(mapper.result, PAGE));
+  check_unused();
+}
+
+// Every thread maps, syncs and unmaps one file, with no control over the order.
+enum { POOL = 4, TURNS = 200 };
+static void *pool_thread(void *arg) {
+  for (int i = 0; i < TURNS; i++) {
+    char *p = map_file(3, PAGE, i % 2 ? RW : PROT_READ);
+    assert(!msync(p, PAGE, MS_SYNC));
+    assert(!mprotect(p, PAGE, i % 3 ? RW : PROT_READ));
+    p = mremap(p, PAGE, COVER, MREMAP_MAYMOVE);
+    assert(p != MAP_FAILED && mremap(p, COVER, PAGE, 0) == p);
+    assert(!munmap(p, PAGE));
+  }
+  return arg;
+}
+
+static void pool(void) {
+  pthread_t threads[POOL];
+  for (int i = 0; i < POOL; i++)
+    assert(!pthread_create(threads + i, NULL, pool_thread, NULL));
+  for (int i = 0; i < POOL; i++)
+    assert(!pthread_join(threads[i], NULL));
+  check_unused();
 }
 
 int main(void) {
-  pthread_t worker;
-  assert(!sem_init(&dropping, 0, 0) && !sem_init(&resume, 0, 0));
-  char *first = mmap(NULL, 1, PROT_WRITE, MAP_SHARED, FILE_FD, 0);
-  assert(first != MAP_FAILED);
-  char *next = mmap(NULL, 1, PROT_WRITE, MAP_SHARED, FILE_FD, PAGE);
-  assert(next == first + PAGE && references == 2);
-  assert(!pthread_create(&worker, NULL, drop_view, next));
-  assert(!sem_wait(&dropping));
-  assert(fork() == -1 && errno == EAGAIN && !reservations);
-  assert(munmap(next, 1) == -1 && errno == EINVAL);
-  assert(munmap(first, 1) == -1 && errno == EINVAL);
-  assert(mprotect(first, 1, PROT_READ) == -1 && errno == EBUSY);
-  char *other = mmap(NULL, 1, PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-  assert(other != MAP_FAILED && other != next && !munmap(other, 1));
-  assert(!sem_post(&resume));
-  assert(!pthread_join(worker, NULL));
-  assert(fork() == CHILD_PID && reservations == 1);
-  assert(!munmap(next, 1) && references == 1);
-  assert(!munmap(first, 1) && !references && attempts == 3);
-  assert(!sem_destroy(&resume) && !sem_destroy(&dropping));
+  assert(!sem_init(&stopped, 0, 0) && !sem_init(&resume, 0, 0));
+  assert(!sem_init(&waiting, 0, 0));
+  for (enum action action = UNMAP; action < ACTIONS; action++) {
+    waits_for(__WAFFLE_SYNC, action);
+    waits_for(__WAFFLE_UNMAP, action);
+  }
+  range_keeps_nothing();
+  crossed_moves();
+  address_used_again();
+  pool();
   return 0;
 }
