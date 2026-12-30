@@ -56,10 +56,10 @@ check_tz_hardening() {
       mkdir -p "$rroot/etc" "$rroot/tmp"
       local rmode
       for rmode in stale-cold delayed-transient mktime-snap displaced-tzset fork-parent; do
-        diff -u <(echo "$rmode ok") <(
-          timeout 60 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
-            --dir "$rroot::/" "$work/tz-threaded-races.wasm" "$rmode"
-        )
+        # On its own, not inside the diff: the guest still checks after its last line.
+        timeout 60 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
+          --dir "$rroot::/" "$work/tz-threaded-races.wasm" "$rmode" > "$work/tz-race.out"
+        diff -u <(echo "$rmode ok") "$work/tz-race.out"
       done
       timeout 60 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
         --dir "$rroot::/" "$work/tz-threaded-races.wasm" fork-child
