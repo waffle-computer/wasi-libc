@@ -3,12 +3,11 @@
 // come out. names.h has the header's names. The page counts are what sysinfo
 // says, and -1 without a host for it. With -DFAKE_SYSINFO the guest is that
 // host itself. In Waffle, linked with waffle-process.o, the kernel is.
-// The numbers of real-time signals and of thread keys are those that a program
-// can really have.
+// The number of thread keys is the one that a program can really make. The
+// kernel can't send real-time signals, so their number stays -1.
 #include <errno.h>
 #include <limits.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +45,7 @@ static void every_name(void) {
 }
 
 static void signals_and_keys(void) {
-  expect("_SC_RTSIG_MAX", sysconf(_SC_RTSIG_MAX), SIGRTMAX - SIGRTMIN + 1);
+  expect("_SC_RTSIG_MAX", sysconf(_SC_RTSIG_MAX), -1);
   pthread_key_t key;
   long made = 0;
   while (made <= PTHREAD_KEYS_MAX && !pthread_key_create(&key, NULL)) made++;

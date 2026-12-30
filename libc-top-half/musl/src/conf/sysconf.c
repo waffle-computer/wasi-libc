@@ -4,7 +4,7 @@
 #if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle keeps rlimits
 #include <sys/resource.h>
 #endif
-#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle has realtime signals
+#ifdef __wasilibc_unmodified_upstream // only _SC_RTSIG_MAX needs it
 #include <signal.h>
 #endif
 #include <sys/sysinfo.h>
@@ -86,10 +86,10 @@ long sysconf(int name)
 #endif
 		[_SC_VERSION] = VER,
 		[_SC_PAGE_SIZE] = JT_PAGE_SIZE,
-#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
+#ifdef __wasilibc_unmodified_upstream
 		[_SC_RTSIG_MAX] = _NSIG - 1 - 31 - 3,
 #else
-		// Not supported on wasi.
+		// Waffle's kernel takes handlers for realtime signals but can't send one.
 		[_SC_RTSIG_MAX] = -1,
 #endif
 #if defined(__wasi_cooperative_threads__) || defined(__wasip1__)

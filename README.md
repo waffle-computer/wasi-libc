@@ -50,7 +50,7 @@ On both Preview 1 targets, `<sys/resource.h>` declares `getrlimit` and `setrlimi
 
 With BSD or GNU extensions enabled, `<stdlib.h>` declares `getloadavg`. It converts up to three loads from one `sysinfo` call into the one-, five- and fifteen-minute averages. The [musl implementation](libc-top-half/musl/src/legacy/getloadavg.c) checks for a failed call here because the statistics hook is optional. On failure the output stays untouched and `errno` comes from `sysinfo`.
 
-`sysconf(_SC_PHYS_PAGES)` and `sysconf(_SC_AVPHYS_PAGES)` count pages of `_SC_PAGESIZE` in what `sysinfo` says. When `sysinfo` fails, as it does without `waffle-process.o`, they return -1 and leave `errno` alone, because the value is then only unknown. `_SC_MINSIGSTKSZ` and `_SC_SIGSTKSZ` are always -1: there is no `sigaltstack`, and `<signal.h>` defines no such size. `_SC_RTSIG_MAX` counts the signals from `SIGRTMIN` to `SIGRTMAX`.
+`sysconf(_SC_PHYS_PAGES)` and `sysconf(_SC_AVPHYS_PAGES)` count pages of `_SC_PAGESIZE` in what `sysinfo` says. When `sysinfo` fails, as it does without `waffle-process.o`, they return -1 and leave `errno` alone, because the value is then only unknown. `_SC_MINSIGSTKSZ` and `_SC_SIGSTKSZ` are always -1: there is no `sigaltstack`, and `<signal.h>` defines no such size. `_SC_RTSIG_MAX` is -1 too, because the kernel can't send a real-time signal.
 
 `<sys/mount.h>` has musl's `MS_*`, `MNT_*`, `UMOUNT_NOFOLLOW` and `BLK*` constants. `mount`, `umount` and `umount2` always fail with `EPERM`: only the page mounts filesystems. `<utmp.h>` and `<utmpx.h>` are musl's, and so is the database, which has no records: the `get*` calls and `pututline`/`pututxline` return `NULL`, `utmpname` fails with `ENOTSUP` and the rest do nothing.
 
