@@ -113,7 +113,7 @@ int32_t __wafflify_suspend(int32_t arena, int32_t len) {
 }
 
 static void child(void (*part)(void), enum end end) {
-  (void)end;
+  (void)end, (void)self;
   childs_part = part;
   pid_t pid = vfork();
   assert(pid == next_pid);
