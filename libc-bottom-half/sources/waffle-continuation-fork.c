@@ -36,6 +36,8 @@
 #if defined(__wasm_atomics__) && defined(_REENTRANT)
 #define WAFFLE_THREADED_FORK 1
 #include "pthread_impl.h"
+#else
+#include <wasi/waffle_vfork.h>
 #endif
 
 #define RUNTIME_PROC(name) \
@@ -284,6 +286,11 @@ pid_t vfork(void) {
   // The kernel hears that it is a vfork before it is asked for room, because
   // this child needs no memory of its own.
   __waffle_rp_signal(0, RP_SIGNAL_CRITICAL_ENTER | RP_SIGNAL_FLAG_VFORK);
+  unsigned count =
+      __waffle_signal_save_actions ? __waffle_signal_save_actions(NULL) : 0;
+  struct waffle_set_action actions[count + 1];
+  if (count) __waffle_signal_save_actions(actions);
+  uint64_t stack_drops = &__waffle_stack_drops ? __waffle_stack_drops : 0;
   int32_t rc = __waffle_rp_fork_reserve();
   if (rc >= 0) {
     if (__wafflify_suspend((int32_t)(uintptr_t)__waffle_fork_arena,
@@ -291,6 +298,10 @@ pid_t vfork(void) {
       __builtin_trap();
     rc = __waffle_rp_fork_resume();
   }
+  // Before a signal can reach the parent.
+  if (rc > 0 && __waffle_signal_restore_actions)
+    __waffle_signal_restore_actions(actions, count);
+  if (rc > 0 && &__waffle_stack_drops) __waffle_stack_drops = stack_drops;
   (void)__waffle_rp_signal(0, RP_SIGNAL_CRITICAL_EXIT_DISPATCH);
   return rc < 0 ? fail(rc) : rc;
 #endif

@@ -455,6 +455,7 @@ __waffle_sigsuspend_block_exit_link
 __waffle_sleep_poll_hook
 __waffle_sleep_read_hook
 __waffle_spawnp_with_path
+__waffle_stack_drops
 __waffle_stdio_ofl_lock
 __waffle_suspend_point
 __waffle_sync_hook
