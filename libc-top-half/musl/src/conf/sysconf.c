@@ -147,8 +147,15 @@ long sysconf(int name)
 		[_SC_THREAD_PROCESS_SHARED] = -1,
 		[_SC_NPROCESSORS_CONF] = JT_NPROCESSORS_CONF,
 		[_SC_NPROCESSORS_ONLN] = JT_NPROCESSORS_ONLN,
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
+		// Waffle: sysinfo through waffle-process.o, -1 without it.
 		[_SC_PHYS_PAGES] = JT_PHYS_PAGES,
 		[_SC_AVPHYS_PAGES] = JT_AVPHYS_PAGES,
+#else
+		// Not supported on wasi.
+		[_SC_PHYS_PAGES] = -1,
+		[_SC_AVPHYS_PAGES] = -1,
+#endif
 		[_SC_ATEXIT_MAX] = -1,
 		[_SC_PASS_MAX] = -1,
 		[_SC_XOPEN_VERSION] = _XOPEN_VERSION,
@@ -218,8 +225,13 @@ long sysconf(int name)
 		[_SC_THREAD_ROBUST_PRIO_INHERIT] = -1,
 		[_SC_THREAD_ROBUST_PRIO_PROTECT] = -1,
 
+#ifdef __wasilibc_unmodified_upstream // WASI has no sigaltstack
 		[_SC_MINSIGSTKSZ] = JT_MINSIGSTKSZ,
 		[_SC_SIGSTKSZ] = JT_SIGSTKSZ,
+#else
+		[_SC_MINSIGSTKSZ] = -1,
+		[_SC_SIGSTKSZ] = -1,
+#endif
 	};
 
 	if (name >= sizeof(values)/sizeof(values[0]) || !values[name]) {
@@ -286,15 +298,21 @@ long sysconf(int name)
 		errno = err;
 		return -1;
 #endif
-#ifdef __wasilibc_unmodified_upstream // WASI has no sysinfo
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 	case JT_PHYS_PAGES & 255:
 	case JT_AVPHYS_PAGES & 255: ;
 		unsigned long long mem;
 		struct sysinfo si;
+#ifdef __wasilibc_unmodified_upstream
 		__lsysinfo(&si);
+#else
+		// Without waffle-process.o the counts are indeterminate, and as
+		// with the limits errno is left alone.
+		if (!__waffle_sysinfo_hook || __waffle_sysinfo_hook(&si)) return -1;
+#endif
 		if (!si.mem_unit) si.mem_unit = 1;
 		if (name==_SC_PHYS_PAGES) mem = si.totalram;
-		else mem = si.freeram + si.bufferram;
+		else mem = (unsigned long long)si.freeram + si.bufferram;
 		mem *= si.mem_unit;
 		mem /= PAGE_SIZE;
 		return (mem > LONG_MAX) ? LONG_MAX : mem;
@@ -316,5 +334,11 @@ long sysconf(int name)
 			val += SIGSTKSZ - MINSIGSTKSZ;
 		return val;
 #endif
+#ifndef __wasilibc_unmodified_upstream
+	// A marker without a case above has no value here. Its number means
+	// nothing to the caller.
+	return -1;
+#else
 	return values[name];
+#endif
 }
