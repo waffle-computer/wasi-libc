@@ -14,7 +14,7 @@ int probe(void *p) {
   return memfd_create("pool", MFD_CLOEXEC | MFD_ALLOW_SEALING) +
          msync(p, 4096, MS_SYNC) + madvise(p, 4096, MADV_NORMAL) +
          posix_madvise(p, 4096, POSIX_MADV_NORMAL) + mlock(p, 4096) +
-         munlock(p, 4096);
+         munlock(p, 4096) + (mremap(p, 4096, 8192, MREMAP_MAYMOVE) == MAP_FAILED);
 }
 C
   done
@@ -52,14 +52,15 @@ C
 IMPORT=runtime_fs.fd_add_seals:(i32,i32)->(i32)
 IMPORT=runtime_fs.fd_get_seals:(i32,i32)->(i32)
 IMPORT=runtime_fs.memfd_create:(i32,i32,i32,i32)->(i32)
-IMPORT=runtime_fs.mmap_shared_attach:(i32,i32,i32,i64,i32)->(i32)
-IMPORT=runtime_fs.mmap_shared_detach:(i32)->(i32)
+IMPORT=runtime_fs.mmap_shared:(i32,i32,i64,i32,i32,i32,i32,i32,i32,i32,i32)->(i32)
 IMPORTS
 
-  "${cc[@]}" -DWITH_PROFILE "$source" "$profile" -lwasi-emulated-mman \
+  "${cc[@]}" -DWITH_PROFILE -I "$repo_root/libc-bottom-half/headers/private" \
+    "$source" "$repo_root/scripts/shared-mappings.c" "$profile" -lwasi-emulated-mman \
     -Wl,--wrap=__waffle_runtime_fs_memfd_create,--wrap=__waffle_runtime_fs_fd_get_seals \
-    -Wl,--wrap=__waffle_runtime_fs_fd_add_seals,--wrap=__waffle_runtime_fs_mmap_shared_attach \
-    -Wl,--wrap=__waffle_runtime_fs_mmap_shared_detach,--wrap=free,--wrap=__pread_nocancel \
+    -Wl,--wrap=__waffle_runtime_fs_fd_add_seals,--wrap=__waffle_runtime_fs_mmap_shared \
+    -Wl,--wrap=free,--wrap=posix_memalign,--wrap=__pread_nocancel \
+    -Wl,--wrap=ftruncate,--wrap=__close_nocancel,--wrap=close \
     -o "$work/shm-profile.wasm"
   if [[ -n "${WASMTIME:-}" ]]; then
     local engine=("$WASMTIME" run)
@@ -72,7 +73,7 @@ IMPORTS
   fi
   if [[ "$target" == *-threads && -n "${WASMTIME_THREADS:-}" ]]; then
     "${cc[@]}" -pthread -I "$repo_root/libc-bottom-half/headers/private" \
-      "$repo_root/scripts/shared-detach.c" -lwasi-emulated-mman \
+      "$repo_root/scripts/shared-race.c" "$libdir/waffle-continuation-fork.o" -lwasi-emulated-mman \
       -Wl,--import-memory,--export-memory,--shared-memory -o "$work/shm-race.wasm"
     timeout 120 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
       "$work/shm-race.wasm"

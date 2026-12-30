@@ -88,12 +88,14 @@ __waffle_runtime_fs_fd_get_seals(uint32_t fd, uint32_t *seals);
 __attribute__((import_module("runtime_fs"), import_name("fd_add_seals"))) extern uint32_t
 __waffle_runtime_fs_fd_add_seals(uint32_t fd, uint32_t seals);
 
-__attribute__((import_module("runtime_fs"), import_name("mmap_shared_attach"))) extern uint32_t
-__waffle_runtime_fs_mmap_shared_attach(uint32_t fd, void *addr, uint32_t length,
-                                       uint64_t offset, uint32_t *id);
+__attribute__((import_module("runtime_fs"), import_name("mmap_shared"))) extern uint32_t
+__waffle_runtime_fs_mmap_shared(uint32_t op, int fd, int64_t offset, uint32_t length,
+                                uint32_t prot, void *old, uint32_t old_length,
+                                void *copy, void *twin, uint32_t capacity,
+                                __waffle_mapping_t *out);
 
-__attribute__((import_module("runtime_fs"), import_name("mmap_shared_detach"))) extern uint32_t
-__waffle_runtime_fs_mmap_shared_detach(uint32_t id);
+_Static_assert(sizeof(__waffle_mapping_t) == 20 && offsetof(__waffle_mapping_t, released) == 16,
+               "runtime_fs mapping result is five wasm32 words");
 
 __attribute__((import_module("runtime_fs"), import_name("sync"))) extern uint32_t
 __waffle_runtime_fs_sync(void);
@@ -232,13 +234,12 @@ __wasi_errno_t __waffle_fd_add_seals_hook(uint32_t fd, uint32_t seals) {
   return (__wasi_errno_t)__waffle_runtime_fs_fd_add_seals(fd, seals);
 }
 
-__wasi_errno_t __waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_t length,
-                                                uint64_t offset, uint32_t *id) {
-  return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared_attach(fd, addr, length, offset, id);
-}
-
-__wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id) {
-  return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared_detach(id);
+__wasi_errno_t __waffle_mmap_shared_hook(uint32_t op, int fd, int64_t offset, uint32_t length,
+                                         uint32_t prot, void *old, uint32_t old_length,
+                                         void *copy, void *twin, uint32_t capacity,
+                                         __waffle_mapping_t *out) {
+  return (__wasi_errno_t)__waffle_runtime_fs_mmap_shared(
+      op, fd, offset, length, prot, old, old_length, copy, twin, capacity, out);
 }
 
 __wasi_errno_t __waffle_sync_hook(void) {

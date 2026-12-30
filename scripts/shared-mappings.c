@@ -1,0 +1,475 @@
+// Exercise the installed profile, including its import signature, against
+// scripted replies. Each expectation describes a single libc operation.
+#define _GNU_SOURCE
+#define _WASI_EMULATED_MMAN
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wasi/waffle_posix.h>
+
+enum { PAGE = 65536, RW = PROT_READ | PROT_WRITE, FILE_FD = 42, ANON_FD = 53 };
+#define FAILS(call, result, error)                                             \
+  do {                                                                         \
+    errno = 0;                                                                 \
+    assert((call) == (result) && errno == (error));                            \
+  } while (0)
+
+struct cover {
+  size_t bytes;
+  char *base;
+  void *shadow;
+};
+
+enum phase { DONE, QUERY, COMMIT, ONCE };
+static struct {
+  enum phase phase;
+  uint32_t op;
+  int fd;
+  off_t offset;
+  size_t length;
+  int prot;
+  void *old;
+  void *other_sync;
+  size_t old_length;
+  struct cover *target;
+  size_t bias;
+  struct cover *release;
+  int query_error, error;
+  int retry, lost_race, query_only;
+  char prefix;
+} call;
+
+static void expect(uint32_t op, void *old, size_t old_length, size_t length,
+                   int prot, struct cover *target) {
+  assert(call.phase == DONE);
+  memset(&call, 0, sizeof(call));
+  call.phase = op == __WAFFLE_UNMAP || op == __WAFFLE_SYNC ? ONCE : QUERY;
+  call.op = op;
+  call.fd = op == __WAFFLE_MAP ? FILE_FD : -1;
+  call.old = old;
+  call.old_length = old_length;
+  call.length = length;
+  call.prot = prot;
+  call.target = target;
+}
+
+static void expect_map(size_t length, int prot, struct cover *target) {
+  expect(__WAFFLE_MAP, NULL, 0, length, prot, target);
+}
+
+static void expect_drop(void *old, size_t length, struct cover *release) {
+  expect(__WAFFLE_UNMAP, old, length, 0, 0, NULL);
+  call.release = release;
+}
+
+// Catch early frees, wrong capacities, leaked proposals and double ownership.
+enum { SLOTS = 8 };
+struct block {
+  void *ptr;
+  size_t size;
+  int held;
+};
+static struct block blocks[SLOTS];
+static int active, fail_after;
+// Only the adjacent-range test uses these two deterministic allocator slots.
+static _Alignas(PAGE) char pair[2 * PAGE];
+static int adjacent;
+static struct block *block(void *ptr) {
+  for (int i = 0; i < SLOTS; i++)
+    if (blocks[i].ptr == ptr)
+      return blocks + i;
+  return NULL;
+}
+
+int __real_posix_memalign(void **, size_t, size_t);
+int __wrap_posix_memalign(void **ptr, size_t alignment, size_t bytes) {
+  if (fail_after && !--fail_after) {
+    assert(call.phase == COMMIT);
+    call.phase = DONE;
+    return ENOMEM;
+  }
+  if (adjacent) {
+    assert(alignment == PAGE && bytes == PAGE && active < 2);
+    *ptr = pair + active * PAGE;
+  } else {
+    int error = __real_posix_memalign(ptr, alignment, bytes);
+    if (error)
+      return error;
+  }
+  assert(active < SLOTS && !block(*ptr));
+  *block(NULL) = (struct block){.ptr = *ptr, .size = bytes};
+  active++;
+  return 0;
+}
+
+void __real_free(void *);
+void __wrap_free(void *ptr) {
+  struct block *b = ptr ? block(ptr) : NULL;
+  if (b) {
+    assert(!b->held);
+    b->ptr = NULL;
+    active--;
+  }
+  if (ptr != pair && ptr != pair + PAGE)
+    __real_free(ptr);
+}
+
+static void check_extent(void *ptr, size_t capacity) {
+  assert(ptr && !((uintptr_t)ptr % PAGE));
+  assert(block(ptr) && block(ptr)->size == capacity);
+}
+
+static void release(__waffle_mapping_t *out) {
+  struct cover *a = call.release;
+  if (!a)
+    return;
+  assert(block(a->base)->held);
+  block(a->base)->held = 0;
+  if (a->shadow)
+    block(a->shadow)->held = 0;
+  out->released = 1;
+  a->base = a->shadow = NULL;
+}
+
+static int query(__waffle_mapping_t *out) {
+  call.phase = DONE;
+  if (call.query_error)
+    return call.query_error;
+  assert(call.target);
+  out->bytes = call.target->bytes;
+  out->bias = call.bias;
+  if (!call.lost_race) {
+    out->base = call.target->base;
+    out->shadow = call.target->shadow;
+  }
+  if (!call.query_only)
+    call.phase = COMMIT;
+  return 0;
+}
+
+static int commit(void *copy, void *twin, size_t capacity,
+                  __waffle_mapping_t *out) {
+  struct cover *a = call.target;
+  assert(capacity == a->bytes && copy != twin);
+  check_extent(copy, capacity);
+  if (twin)
+    check_extent(twin, capacity);
+  if (call.lost_race) {
+    assert(a->base && a->shadow && copy != a->base && twin != a->shadow);
+  } else {
+    assert(!a->base || copy == a->base);
+    assert(!a->shadow || twin == a->shadow);
+    assert((twin != NULL) == (a->shadow != NULL || (call.prot & PROT_WRITE)));
+  }
+  if (call.retry) {
+    call.retry = 0;
+    call.phase = QUERY;
+    return EAGAIN;
+  }
+  call.phase = DONE;
+  if (call.error)
+    return call.error;
+  if (!a->base) {
+    a->base = copy;
+    memset(copy, 0, capacity);
+    a->base[call.bias] = call.old ? *(char *)call.old : call.prefix;
+  }
+  if (!a->shadow && twin)
+    a->shadow = twin;
+  block(a->base)->held = 1;
+  if (a->shadow)
+    block(a->shadow)->held = 1;
+  out->bytes = capacity;
+  out->bias = call.bias;
+  out->base = a->base;
+  out->shadow = a->shadow;
+  release(out);
+  return 0;
+}
+
+uint32_t __wrap___waffle_runtime_fs_mmap_shared(uint32_t op, int fd,
+                                                int64_t offset, uint32_t length,
+                                                uint32_t prot, void *old,
+                                                uint32_t old_length, void *copy,
+                                                void *twin, uint32_t capacity,
+                                                __waffle_mapping_t *out) {
+  assert(call.phase != DONE && op == call.op && fd == call.fd);
+  assert(offset == call.offset && old_length == call.old_length);
+  if (call.other_sync && old == call.other_sync) {
+    call.other_sync = call.old;
+    call.old = old;
+  }
+  assert(old == call.old);
+  assert(length == call.length && prot == call.prot && out);
+  *out = (__waffle_mapping_t){0};
+  if (call.phase == COMMIT)
+    return commit(copy, twin, capacity, out);
+  assert(!capacity && !copy && !twin);
+  if (call.phase == QUERY)
+    return query(out);
+  if (call.other_sync) {
+    assert(op == __WAFFLE_SYNC);
+    call.old = call.other_sync;
+    call.other_sync = NULL;
+    return 0;
+  }
+  call.phase = DONE;
+  if (!call.error)
+    release(out);
+  return call.error;
+}
+
+static int create_error, truncate_error, anonymous_open, closes;
+uint32_t anonymous_file(uint32_t flags, uint32_t *fd) {
+  assert(!anonymous_open && flags == MFD_CLOEXEC);
+  if (create_error)
+    return create_error;
+  anonymous_open = 1;
+  *fd = ANON_FD;
+  return 0;
+}
+
+int __wrap_ftruncate(int fd, off_t length) {
+  assert(anonymous_open && fd == ANON_FD && length == 2 * PAGE);
+  if (!truncate_error)
+    return 0;
+  errno = truncate_error;
+  return -1;
+}
+
+int __wrap___close_nocancel(int fd) {
+  assert(anonymous_open && fd == ANON_FD);
+  anonymous_open = 0;
+  closes++;
+  // The caller has to report the original error on failed creation.
+  errno = EIO;
+  return -1;
+}
+
+static int closed;
+int __wrap_close(int fd) {
+  assert(fd == FILE_FD && !closed);
+  closed = 1;
+  return 0;
+}
+
+static void anonymous(void) {
+  const int flags = MAP_SHARED | MAP_ANONYMOUS;
+  create_error = EMFILE;
+  FAILS(mmap(NULL, PAGE + 1, RW, flags, -1, 0), MAP_FAILED, EMFILE);
+  assert(!closes);
+  create_error = 0;
+  truncate_error = EFBIG;
+  FAILS(mmap(NULL, PAGE + 1, RW, flags, -1, 0), MAP_FAILED, EFBIG);
+  assert(closes == 1 && !anonymous_open);
+  truncate_error = 0;
+  struct cover a = {.bytes = 2 * PAGE};
+  expect_map(2 * PAGE, RW, &a);
+  call.fd = ANON_FD;
+  call.error = ENOSPC;
+  FAILS(mmap(NULL, PAGE + 1, RW, flags, -1, 0), MAP_FAILED, ENOSPC);
+  assert(closes == 2 && !anonymous_open && !active);
+  expect_map(2 * PAGE, RW, &a);
+  call.fd = ANON_FD;
+  char *p = mmap(NULL, PAGE + 1, RW, flags, -1, 0);
+  assert(p == a.base && active == 2 && closes == 3 && !anonymous_open);
+  for (size_t i = 0; i < a.bytes; i++)
+    assert(!p[i]);
+  p[0] = 77;
+  expect(__WAFFLE_SYNC, p, a.bytes, 0, 0, NULL);
+  assert(!msync(p, a.bytes, MS_SYNC));
+  assert(!madvise(p, PAGE, MADV_DONTNEED) && p[0] == 77);
+  expect_drop(p, a.bytes, &a);
+  assert(!munmap(p, PAGE + 1) && !active);
+}
+
+static void holes(void) {
+  struct cover a = {.bytes = 5 * PAGE};
+  expect_map(3 * PAGE, PROT_READ, &a);
+  call.offset = (1LL << 33) + PAGE;
+  call.bias = PAGE;
+  char *p = mmap(NULL, 3 * PAGE, PROT_READ, MAP_SHARED, FILE_FD, call.offset);
+  assert(p == a.base + PAGE && !a.shadow && active == 1);
+  a.base[PAGE] = 'x';
+  assert(p[0] == 'x');
+  FAILS(madvise(p, 1, MADV_DONTNEED), -1, ENOTSUP);
+  assert(!posix_madvise(p + 1, PAGE, POSIX_MADV_WILLNEED));
+  assert(!munmap(p + PAGE, 1));
+  FAILS(munmap(p + PAGE, PAGE), -1, EINVAL);
+  FAILS(msync(p, 3 * PAGE, MS_SYNC), -1, ENOMEM);
+  FAILS(madvise(p + PAGE, 1, MADV_NORMAL), -1, ENOMEM);
+  assert(posix_madvise(p + PAGE - 1, 2, POSIX_MADV_NORMAL) == ENOMEM);
+  FAILS(mprotect(p + PAGE, 1, RW), -1, ENOMEM);
+  FAILS(mremap(p, 3 * PAGE, PAGE, MREMAP_MAYMOVE), MAP_FAILED, EFAULT);
+  expect(__WAFFLE_SYNC, p, 3 * PAGE, 0, 0, NULL);
+  call.error = EIO;
+  FAILS(msync(p, 1, MS_SYNC), -1, EIO);
+  expect(__WAFFLE_SYNC, p, 3 * PAGE, 0, 0, NULL);
+  assert(!msync(p + 2 * PAGE, PAGE, MS_ASYNC | MS_INVALIDATE));
+  assert(!munmap(p, 1));
+  expect_drop(p, 3 * PAGE, NULL);
+  call.error = EBUSY;
+  FAILS(munmap(p + 2 * PAGE, 1), -1, EBUSY);
+  assert(active == 1 && !madvise(p + 2 * PAGE, 1, MADV_NORMAL));
+  expect_drop(p, 3 * PAGE, &a);
+  assert(!munmap(p + 2 * PAGE, 1) && !active);
+}
+
+static void sync_neighbors(void) {
+  struct cover first = {.bytes = PAGE}, second = {.bytes = PAGE};
+  adjacent = 1;
+  expect_map(PAGE, PROT_READ, &first);
+  assert(mmap(NULL, PAGE, PROT_READ, MAP_SHARED, FILE_FD, 0) == pair);
+  expect_map(PAGE, PROT_READ, &second);
+  call.offset = PAGE;
+  assert(mmap(NULL, PAGE, PROT_READ, MAP_SHARED, FILE_FD, PAGE) == pair + PAGE);
+  adjacent = 0;
+  expect(__WAFFLE_SYNC, pair, PAGE, 0, 0, NULL);
+  call.other_sync = pair + PAGE;
+  assert(!msync(pair, 2 * PAGE, MS_SYNC));
+  expect_drop(pair, PAGE, &first);
+  assert(!munmap(pair, PAGE));
+  expect_drop(pair + PAGE, PAGE, &second);
+  assert(!munmap(pair + PAGE, PAGE) && !active);
+}
+
+static void failures(void) {
+  struct cover a = {.bytes = PAGE};
+  expect_map(PAGE, PROT_READ, NULL);
+  call.query_error = ENOTSUP;
+  FAILS(mmap(NULL, 1, PROT_READ, MAP_SHARED, FILE_FD, 0), MAP_FAILED, ENOTSUP);
+  expect_map(PAGE, RW, &a);
+  fail_after = 2;
+  FAILS(mmap(NULL, 1, RW, MAP_SHARED, FILE_FD, 0), MAP_FAILED, ENOMEM);
+  assert(!active);
+  expect_map(PAGE, PROT_READ, &a);
+  char *p = mmap(NULL, 1, PROT_READ, MAP_SHARED, FILE_FD, 0);
+  assert(p == a.base && active == 1);
+  expect(__WAFFLE_PROTECT, p, PAGE, PAGE, RW, &a);
+  call.query_error = EACCES;
+  FAILS(mprotect(p, 1, RW), -1, EACCES);
+  expect(__WAFFLE_PROTECT, p, PAGE, PAGE, RW, &a);
+  call.error = ENOSPC;
+  FAILS(mprotect(p, 1, RW), -1, ENOSPC);
+  assert(!a.shadow && active == 1);
+  expect_drop(p, PAGE, &a);
+  assert(!munmap(p, 1) && !active);
+}
+
+static void aliases(void) {
+  struct cover a = {.bytes = 3 * PAGE};
+  expect_map(3 * PAGE, PROT_READ, &a);
+  char *all = mmap(NULL, a.bytes, PROT_READ, MAP_SHARED, FILE_FD, 0);
+  assert(all == a.base && active == 1);
+  expect_map(PAGE, RW, &a);
+  call.bias = call.offset = PAGE;
+  call.retry = 1;
+  char *middle = mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, PAGE);
+  assert(middle == all + PAGE && a.shadow && active == 2);
+  expect_map(PAGE, RW, &a);
+  call.lost_race = 1;
+  call.bias = call.offset = PAGE;
+  assert(mmap(NULL, 1, RW, MAP_SHARED, FILE_FD, PAGE) == middle && active == 2);
+  expect(__WAFFLE_SYNC, middle, PAGE, 0, 0, NULL);
+  assert(!msync(middle, 2 * PAGE, MS_SYNC | MS_INVALIDATE));
+  expect_drop(middle, PAGE, NULL);
+  assert(!munmap(middle, PAGE) && active == 2);
+  expect_drop(middle, PAGE, NULL);
+  assert(!munmap(middle, 1) && active == 2);
+  // The original reader now owns the twin added through its alias.
+  expect(__WAFFLE_REMAP, all, a.bytes, a.bytes, RW, &a);
+  assert(mremap(all, a.bytes, a.bytes, 0) == all);
+  expect_drop(all, a.bytes, &a);
+  assert(!munmap(all, a.bytes) && !active);
+}
+
+// Resize one of two references onto an already live, larger cover. The
+// source still serves the other request, and both destinations share a twin.
+static void growth(void) {
+  struct cover small = {.bytes = PAGE}, large = {.bytes = 2 * PAGE};
+  expect_map(PAGE, RW, &small);
+  char *a = mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, 0);
+  assert(a == small.base);
+  expect_map(PAGE, RW, &small);
+  assert(mmap(NULL, PAGE, RW, MAP_SHARED, FILE_FD, 0) == a);
+  a[0] = 'x';
+  expect_map(large.bytes, RW, &large);
+  call.prefix = a[0];
+  char *b = mmap(NULL, large.bytes, RW, MAP_SHARED, FILE_FD, 0);
+  assert(b == large.base && b != a && b[0] == 'x' && !b[PAGE]);
+  expect(__WAFFLE_REMAP, a, PAGE, large.bytes, RW, &large);
+  assert(mremap(a, 1, PAGE + 1, MREMAP_MAYMOVE) == b && active == 4);
+  expect_drop(a, PAGE, &small);
+  assert(!munmap(a, 1) && active == 2);
+  expect_drop(b, large.bytes, NULL);
+  assert(!munmap(b, large.bytes) && active == 2 && b[0] == 'x');
+  b[0] = 'z';
+  char saved = b[0];
+  expect_drop(b, large.bytes, &large);
+  assert(!munmap(b, large.bytes) && !active);
+
+  // A cursor pool can also drop its only view before growing again.
+  struct cover larger = {.bytes = 3 * PAGE};
+  expect_map(larger.bytes, RW, &larger);
+  call.prefix = saved;
+  b = mmap(NULL, larger.bytes, RW, MAP_SHARED, FILE_FD, 0);
+  assert(b == larger.base && b[0] == 'z' && !b[2 * PAGE]);
+  assert(!munmap(b + PAGE, PAGE));
+  expect_drop(b, larger.bytes, &larger);
+  assert(!munmap(b, larger.bytes) && !active);
+}
+
+static void after_close(void) {
+  struct cover a = {.bytes = 3 * PAGE}, grown = {.bytes = 5 * PAGE};
+  expect_map(PAGE, PROT_READ, &a);
+  call.bias = call.offset = PAGE;
+  char *p = mmap(NULL, PAGE, PROT_READ, MAP_SHARED, FILE_FD, PAGE);
+  assert(p == a.base + PAGE && !a.shadow);
+  assert(!close(FILE_FD) && closed);
+  expect(__WAFFLE_PROTECT, p, PAGE, PAGE, RW, &a);
+  call.bias = PAGE;
+  assert(!mprotect(p, 1, RW) && active == 2);
+  void *shadow = a.shadow;
+  p[0] = 'x';
+  expect(__WAFFLE_PROTECT, p, PAGE, PAGE, PROT_READ, &a);
+  call.bias = PAGE;
+  assert(!mprotect(p, PAGE, PROT_READ) && a.shadow == shadow);
+  expect(__WAFFLE_REMAP, p, PAGE, 2 * PAGE, PROT_READ, &a);
+  call.bias = PAGE;
+  assert(mremap(p, 1, PAGE + 1, 0) == p);
+  expect(__WAFFLE_PROTECT, p, 2 * PAGE, 2 * PAGE, RW, &a);
+  call.bias = PAGE;
+  assert(!mprotect(p + PAGE, PAGE, RW) && a.shadow == shadow);
+  assert(active == 2);
+  expect(__WAFFLE_REMAP, p, 2 * PAGE, 4 * PAGE, RW, &grown);
+  call.query_only = 1;
+  FAILS(mremap(p, 2 * PAGE, 4 * PAGE, 0), MAP_FAILED, ENOMEM);
+  expect(__WAFFLE_REMAP, p, 2 * PAGE, 4 * PAGE, RW, &grown);
+  call.error = ENOSPC;
+  FAILS(mremap(p, 2 * PAGE, 4 * PAGE, MREMAP_MAYMOVE), MAP_FAILED, ENOSPC);
+  assert(active == 2 && p[0] == 'x');
+  expect(__WAFFLE_REMAP, p, 2 * PAGE, 4 * PAGE, RW, &grown);
+  call.bias = PAGE;
+  call.retry = 1;
+  call.release = &a;
+  p = mremap(p, 2 * PAGE, 4 * PAGE, MREMAP_MAYMOVE);
+  assert(p == grown.base + PAGE && p[0] == 'x' && !p[PAGE] && active == 2);
+  expect_drop(p, 4 * PAGE, &grown);
+  assert(!munmap(p, 4 * PAGE) && !active);
+}
+
+void shared_mappings(void) {
+  assert(!active);
+  failures();
+  anonymous();
+  holes();
+  sync_neighbors();
+  aliases();
+  growth();
+  after_close();
+  assert(call.phase == DONE && !active);
+}

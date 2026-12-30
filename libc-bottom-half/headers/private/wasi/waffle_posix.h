@@ -80,7 +80,7 @@ typedef struct __waffle_filestat_ext {
 #define __WAFFLE_HOOK __attribute__((__weak__))
 #endif
 // Without these hooks, memfd_create fails with ENOSYS, seal operations
-// with EINVAL, and writable shared file mappings with ENOTSUP.
+// with EINVAL, and all shared mappings with ENOTSUP.
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_memfd_create_hook(const char *name, uint32_t len, uint32_t flags,
                            uint32_t *fd);
@@ -88,10 +88,30 @@ __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_fd_get_seals_hook(uint32_t fd, uint32_t *seals);
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_fd_add_seals_hook(uint32_t fd, uint32_t seals);
+
+// runtime_fs.mmap_shared. A zero capacity queries the whole allocation.
+// Only the returned base and shadow belong to the committed mapping.
+enum {
+  __WAFFLE_MAP = 1,
+  __WAFFLE_REMAP = 2,
+  __WAFFLE_PROTECT = 3,
+  __WAFFLE_UNMAP = 4,
+  __WAFFLE_SYNC = 5,
+};
+
+typedef struct {
+  uint32_t bytes;
+  uint32_t bias;
+  void *base;
+  void *shadow;
+  uint32_t released;
+} __waffle_mapping_t;
+
 __WAFFLE_HOOK extern __wasi_errno_t
-__waffle_mmap_shared_attach_hook(uint32_t fd, void *addr, uint32_t length,
-                                 uint64_t offset, uint32_t *id);
-__WAFFLE_HOOK extern __wasi_errno_t __waffle_mmap_shared_detach_hook(uint32_t id);
+__waffle_mmap_shared_hook(uint32_t op, int fd, int64_t offset, uint32_t length,
+                          uint32_t prot, void *old, uint32_t old_length,
+                          void *copy, void *twin, uint32_t capacity,
+                          __waffle_mapping_t *out);
 
 // Named semaphores over runtime_fs's counting imports. Without these hooks,
 // sem_open fails with ENOSYS.

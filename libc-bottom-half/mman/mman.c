@@ -1,5 +1,5 @@
 // Emulated mappings use the same allocator and linear memory as the heap.
-// Only writable shared file mappings hand the host a live range.
+// Each shared request keeps its original address and length, even after holes.
 #define _GNU_SOURCE
 #define _WASI_EMULATED_MMAN
 #include <errno.h>
@@ -12,52 +12,95 @@
 #include <sys/mman.h>
 #include <sys/types.h>
 #include <unistd.h>
-#ifdef __wasip1__
 #include <wasi/waffle_cancel.h>
+#ifdef __wasip1__
 #include <wasi/waffle_posix.h>
 #endif
 
 struct map {
   struct map *next;
+  struct map *batch_next;
+  struct allocation *copy;
   void *addr;
-  size_t requested_len;
   size_t rounded_len;
-  int prot;
+  size_t live;
   int flags;
-  uint32_t shared_mapping_id;
-  bool is_shared;
+  // One byte per 64 KiB shared page. No allocation on a partial munmap.
+  bool removed[];
 };
 
 static struct map *mappings;
 #ifdef __wasm_atomics__
-DECLARE_STRONG_LOCK(__waffle_mman_lock, __attribute__((__visibility__("hidden"))));
+DECLARE_STRONG_LOCK(__waffle_mman_lock,
+                    __attribute__((__visibility__("hidden"))));
 #define mappings_lock __waffle_mman_lock
 #else
 DECLARE_STRONG_LOCK(mappings_lock, static);
 #endif
 
-static void register_map(struct map *map) {
+// A request can start inside a whole-part allocation.
+// The host counts the requests. Only its last release retires the allocation.
+struct allocation {
+  struct allocation *next;
+  void *base;
+  void *shadow;
+  size_t bytes;
+  int prot;
+  unsigned borrowers;
+  bool busy;
+};
+
+static struct allocation *allocations;
+
+static struct allocation **allocation_link(void *base) {
+  struct allocation **link = &allocations;
+  while (*link && (*link)->base != base)
+    link = &(*link)->next;
+  return link;
+}
+
+static bool occupied(const struct allocation *a) {
+  return a->busy || a->borrowers;
+}
+
+static void release_allocation(struct allocation *a) {
+  free(a->shadow);
+  free(a->base);
+  free(a);
+}
+
+// The fork path holds mappings_lock while testing this count. It must
+// never copy a claim whose owning thread will be absent in the child.
+#ifdef __wasm_atomics__
+__attribute__((__visibility__("hidden"))) unsigned __waffle_mman_pending;
+#else
+static unsigned __waffle_mman_pending;
+#endif
+
+static void complete_change(void) {
   STRONG_LOCK(mappings_lock);
-  map->next = mappings;
-  mappings = map;
+  __waffle_mman_pending--;
   STRONG_UNLOCK(mappings_lock);
 }
 
-// Claim the whole mapping before detach. Never hold the list lock across
-// host calls or allocator operations, and never dereference a caller's addr.
-static struct map *take_map(void *addr, size_t rounded_len) {
-  STRONG_LOCK(mappings_lock);
-  struct map **link = &mappings;
-  while (*link && (*link)->addr != addr)
-    link = &(*link)->next;
-  struct map *map = *link;
-  if (map && map->rounded_len == rounded_len)
-    *link = map->next;
-  else
-    map = NULL;
-  STRONG_UNLOCK(mappings_lock);
-  return map;
+static void register_locked(struct map *map) {
+  map->next = mappings;
+  mappings = map;
 }
+
+static void retire_locked(struct map *map, bool released) {
+  struct map **link = &mappings;
+  while (*link != map)
+    link = &(*link)->next;
+  *link = map->next;
+  if (!map->copy)
+    return;
+  map->copy->busy = false;
+  if (released)
+    *allocation_link(map->copy->base) = map->copy->next;
+}
+
+#include "shared.h"
 
 static size_t page_round(size_t length) {
   size_t padded;
@@ -66,9 +109,9 @@ static size_t page_round(size_t length) {
   return padded & ~(PAGESIZE - 1);
 }
 
-static int read_snapshot(struct map *map, int fd, off_t offset) {
+static int read_snapshot(struct map *map, int fd, off_t offset, size_t length) {
   char *body = map->addr;
-  size_t remaining = map->requested_len;
+  size_t remaining = length;
   while (remaining) {
     ssize_t n = __pread_nocancel(fd, body, remaining, offset);
     if (n < 0 && errno == EINTR)
@@ -83,29 +126,52 @@ static int read_snapshot(struct map *map, int fd, off_t offset) {
       return EOVERFLOW;
   }
   // Clear both a short file's tail and the remainder of the final page.
-  size_t tail = map->rounded_len - map->requested_len + remaining;
+  size_t tail = map->rounded_len - length + remaining;
   if (tail)
     memset(body, 0, tail);
   return 0;
 }
 
-static int populate_map(struct map *map, int fd, off_t offset) {
-  if (map->flags & MAP_ANON) {
-    memset(map->addr, 0, map->rounded_len);
-    return 0;
-  }
-  if (!map->is_shared)
-    return read_snapshot(map, fd, offset);
+static struct map *new_request(size_t rounded_len, int flags) {
+  size_t pages = (flags & MAP_TYPE) == MAP_SHARED ? rounded_len / PAGESIZE : 0;
+  struct map *map = calloc(1, sizeof(*map) + pages);
+  if (!map)
+    return NULL;
+  map->flags = flags;
+  map->rounded_len = map->live = rounded_len;
+  return map;
+}
 
-#ifdef __wasip1__
-  // The host fills the extent and switches the inode to this mapping. The
-  // old view keeps its own ID until the caller unmaps it, even after close.
-  if (__waffle_mmap_shared_attach_hook && __waffle_mmap_shared_detach_hook)
-    return __waffle_mmap_shared_attach_hook(fd, map->addr, map->rounded_len,
-                                            (uint64_t)offset,
-                                            &map->shared_mapping_id);
-#endif
-  return ENOTSUP;
+static int map_private(struct map *map, int fd, off_t offset, size_t length,
+                       void **result) {
+  int error = posix_memalign(&map->addr, PAGESIZE, map->rounded_len);
+  if (error)
+    return error;
+  if (map->flags & MAP_ANON)
+    memset(map->addr, 0, map->rounded_len);
+  else
+    error = read_snapshot(map, fd, offset, length);
+  if (error) {
+    free(map->addr);
+    return error;
+  }
+  *result = map->addr;
+  STRONG_LOCK(mappings_lock);
+  register_locked(map);
+  STRONG_UNLOCK(mappings_lock);
+  return 0;
+}
+
+static void *map_error(int error) {
+  errno = error;
+  return MAP_FAILED;
+}
+
+static int status(int error) {
+  if (!error)
+    return 0;
+  errno = error;
+  return -1;
 }
 
 void *mmap(void *addr, size_t length, int prot, int flags, int fd,
@@ -114,106 +180,291 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
                           MAP_HUGETLB | MAP_FIXED_NOREPLACE;
   int type = flags & MAP_TYPE;
   if ((type != MAP_PRIVATE && type != MAP_SHARED) || (flags & unsupported) ||
-      prot == PROT_NONE || (prot & PROT_EXEC) || !length) {
-    errno = EINVAL;
-    return MAP_FAILED;
-  }
+      !prot || (prot & ~(PROT_READ | PROT_WRITE)) || !length)
+    return map_error(EINVAL);
+  if (!(flags & MAP_ANON) && (offset < 0 || (offset & (PAGESIZE - 1))))
+    return map_error(EINVAL);
+  size_t rounded = page_round(length);
+  if (!rounded)
+    return map_error(ENOMEM);
+  struct map *map = new_request(rounded, flags);
+  if (!map)
+    return map_error(ENOMEM);
 
-  struct map request = {.requested_len = length, .prot = prot, .flags = flags};
-  bool file = !(request.flags & MAP_ANON);
-  request.is_shared = file && type == MAP_SHARED && (request.prot & PROT_WRITE);
-  if (file && (offset < 0 || (offset & (PAGESIZE - 1)) ||
-               (request.is_shared && offset != 0))) {
-    errno = EINVAL;
-    return MAP_FAILED;
+  int error = ENOTSUP;
+  if (type == MAP_PRIVATE)
+    error = map_private(map, fd, offset, length, &addr);
+#ifdef __wasip1__
+  if (type == MAP_SHARED) {
+    STRONG_LOCK(mappings_lock);
+    __waffle_mman_pending++;
+    STRONG_UNLOCK(mappings_lock);
+    error = map_shared(map, fd, offset, prot, &addr);
+    complete_change();
   }
+#endif
+  if (!error)
+    return addr;
+  free(map);
+  return map_error(error);
+}
 
-  request.rounded_len = page_round(length);
-  if (!request.rounded_len) {
-    errno = ENOMEM;
-    return MAP_FAILED;
-  }
+static bool contains(const struct map *map, uintptr_t addr, size_t length) {
+  uintptr_t start = (uintptr_t)map->addr;
+  return addr >= start && length <= map->rounded_len &&
+         addr - start <= map->rounded_len - length;
+}
 
-  // Allocate metadata first so registration cannot fail after attach.
-  struct map *map = malloc(sizeof(*map));
-  if (!map) {
-    errno = ENOMEM;
-    return MAP_FAILED;
+static size_t page_index(const struct map *map, uintptr_t addr) {
+  return (addr - (uintptr_t)map->addr) / PAGESIZE;
+}
+
+static size_t live_bytes(const struct map *map, uintptr_t addr, size_t length) {
+  if (map->live == map->rounded_len)
+    return length;
+  size_t first = page_index(map, addr);
+  size_t bytes = 0;
+  for (size_t i = 0; i < length / PAGESIZE; i++)
+    if (!map->removed[first + i])
+      bytes += PAGESIZE;
+  return bytes;
+}
+
+// Prefer the actual request over a larger alias covering the same address.
+// A private allocation continues to require a whole-range unmap.
+static struct map *request_locked(void *addr, size_t length, bool partial) {
+  struct map *candidate = NULL;
+  for (struct map *map = mappings; map; map = map->next) {
+    if (!contains(map, (uintptr_t)addr, length))
+      continue;
+    bool exact = map->addr == addr && map->rounded_len == length;
+    if (exact && map->live == length)
+      return map;
+    if (!partial || !map->copy || !live_bytes(map, (uintptr_t)addr, length))
+      continue;
+    if (exact || !candidate || map->live < candidate->live)
+      candidate = map;
   }
-  int error = posix_memalign(&addr, PAGESIZE, request.rounded_len);
-  if (error) {
-    free(map);
-    errno = error;
-    return MAP_FAILED;
-  }
-  request.addr = addr;
-  *map = request;
-  error = populate_map(map, fd, offset);
-  if (error) {
-    free(addr);
-    free(map);
-    errno = error;
-    return MAP_FAILED;
-  }
-  register_map(map);
-  return addr;
+  return candidate;
 }
 
 int munmap(void *addr, size_t length) {
-  size_t rounded_len = page_round(length);
-  if (!addr || ((uintptr_t)addr & (PAGESIZE - 1)) || !rounded_len) {
-    errno = EINVAL;
-    return -1;
+  size_t rounded = page_round(length);
+  if (!addr || ((uintptr_t)addr & (PAGESIZE - 1)) || !rounded)
+    return status(EINVAL);
+
+  STRONG_LOCK(mappings_lock);
+  struct map *map = request_locked(addr, rounded, true);
+  if (!map || (map->copy && occupied(map->copy))) {
+    STRONG_UNLOCK(mappings_lock);
+    return status(EINVAL);
   }
-  struct map *map = take_map(addr, rounded_len);
-  if (!map) {
-    errno = EINVAL;
-    return -1;
+  if (!map->copy) {
+    retire_locked(map, false);
+    STRONG_UNLOCK(mappings_lock);
+    free(addr);
+    free(map);
+    return 0;
   }
+  size_t drop = live_bytes(map, (uintptr_t)addr, rounded);
+  if (map->live > drop) {
+    memset(map->removed + page_index(map, (uintptr_t)addr), true,
+           rounded / PAGESIZE);
+    map->live -= drop;
+    STRONG_UNLOCK(mappings_lock);
+    return 0;
+  }
+  // Leave the last pages live until the host has dropped this reference.
+  map->copy->busy = true;
+  __waffle_mman_pending++;
+  STRONG_UNLOCK(mappings_lock);
+  bool released = false;
+  int error = ENOTSUP;
+#ifdef __wasip1__
+  error = finish_shared(map, __WAFFLE_UNMAP, &released);
+#endif
+  STRONG_LOCK(mappings_lock);
+  if (error)
+    map->copy->busy = false;
+  else
+    retire_locked(map, released);
+  STRONG_UNLOCK(mappings_lock);
+  if (released)
+    release_allocation(map->copy);
+  if (!error)
+    free(map);
+  complete_change();
+  return status(error);
+}
 
 #ifdef __wasip1__
-  if (map->is_shared) {
-    int error = __waffle_mmap_shared_detach_hook(map->shared_mapping_id);
-    if (error) {
-      // The host may still reference this extent. Let the caller retry.
-      register_map(map);
-      errno = error;
-      return -1;
-    }
+static int resize_private(struct map *old, size_t length, bool may_move,
+                          void **result) {
+  if (length <= old->rounded_len) {
+    old->rounded_len = old->live = length;
+    *result = old->addr;
+    return 0;
   }
-#endif
-  free(addr);
-  free(map);
+  if (!may_move)
+    return ENOMEM;
+  // A private file snapshot has no handle from which to read new pages.
+  if (!(old->flags & MAP_ANON))
+    return ENOTSUP;
+  int error = posix_memalign(result, PAGESIZE, length);
+  if (error)
+    return error;
+  memcpy(*result, old->addr, old->rounded_len);
+  memset((char *)*result + old->rounded_len, 0, length - old->rounded_len);
+  free(old->addr);
+  old->addr = *result;
+  old->rounded_len = old->live = length;
   return 0;
 }
 
+void *mremap(void *addr, size_t old_len, size_t new_len, int flags, ...) {
+  size_t before = page_round(old_len);
+  if (!addr || ((uintptr_t)addr & (PAGESIZE - 1)) || !before || !new_len ||
+      (flags & ~MREMAP_MAYMOVE))
+    return map_error(EINVAL);
+  size_t after = page_round(new_len);
+  if (!after)
+    return map_error(ENOMEM);
+
+  STRONG_LOCK(mappings_lock);
+  struct map *old = request_locked(addr, before, false);
+  if (!old || (old->copy && occupied(old->copy))) {
+    STRONG_UNLOCK(mappings_lock);
+    return map_error(EFAULT);
+  }
+  __waffle_mman_pending++;
+  bool move = flags & MREMAP_MAYMOVE;
+  if (!old->copy) {
+    retire_locked(old, false);
+    STRONG_UNLOCK(mappings_lock);
+    int error = resize_private(old, after, move, &addr);
+    STRONG_LOCK(mappings_lock);
+    register_locked(old);
+    __waffle_mman_pending--;
+    STRONG_UNLOCK(mappings_lock);
+    return error ? map_error(error) : addr;
+  }
+  old->copy->busy = true;
+  struct change c = {.op = __WAFFLE_REMAP,
+                     .fd = -1,
+                     .old = old,
+                     .length = after,
+                     .prot = old->copy->prot,
+                     .may_move = move};
+  STRONG_UNLOCK(mappings_lock);
+
+  struct map *map = new_request(after, old->flags);
+  int error = map ? map_or_remap(map, &c, &addr) : ENOMEM;
+  if (error) {
+    STRONG_LOCK(mappings_lock);
+    old->copy->busy = false;
+    STRONG_UNLOCK(mappings_lock);
+    free(map);
+  } else {
+    free(old);
+  }
+  complete_change();
+  return error ? map_error(error) : addr;
+}
+#endif
+
 static struct map *find_map_at_locked(uintptr_t addr) {
   for (struct map *m = mappings; m; m = m->next) {
-    uintptr_t start = (uintptr_t)m->addr;
-    if (addr >= start && addr - start < m->rounded_len)
+    if (!contains(m, addr, 1))
+      continue;
+    if (m->live == m->rounded_len || !m->removed[page_index(m, addr)])
       return m;
   }
   return NULL;
 }
 
-static int check_mapped_range_locked(uintptr_t begin, size_t length,
-                                     int (*check)(const struct map *, int),
-                                     int arg) {
-  size_t remaining = length;
-  uintptr_t cur = begin;
-  while (remaining > 0) {
+static size_t available(const struct map *map, uintptr_t addr) {
+  if (map->live != map->rounded_len)
+    return PAGESIZE - (addr & (PAGESIZE - 1));
+  return map->rounded_len - (addr - (uintptr_t)map->addr);
+}
+
+// Claim a representative for each distinct copy. No allocation, host call
+// or wait for another mapping operation while traversing the list.
+static int claim_copy(struct map **batch, struct map *map) {
+  if (!map->copy)
+    return 0;
+  for (struct map *m = *batch; m; m = m->batch_next)
+    if (m->copy == map->copy)
+      return 0;
+  if (occupied(map->copy))
+    return EBUSY;
+  map->copy->busy = true;
+  map->batch_next = *batch;
+  *batch = map;
+  return 0;
+}
+
+static int check_mapped_range_locked(uintptr_t cur, size_t remaining,
+                                     struct map **batch, int advice) {
+  while (remaining) {
     struct map *m = find_map_at_locked(cur);
     if (!m)
       return ENOMEM;
-    int error = check ? check(m, arg) : 0;
+    if (advice == MADV_DONTNEED && !(m->flags & MAP_ANON))
+      return ENOTSUP;
+    int error = batch ? claim_copy(batch, m) : 0;
     if (error)
       return error;
-    size_t avail = m->rounded_len - (cur - (uintptr_t)m->addr);
+    size_t avail = available(m, cur);
     size_t step = avail < remaining ? avail : remaining;
     cur += step;
     remaining -= step;
   }
   return 0;
+}
+
+static bool touches_shared_locked(uintptr_t begin, uintptr_t end) {
+  for (struct allocation *a = allocations; a; a = a->next) {
+    uintptr_t base = (uintptr_t)a->base;
+    if (base < end && (begin < base || begin - base < a->bytes))
+      return true;
+  }
+  return false;
+}
+
+// Validate the whole span before the first operation. Protection applies
+// to all aliases of a copy. A sync of several copies flushes each once.
+static int shared_range(uintptr_t begin, size_t length, int prot) {
+  struct map *batch = NULL;
+  STRONG_LOCK(mappings_lock);
+  // Keep accepting permission hints on plain linear memory.
+  if (prot && !touches_shared_locked(begin, begin + length)) {
+    STRONG_UNLOCK(mappings_lock);
+    return 0;
+  }
+  int error = check_mapped_range_locked(begin, length, &batch, MADV_NORMAL);
+  if (!batch) {
+    STRONG_UNLOCK(mappings_lock);
+    return error;
+  }
+  __waffle_mman_pending++;
+  STRONG_UNLOCK(mappings_lock);
+
+#ifdef __wasip1__
+  for (struct map *m = batch; m && !error; m = m->batch_next)
+    error =
+        prot ? protect_shared(m, prot) : finish_shared(m, __WAFFLE_SYNC, NULL);
+#endif
+  STRONG_LOCK(mappings_lock);
+  while (batch) {
+    struct map *next = batch->batch_next;
+    batch->copy->busy = false;
+    batch->batch_next = NULL;
+    batch = next;
+  }
+  __waffle_mman_pending--;
+  STRONG_UNLOCK(mappings_lock);
+  return error;
 }
 
 static void zero_private_anon_locked(uintptr_t begin, size_t length) {
@@ -223,29 +474,13 @@ static void zero_private_anon_locked(uintptr_t begin, size_t length) {
     struct map *m = find_map_at_locked(cur);
     if (!m)
       return;
-    size_t avail = m->rounded_len - (cur - (uintptr_t)m->addr);
+    size_t avail = available(m, cur);
     size_t step = avail < remaining ? avail : remaining;
     if ((m->flags & MAP_ANON) && (m->flags & MAP_TYPE) == MAP_PRIVATE)
       memset((void *)cur, 0, step);
     cur += step;
     remaining -= step;
   }
-}
-
-static int check_msync_map(const struct map *m, int flags) {
-  if ((m->flags & MAP_ANON) || (m->flags & MAP_TYPE) != MAP_SHARED)
-    return 0;
-  if (m->is_shared || (flags & MS_INVALIDATE) != 0)
-    return ENOTSUP;
-  return 0;
-}
-
-static int check_madvise_map(const struct map *m, int advice) {
-  if (advice != MADV_DONTNEED)
-    return 0;
-  if (!(m->flags & MAP_ANON))
-    return ENOTSUP;
-  return 0;
 }
 
 static bool valid_madvise_hint(int advice) {
@@ -287,67 +522,35 @@ static int validate_aligned_span(const void *addr, size_t length,
 
 int mprotect(void *addr, size_t length, int prot) {
   uintptr_t begin = (uintptr_t)addr;
-  if ((begin & (PAGESIZE - 1)) != 0) {
-    errno = EINVAL;
-    return -1;
-  }
-
-  // Wasm cannot enforce page permissions. Accept read-only hints too.
-  if (prot != PROT_READ && prot != (PROT_READ | PROT_WRITE)) {
-    errno = ENOTSUP;
-    return -1;
-  }
-
-  if (length == 0)
+  if (begin & (PAGESIZE - 1))
+    return status(EINVAL);
+  if (!prot || (prot & ~(PROT_READ | PROT_WRITE)))
+    return status(ENOTSUP);
+  if (!length)
     return 0;
-
-  size_t end;
-  if (!addr || __builtin_add_overflow(begin, length, &end)) {
-    errno = ENOMEM;
-    return -1;
-  }
-
+  size_t rounded;
+  int error = validate_aligned_span(addr, length, &rounded);
+  if (error)
+    return status(error);
   uint64_t memory_size = (uint64_t)__builtin_wasm_memory_size(0) * PAGESIZE;
-  if ((uint64_t)end > memory_size) {
-    errno = ENOMEM;
-    return -1;
-  }
-
-  return 0;
+  if (begin + rounded > memory_size)
+    return status(ENOMEM);
+  return status(shared_range(begin, rounded, prot));
 }
 
 int msync(void *addr, size_t length, int flags) {
   __waffle_cancel_test_entry();
   const int valid_flags = MS_ASYNC | MS_SYNC | MS_INVALIDATE;
-  if ((flags & ~valid_flags) != 0 ||
-      ((flags & MS_ASYNC) != 0 && (flags & MS_SYNC) != 0)) {
-    errno = EINVAL;
-    return -1;
-  }
-
-  uintptr_t begin = (uintptr_t)addr;
-  if ((begin & (PAGESIZE - 1)) != 0) {
-    errno = EINVAL;
-    return -1;
-  }
-  if (length == 0)
+  if ((flags & ~valid_flags) || ((flags & MS_ASYNC) && (flags & MS_SYNC)) ||
+      ((uintptr_t)addr & (PAGESIZE - 1)))
+    return status(EINVAL);
+  if (!length)
     return 0;
-
-  size_t rounded_len;
-  int error = validate_aligned_span(addr, length, &rounded_len);
-  if (error) {
-    errno = error;
-    return -1;
-  }
-
-  STRONG_LOCK(mappings_lock);
-  error = check_mapped_range_locked(begin, rounded_len, check_msync_map, flags);
-  STRONG_UNLOCK(mappings_lock);
-  if (error) {
-    errno = error;
-    return -1;
-  }
-  return 0;
+  size_t rounded;
+  int error = validate_aligned_span(addr, length, &rounded);
+  if (error)
+    return status(error);
+  return status(shared_range((uintptr_t)addr, rounded, PROT_NONE));
 }
 
 int madvise(void *addr, size_t length, int advice) {
@@ -367,8 +570,7 @@ int madvise(void *addr, size_t length, int advice) {
   }
 
   STRONG_LOCK(mappings_lock);
-  error =
-      check_mapped_range_locked(begin, rounded_len, check_madvise_map, advice);
+  error = check_mapped_range_locked(begin, rounded_len, NULL, advice);
   if (!error && advice == MADV_DONTNEED)
     zero_private_anon_locked(begin, rounded_len);
   STRONG_UNLOCK(mappings_lock);
@@ -391,7 +593,7 @@ int posix_madvise(void *addr, size_t length, int advice) {
     return ENOMEM;
 
   STRONG_LOCK(mappings_lock);
-  int error = check_mapped_range_locked(begin, length, NULL, 0);
+  int error = check_mapped_range_locked(begin, length, NULL, MADV_NORMAL);
   STRONG_UNLOCK(mappings_lock);
   return error;
 }

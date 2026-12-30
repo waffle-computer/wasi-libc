@@ -68,6 +68,7 @@ extern WAFFLE_WEAK_HIDDEN volatile int __waffle_tz_lock;
 extern __attribute__((__weak__)) volatile int __wasilibc_cwd_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_preopens_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_mman_lock;
+extern WAFFLE_WEAK_HIDDEN unsigned __waffle_mman_pending;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_sem_lock;
 
 extern WAFFLE_WEAK_HIDDEN void __waffle_signal_atfork(int who);
@@ -239,7 +240,11 @@ pid_t fork(void) {
   pthread_t self = __pthread_self();
   int32_t rc = acquire_internal_locks(self);
   if (rc == 0) {
-    rc = __waffle_rp_fork_reserve();
+    // The list lock prevents new claims. A peer already outside it can
+    // have changed the kernel's rows without publishing its new pointers.
+    rc = &__waffle_mman_pending && __waffle_mman_pending
+             ? -EAGAIN
+             : __waffle_rp_fork_reserve();
     if (rc >= 0) {
       if (__wafflify_suspend((int32_t)(uintptr_t)__waffle_fork_arena,
                              (int32_t)sizeof __waffle_fork_arena) != WAFFLIFY_RESUMED)

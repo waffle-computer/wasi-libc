@@ -129,17 +129,20 @@ __WAFFLE_NOCANCEL int __open_nocancel(const char *path, int oflag, mode_t mode);
 __WAFFLE_NOCANCEL ssize_t __read_nocancel(int fd, void *buf, size_t nbyte);
 __WAFFLE_NOCANCEL ssize_t __readv_nocancel(int fd, const struct iovec *iov,
                                            int iovcnt);
-// The caller has checked that `offset` is not negative. libc.so exports it for
-// mmap, which is in libwasi-emulated-mman.so.
-#ifdef __PIC__
-__attribute__((__visibility__("default")))
-#else
-__WAFFLE_NOCANCEL
-#endif
-ssize_t __pread_nocancel(int fd, void *buf, size_t nbyte, off_t offset);
 __WAFFLE_NOCANCEL ssize_t __writev_nocancel(int fd, const struct iovec *iov,
                                             int iovcnt);
-__WAFFLE_NOCANCEL int __close_nocancel(int fd);
+// mmap in libwasi-emulated-mman.so reads private snapshots and closes its
+// anonymous file without introducing a cancellation point. Export both from
+// libc.so. The caller of __pread_nocancel has ruled out negative offsets.
+#ifdef __PIC__
+#define __WAFFLE_MMAN_CALL __attribute__((__visibility__("default")))
+#else
+#define __WAFFLE_MMAN_CALL __WAFFLE_NOCANCEL
+#endif
+__WAFFLE_MMAN_CALL ssize_t __pread_nocancel(int fd, void *buf, size_t nbyte,
+                                            off_t offset);
+__WAFFLE_MMAN_CALL int __close_nocancel(int fd);
+#undef __WAFFLE_MMAN_CALL
 // pclose's wait. waffle-process.o defines it, so libc.a reaches it weakly.
 __WAFFLE_NOCANCEL pid_t __waitpid_nocancel(pid_t pid, int *status,
                                            int options);

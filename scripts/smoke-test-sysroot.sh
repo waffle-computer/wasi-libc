@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Smoke-compile and import-isolation proofs for a built Waffle sysroot.
-# Usage: smoke-test-sysroot.sh SYSROOT_DIR [wasm32-wasip1|wasm32-wasip1-threads]
+# Usage: smoke-test-sysroot.sh SYSROOT_DIR [wasm32-wasip1|wasm32-wasip1-threads] [--shared-memory]
 
 readonly sysroot=${1:?Usage: smoke-test-sysroot.sh SYSROOT_DIR [TARGET]}
 readonly target=${2:-wasm32-wasip1}
@@ -173,6 +173,15 @@ refuse_import() { # PATTERN WASM MESSAGE
 }
 
 readonly repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ ${3:-} == --shared-memory ]]; then
+  : "${WASMTIME:?set WASMTIME to run the shared memory guests}"
+  if [[ "$target" == *-threads ]]; then
+    : "${WASMTIME_THREADS:?set WASMTIME_THREADS to run the mapping race}"
+  fi
+  source "$repo_root/scripts/shared-memory.sh"
+  exit 0
+fi
 
 # grep -q exits at its first match. A command still writing to it then dies of SIGPIPE, and
 # pipefail turns that match into a miss. Give grep -q a here-string or a file instead.
