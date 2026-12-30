@@ -4,7 +4,7 @@
 #if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle keeps rlimits
 #include <sys/resource.h>
 #endif
-#ifdef __wasilibc_unmodified_upstream // WASI has no realtime signals
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle has realtime signals
 #include <signal.h>
 #endif
 #include <sys/sysinfo.h>
@@ -41,7 +41,8 @@ long sysconf(int name)
 {
 	static const short values[] = {
 		[_SC_ARG_MAX] = JT_ARG_MAX,
-#ifdef __wasilibc_unmodified_upstream // WASI has no processes
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
+		// Waffle: RLIMIT_NPROC through waffle-process.o, -1 without it.
 		[_SC_CHILD_MAX] = RLIM(NPROC),
 #else
 		// Not supported on wasi.
@@ -85,7 +86,7 @@ long sysconf(int name)
 #endif
 		[_SC_VERSION] = VER,
 		[_SC_PAGE_SIZE] = JT_PAGE_SIZE,
-#ifdef __wasilibc_unmodified_upstream // WASI has no realtime signals
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 		[_SC_RTSIG_MAX] = _NSIG - 1 - 31 - 3,
 #else
 		// Not supported on wasi.
@@ -135,7 +136,11 @@ long sysconf(int name)
 		[_SC_THREAD_STACK_MIN] = PTHREAD_STACK_MIN,
 #else
 		[_SC_THREAD_DESTRUCTOR_ITERATIONS] = -1,
+#ifdef __wasip1__ // pthread_key_create works without threads too
+		[_SC_THREAD_KEYS_MAX] = PTHREAD_KEYS_MAX,
+#else
 		[_SC_THREAD_KEYS_MAX] = -1,
+#endif
 		[_SC_THREAD_STACK_MIN] = -1,
 #endif
 		[_SC_THREAD_THREADS_MAX] = -1,

@@ -5,7 +5,7 @@
 #   runtime_fs.sysinfo;
 # - a program may have its own sysinfo and still use sysconf.
 check_sysconf() {
-  local src="$repo_root/scripts/sysconf.c" process="$libdir/waffle-process.o" count
+  local src="$repo_root/scripts/sysconf.c" process="$libdir/waffle-process.o" count info
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
             -Wl,--fatal-warnings -Wl,--max-memory=268435456 -I "$work/sysconf")
   mkdir "$work/sysconf"
@@ -20,9 +20,8 @@ check_sysconf() {
   refuse_import '^IMPORT=runtime_' "$work/sysconf-stock.wasm" \
     "libc.a alone imported a Waffle function for sysconf"
   "${cc[@]}" "$src" "$process" -o "$work/sysconf-profile.wasm"
-  grep -Fxq 'IMPORT=runtime_fs.sysinfo:(i32,i32)->(i32)' \
-    <<< "$(inspect_wasm "$work/sysconf-profile.wasm")"
 
+  # Nothing but sysconf asks for the import here.
   "${cc[@]}" -x c - -x none "$process" -o "$work/sysconf-own.wasm" <<'C'
 #include <unistd.h>
 void sysinfo(void) {}
@@ -31,6 +30,12 @@ int main(void) {
   return sysconf(_SC_PHYS_PAGES) == 0;
 }
 C
+  info=$(inspect_wasm "$work/sysconf-own.wasm")
+  if ! grep -Fxq 'IMPORT=runtime_fs.sysinfo:(i32,i32)->(i32)' <<< "$info"; then
+    echo "FAIL: sysconf with waffle-process.o must import runtime_fs.sysinfo" >&2
+    grep '^IMPORT=' <<< "$info" >&2
+    exit 1
+  fi
 
   if [[ -z ${WASMTIME:-} ]]; then return; fi
   "${cc[@]}" -DFAKE_SYSINFO -I "$repo_root/libc-bottom-half/headers/private" "$src" \
