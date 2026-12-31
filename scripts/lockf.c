@@ -9,19 +9,21 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #define FILE_NAME "lockf.data"
 enum { READ_LOCK = F_RDLCK, WRITE_LOCK = F_WRLCK, NO_LOCK = F_UNLCK };
-enum job { SET, GET, LOCK_AT, LOCK_AFTER_PAUSE, UNLOCK_AFTER_PAUSE };
-enum { PAUSE_MS = 200 };
+enum job { SET, GET, LOCK_AFTER_PAUSE, UNLOCK_AFTER_PAUSE };
+enum { PAUSE_MS = 200, ALARM_MS = 50 };
 
 struct order {
   enum job job;
@@ -76,7 +78,8 @@ int32_t __wrap___waffle_rf_fd_lock(uint32_t fd, uint32_t cmd, uint32_t type, uin
   int byte = start;
   while (byte < end && !blocks(!now, byte, type)) byte++;
   if (cmd) {
-    if (byte < end && type != NO_LOCK) return EAGAIN;
+    // Nobody unlocks here, so a call that waits gets the signal.
+    if (byte < end && type != NO_LOCK) return cmd == F_SETLKW - F_GETLK ? EINTR : EAGAIN;
     memset(held[now] + start, type == NO_LOCK ? 0 : type + 1, end - start);
     return 0;
   }
@@ -105,11 +108,22 @@ static struct answer other(struct order order) {
   return answer;
 }
 static void start_other(char *self) { (void)self; }
+static void alarms(int are_on) { (void)are_on; }
 static void kernel_part(int fd) { (void)fd; }
 #else
 static void pause_for(int ms) {
   struct timespec time = {0, ms * 1000000L};
   nanosleep(&time, NULL);
+}
+
+static void on_alarm(int signal) { (void)signal; }
+
+// They repeat: the first one can come before the call that should end by it.
+static void alarms(int are_on) {
+  struct sigaction action = {.sa_handler = on_alarm};
+  sigaction(SIGALRM, &action, NULL);
+  struct timeval every = {0, are_on ? ALARM_MS * 1000 : 0};
+  must(!setitimer(ITIMER_REAL, &(struct itimerval){every, every}, NULL), "setitimer");
 }
 
 static int orders, answers;
@@ -123,16 +137,18 @@ static int be_other(void) {
     struct answer answer = {0};
     if (order.job == SET) answer = record_lock(fd, F_SETLK, order);
     if (order.job == GET) answer = record_lock(fd, F_GETLK, order);
-    if (order.job >= LOCK_AT) {
-      must(lseek(fd, order.start, SEEK_SET) == order.start, "lseek");
+    if (order.job >= LOCK_AFTER_PAUSE) {
       // The answer goes first: the caller goes on while this one waits.
-      if (order.job != LOCK_AT) must(write(STDOUT_FILENO, &answer, sizeof answer) > 0, "write");
-      if (order.job != LOCK_AT) pause_for(PAUSE_MS);
-      int op = order.job == UNLOCK_AFTER_PAUSE ? F_ULOCK : F_LOCK;
-      answer.error = lockf(fd, op, order.length) ? errno : 0;
-      if (order.job == UNLOCK_AFTER_PAUSE) continue;
+      must(write(STDOUT_FILENO, &answer, sizeof answer) == sizeof answer, "write");
+      pause_for(PAUSE_MS);
+      must(lseek(fd, order.start, SEEK_SET) == order.start, "lseek");
     }
+    if (order.job == LOCK_AFTER_PAUSE) answer.error = lockf(fd, F_LOCK, order.length) ? errno : 0;
+    // The caller waits for a lock of this one then.
+    if (answer.error == EDEADLK) must(!lockf(fd, F_ULOCK, 0), "unlock after EDEADLK");
     must(write(STDOUT_FILENO, &answer, sizeof answer) == sizeof answer, "write");
+    // After the answer, so that whoever gets the lock can read it already.
+    if (order.job == UNLOCK_AFTER_PAUSE) must(!lockf(fd, F_ULOCK, order.length), "unlock");
   }
   return 0;
 }
@@ -173,6 +189,7 @@ static const char *result(int error) {
   if (error == EAGAIN) return "EAGAIN";
   if (error == EBADF) return "EBADF";
   if (error == EDEADLK) return "EDEADLK";
+  if (error == EINTR) return "EINTR";
   if (error == EINVAL) return "EINVAL";
   return strerror(error);
 }
@@ -182,6 +199,14 @@ static void try_at(int fd, const char *what, int op, off_t position, off_t lengt
   errno = 0;
   int code = lockf(fd, op, length);
   printf("%s: %d %s\n", what, code, result(errno));
+}
+
+static void wait_until_alarm(int fd, const char *what, off_t position, off_t length) {
+  must(lseek(fd, position, SEEK_SET) == position, "lseek");
+  alarms(1);
+  int code = lockf(fd, F_LOCK, length), error = errno;
+  alarms(0);
+  printf("%s: %d %s\n", what, code, result(code ? error : 0));
 }
 
 static void others(const char *what, int type, long long start, long long length) {
@@ -211,6 +236,7 @@ static void library_part(int fd) {
   try_at(fd, "test backwards", F_TEST, 21, -2);
   try_at(fd, "test backwards from its end", F_TEST, 20, -1);
   try_at(fd, "try its bytes", F_TLOCK, 12, 2);
+  wait_until_alarm(fd, "wait for its bytes until a signal comes", 12, 2);
   try_at(fd, "unlock its bytes", F_ULOCK, 12, 2);
   try_at(fd, "test them again", F_TEST, 12, 2);
   others("read lock on 10 to 19", READ_LOCK, 10, 10);
@@ -253,33 +279,49 @@ static void library_part(int fd) {
 }
 
 #ifndef FAKE_KERNEL
-static long long milliseconds(void) {
-  struct timespec time;
-  clock_gettime(CLOCK_MONOTONIC, &time);
-  return time.tv_sec * 1000LL + time.tv_nsec / 1000000;
+static int answer_is_there(int ms) {
+  struct pollfd more = {.fd = answers, .events = POLLIN};
+  return poll(&more, 1, ms) == 1;
+}
+
+// This process holds 0 to 4 and the other one 10, and each waits for what the other has. Whoever
+// waits second gets the error and unlocks its own, and that lets the other one go on.
+static void wait_for_each_other(int fd, const char *first, int pause) {
+  must(!lseek(fd, 0, SEEK_SET) && !lockf(fd, F_LOCK, 5), "lock 0 to 4");
+  must(!other((struct order){SET, WRITE_LOCK, 10, 1}).error, "the other's lock on 10");
+  other((struct order){LOCK_AFTER_PAUSE, 0, 0, 5});
+  if (pause) pause_for(pause);
+  must(lseek(fd, 10, SEEK_SET) == 10, "lseek");
+  int mine = lockf(fd, F_LOCK, 1) ? errno : 0;
+  must(!lseek(fd, 0, SEEK_SET), "lseek");
+  if (mine == EDEADLK) must(!lockf(fd, F_ULOCK, 0), "unlock after EDEADLK");
+  int its = next_answer().error;
+  int one_error = mine == EDEADLK ? !its : !mine && its == EDEADLK;
+  int one_lock = mine ? lockf(fd, F_TEST, 5) == -1
+                      : other((struct order){GET, WRITE_LOCK, 10, 1}).type == WRITE_LOCK;
+  printf("wait for each other, %s: ", first);
+  if (one_error && one_lock) puts("one EDEADLK, one lock");
+  else printf("here %s, there %s, %s\n", result(mine), result(its), one_lock ? "a lock" : "no lock");
+  must(!lockf(fd, F_ULOCK, 0), "unlock");
+  must(!other((struct order){SET, NO_LOCK, 0, 0}).error, "the other's unlock");
 }
 
 static void kernel_part(int fd) {
   try_at(fd, "lock 0 to 4", F_LOCK, 0, 5);
   other((struct order){LOCK_AFTER_PAUSE, 0, 0, 5});
-  struct pollfd more = {.fd = answers, .events = POLLIN};
-  printf("the other waits: %s\n", poll(&more, 1, 2 * PAUSE_MS) ? "no" : "yes");
+  printf("the other waits: %s\n", answer_is_there(2 * PAUSE_MS) ? "no" : "yes");
   try_at(fd, "unlock 0 to 4", F_ULOCK, 0, 5);
   printf("the other wakes up: %s\n", result(next_answer().error));
   try_at(fd, "its bytes", F_TEST, 0, 5);
 
   other((struct order){UNLOCK_AFTER_PAUSE, 0, 0, 5});
-  long long begin = milliseconds();
   try_at(fd, "wait for 0 to 4", F_LOCK, 0, 5);
-  printf("waited: %s\n", milliseconds() - begin >= PAUSE_MS / 2 ? "yes" : "no");
-
-  others("write lock on 10", WRITE_LOCK, 10, 1);
-  other((struct order){LOCK_AFTER_PAUSE, 0, 0, 5});
-  pause_for(2 * PAUSE_MS);
-  try_at(fd, "wait for each other", F_LOCK, 10, 1);
+  printf("after the other unlocked: %s\n", answer_is_there(0) ? "yes" : "no");
+  next_answer();
   try_at(fd, "unlock 0 to 4", F_ULOCK, 0, 5);
-  printf("the other wakes up: %s\n", result(next_answer().error));
-  others("unlock", NO_LOCK, 0, 0);
+
+  wait_for_each_other(fd, "the other first", 2 * PAUSE_MS);
+  wait_for_each_other(fd, "this one first", 0);
 
   try_at(fd, "lock everything", F_TLOCK, 0, 0);
   int second = dup(fd);
