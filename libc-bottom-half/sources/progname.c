@@ -7,28 +7,26 @@ char *__progname = no_name, *__progname_full = no_name;
 weak_alias(__progname, program_invocation_short_name);
 weak_alias(__progname_full, program_invocation_name);
 
-// Loaded once if it can be, so that a change to argv[0] changes the name too, as on Linux.
-char **__wasilibc_command_argv(void) {
+// Loaded once, so that a change to argv[0] changes the name too, as on Linux. After a failure `main`
+// tries again: a program's own malloc may work only after its constructors.
+__attribute__((noinline)) char **__wasilibc_command_argv(void) {
   static char **argv;
-  if (!argv)
-    argv = __wasilibc_load_argv();
+  if (argv)
+    return argv;
+  argv = __wasilibc_load_argv();
+  if (!argv || !argv[0])
+    return argv;
+  __progname = __progname_full = argv[0];
+  for (char *p = argv[0]; *p; ++p)
+    if (*p == '/')
+      __progname = p + 1;
   return argv;
 }
 
 // crt1-reactor.o has an empty one, which keeps the arguments out of a reactor.
 weak void __wasilibc_init_progname(void) {
-  char **argv = __wasilibc_command_argv();
-  if (!argv) {
+  if (!__wasilibc_command_argv())
     errno = 0; // A program starts with 0, also after a failed malloc.
-    return;
-  }
-  char *name = argv[0];
-  if (!name)
-    return;
-  __progname = __progname_full = name;
-  for (char *p = name; *p; ++p)
-    if (*p == '/')
-      __progname = p + 1;
 }
 
 // Only a program that uses one of the names links this file. It runs before the environment (50)
