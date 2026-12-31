@@ -93,9 +93,10 @@ static bool add_access_rights(int oflag, __wasi_rights_t *max) {
   }
 }
 
-// Creation uses 0666, as in __wasilibc_open_nomode.
+// Creation uses 0666, as in __wasilibc_open_nomode. Other opens have no mode.
 int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int oflag) {
-  return __waffle_nocwd_openat_mode(fd, path, oflag, 0666);
+  mode_t mode = (oflag & O_CREAT) != 0 ? 0666 : 0;
+  return __waffle_nocwd_openat_mode(fd, path, oflag, mode);
 }
 
 // __wasi_path_open as an open's block: a FIFO open waits for its peer, and

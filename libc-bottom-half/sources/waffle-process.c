@@ -431,6 +431,10 @@ _Static_assert(sizeof(struct waffle_waitid_usage) == 32 &&
 #define WAIT_NO_EFFECT (__WALL | __WNOTHREAD)
 #endif
 
+// What the kernel may see from waitid's caller. WAFFLE_WUSAGE isn't here: its
+// result is longer than the one waitid has room for.
+#define WAITID_OPTIONS (WEXITED | WSTOPPED | WCONTINUED | WNOHANG | WNOWAIT)
+
 static int decode_waitid_target(idtype_t idtype, id_t id, int32_t *raw_id) {
   switch (idtype) {
   case P_ALL:
@@ -454,6 +458,8 @@ static int decode_waitid_target(idtype_t idtype, id_t id, int32_t *raw_id) {
 static int waitid_point(idtype_t idtype, id_t id, siginfo_t *infop,
                         int options) {
   options &= ~WAIT_NO_EFFECT;
+  if ((options & ~WAITID_OPTIONS) != 0)
+    return fail(-EINVAL);
   int32_t raw_id = 0;
   int target_err = decode_waitid_target(idtype, id, &raw_id);
   if (target_err < 0)
