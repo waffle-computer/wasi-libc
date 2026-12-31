@@ -38,6 +38,11 @@ if (NOT (WEB STREQUAL "p2"))
   list(REMOVE_ITEM globbed_headers headers/public/wasi/__generated_webp2.h)
 endif()
 
+# Waffle: fork() as a call, for programs with threads.
+if (NOT (TARGET_TRIPLE STREQUAL "wasm32-wasip1-threads"))
+  list(REMOVE_ITEM globbed_headers headers/public/wasi/waffle_fork_call.h)
+endif()
+
 # Waffle: Linux's filesystem magic numbers, which Preview 1's statfs reports.
 if (NOT (WASI STREQUAL "p1"))
   list(REMOVE_ITEM globbed_headers headers/public/linux/magic.h)
@@ -310,6 +315,20 @@ foreach(obj bottom-half-shared bottom-half-static)
     headers/private
   )
 endforeach()
+
+# Waffle: what fork() and __waffle_fork_call share, and the latter. libc.a holds them after all
+# others (libc_last_objects): they define hooks that other members reach weakly, and wasm-ld
+# numbers a hook without a definition where it first sees the name. So a program that uses
+# neither fork keeps its bytes.
+if (TARGET_TRIPLE STREQUAL "wasm32-wasip1-threads")
+  add_library(waffle-fork-call OBJECT EXCLUDE_FROM_ALL
+    sources/waffle-fork-call.c
+    sources/waffle-fork-state.c
+  )
+  target_link_libraries(waffle-fork-call PRIVATE musl-top-half-interface)
+  target_include_directories(waffle-fork-call PRIVATE headers/private)
+  add_dependencies(waffle-fork-call sysroot_inc)
+endif()
 
 
 # =============================================================================

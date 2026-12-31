@@ -1883,6 +1883,7 @@ source "$repo_root/scripts/chdir-ownership.sh"
 source "$repo_root/scripts/profile-routing.sh"
 source "$repo_root/scripts/signal-locks.sh"
 source "$repo_root/scripts/vfork-state.sh"
+source "$repo_root/scripts/fork-call.sh"
 
 # 3. Fork-profile guest: imports runtime_proc.fork_{begin,exit,restore} and uses exnref EH tag.
 cat > "$work/fork.c" <<'EOF'
@@ -1992,9 +1993,9 @@ fi
 
 # 3b. Continuation-profile fork(): waffle-continuation-fork.o defines a real fork() that the
 #     wafflify pass transforms. Checks:
-#     - the object's runtime imports are exactly fork_reserve, fork_resume, the deferral's
-#       signal and the wafflify.suspend intrinsic, and its arena is a 64 KiB, 16-byte-aligned
-#       .bss buffer;
+#     - the object's runtime imports are exactly fork_reserve, fork_resume, the wafflify.suspend
+#       intrinsic and, without threads, the deferral's signal, and its arena is a 64 KiB,
+#       16-byte-aligned .bss buffer;
 #     - a guest using <unistd.h> with -D_WAFFLE_CONTINUATION_FORK links with the object, gets
 #       a function (not a macro) and imports none of the Phase 1 fork calls;
 #     - an autoconf-style probe that declares fork() itself links with the object and fails
@@ -2010,6 +2011,10 @@ expected_continuation_imports="IMPORT=runtime_proc.fork_reserve:()->(i32)
 IMPORT=runtime_proc.fork_resume:()->(i32)
 IMPORT=runtime_proc.signal:(i32,i32)->(i32)
 IMPORT=wafflify.suspend:(i32,i32)->(i32)"
+# With threads, libc.a defers signals for both forks.
+if [[ "$target" == *-threads ]]; then
+  expected_continuation_imports=$(grep -v '\.signal:' <<< "$expected_continuation_imports")
+fi
 if [[ "$continuation_runtime_imports" != "$expected_continuation_imports" ]]; then
   echo "FAIL: waffle-continuation-fork.o runtime imports differ; got:" >&2
   printf '%s\n' "$continuation_runtime_imports" >&2
@@ -2127,7 +2132,8 @@ fork_call_names=()
 fork_functions=(__fork_prepare __fork_unlock __fork_complete __waffle_rp_fork_reserve
   __waffle_rp_fork_resume __waffle_rp_signal __wafflify_suspend)
 if [[ "$target" == *-threads ]]; then
-  fork_functions+=(acquire_internal_locks reset_child_state release_internal_locks)
+  fork_functions=(__waffle_fork_begin __waffle_fork_take_locks __waffle_fork_drop_locks __waffle_fork_end
+    __waffle_rp_fork_reserve __waffle_rp_fork_resume __wafflify_suspend)
 fi
 for name in "${fork_functions[@]}"; do
   idx=$(continuation_func "$name")
@@ -2155,9 +2161,8 @@ expected_fork_calls="__fork_prepare __waffle_rp_fork_reserve __fork_unlock __for
 __waffle_rp_signal:$rp_signal_critical_enter __wafflify_suspend __waffle_rp_fork_resume \
 __fork_unlock __waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
 if [[ "$target" == *-threads ]]; then
-  expected_fork_calls="__fork_prepare __waffle_rp_signal:$rp_signal_critical_enter acquire_internal_locks \
-__waffle_rp_fork_reserve __wafflify_suspend __waffle_rp_fork_resume reset_child_state release_internal_locks \
-__waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
+  expected_fork_calls="__waffle_fork_begin __waffle_fork_take_locks __waffle_fork_end __waffle_rp_fork_reserve \
+__wafflify_suspend __waffle_rp_fork_resume __waffle_fork_drop_locks __waffle_fork_end "
 fi
 if [[ "$fork_calls" != "$expected_fork_calls" ]]; then
   echo "FAIL: fork() calls [${fork_calls}], expected [${expected_fork_calls}]" >&2
