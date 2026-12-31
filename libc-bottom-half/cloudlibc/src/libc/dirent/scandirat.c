@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -41,10 +42,11 @@ int __wasilibc_nocwd_scandirat(int dirfd, const char *dir, struct dirent ***res,
 			if (!tmp) break;
 			names = tmp;
 		}
-                size_t size = sizeof(struct dirent) + strlen(de->d_name) + 1;
-		names[cnt] = malloc(size);
+		// A whole struct for a short name too: the caller may copy it.
+		size_t used = offsetof(struct dirent, d_name) + strlen(de->d_name) + 1;
+		names[cnt] = malloc(used < sizeof *de ? sizeof *de : used);
 		if (!names[cnt]) break;
-		memcpy(names[cnt++], de, size);
+		memcpy(names[cnt++], de, used);
 	}
 
 	closedir(d);
