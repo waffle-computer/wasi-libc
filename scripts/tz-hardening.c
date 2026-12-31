@@ -102,10 +102,10 @@ static void test_v1_v2_v3_valid_and_malformed(void)
 	write_file_bytes(p, bad, n2);
 	expect_utc_fallback(p);
 
-	/* Bad version ('5') */
-	memcpy(bad, buf, n2);
-	bad[4] = '5';
-	write_file_bytes(p, bad, n2);
+	/* Unknown version '5', the same in both headers */
+	s2.version = '5';
+	size_t n5 = build_tzif_bytes(bad, sizeof bad, &s2);
+	write_file_bytes(p, bad, n5);
 	expect_utc_fallback(p);
 
 	/* Truncated v2 section */
