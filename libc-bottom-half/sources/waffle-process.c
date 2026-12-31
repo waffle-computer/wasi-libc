@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <paths.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stddef.h>
@@ -29,6 +30,7 @@
 #include <wasi/waffle_reserved_signals.h>
 #include <wasi/waffle_start.h>
 #include "../../libc-top-half/musl/src/process/fdop.h"
+#include "pthread_impl.h"
 
 #define RUNTIME_PROC(name)                                                     \
   __attribute__((import_module("runtime_proc"), import_name(name)))
@@ -671,26 +673,84 @@ int execve(const char *path, char *const argv[], char *const envp[]) {
   return -1;
 }
 
+#ifndef _REENTRANT
+__attribute__((__weak__)) extern unsigned char __stack_high;
+__attribute__((__weak__)) extern unsigned char __stack_low;
+#endif
+
+// What a list of arguments leaves free, for execve and for a signal handler.
+#define STACK_RESERVE 4096
+
+// How many pointers still fit on the calling thread's stack. A program may run
+// on a stack of its own making, which has no known end, and is trusted then.
+static size_t pointers_that_fit(void) {
+#ifdef _REENTRANT
+  pthread_t self = __pthread_self();
+  uintptr_t high = (uintptr_t)self->stack, low = high - self->stack_size;
+#else
+  uintptr_t high = (uintptr_t)&__stack_high, low = (uintptr_t)&__stack_low;
+#endif
+  uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+  if (here <= low || here > high)
+    return SIZE_MAX;
+  size_t left = here - low;
+  return left > STACK_RESERVE ? (left - STACK_RESERVE) / sizeof(char *) : 0;
+}
+
+// Runs a file that the kernel can't start as a script of the shell, with
+// glibc's arguments: the shell, the file, and what followed the first argument.
+// The list is on the stack, because this may be the child of a fork or a vfork,
+// which can't allocate. A stack here is much smaller than on Linux, so a list
+// that doesn't fit is E2BIG, as one that is too long for the kernel.
+static void exec_script(const char *file, char *const argv[],
+                        char *const envp[]) {
+  size_t count = 0;
+  while (argv && argv[count])
+    count++;
+  size_t rest = count > 1 ? count - 1 : 0;
+  size_t length = rest + 3; // the shell, the file and the end
+  if (length > pointers_that_fit()) {
+    errno = E2BIG;
+    return;
+  }
+  const char *list[length];
+  list[0] = _PATH_BSHELL;
+  list[1] = file;
+  if (rest)
+    memcpy(list + 2, argv + 1, rest * sizeof *list);
+  list[length - 1] = NULL;
+  execve(_PATH_BSHELL, (char *const *)list, envp);
+}
+
+static void exec_file(const char *path, char *const argv[],
+                      char *const envp[]) {
+  execve(path, argv, envp);
+  if (errno == ENOEXEC)
+    exec_script(path, argv, envp);
+}
+
 // Tries one entry of PATH. The name is built on the stack, because the child of
 // a vfork would leave an allocation behind in its parent's memory.
 static void exec_in(const char *dir, size_t dir_len, const char *file,
-                    char *const argv[]) {
+                    char *const argv[], char *const envp[]) {
   size_t file_len = strlen(file);
   char path[dir_len + file_len + 2];
   memcpy(path, dir, dir_len);
   if (dir_len > 0 && dir[dir_len - 1] != '/')
     path[dir_len++] = '/';
   memcpy(path + dir_len, file, file_len + 1);
-  execve(path, argv, environ);
+  exec_file(path, argv, envp);
 }
 
-int execvp(const char *file, char *const argv[]) {
+int execvpe(const char *file, char *const argv[], char *const envp[]) {
   if (!file || file[0] == '\0') {
     errno = ENOENT;
     return -1;
   }
-  if (strchr(file, '/') != NULL)
-    return execve(file, argv, environ);
+  if (strchr(file, '/') != NULL) {
+    exec_file(file, argv, envp);
+    return -1;
+  }
   if (strlen(file) > NAME_MAX) {
     errno = ENAMETOOLONG;
     return -1;
@@ -704,7 +764,7 @@ int execvp(const char *file, char *const argv[]) {
     size_t dir_len = strcspn(dir, ":");
     // As in musl, an entry that is too long for a path is passed over.
     if (dir_len < PATH_MAX)
-      exec_in(dir, dir_len, file, argv);
+      exec_in(dir, dir_len, file, argv, envp);
     if (errno == EACCES)
       seen_eacces = 1;
     else if (errno != ENOENT && errno != ENOTDIR)
@@ -717,6 +777,10 @@ int execvp(const char *file, char *const argv[]) {
   if (seen_eacces)
     errno = EACCES;
   return -1;
+}
+
+int execvp(const char *file, char *const argv[]) {
+  return execvpe(file, argv, environ);
 }
 
 // musl's exec wrappers, built here beside the execve and execvp they call, so a

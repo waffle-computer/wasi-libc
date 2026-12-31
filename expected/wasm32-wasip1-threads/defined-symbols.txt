@@ -863,6 +863,7 @@ execlp
 execv
 execve
 execvp
+execvpe
 exit
 exp
 exp10
