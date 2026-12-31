@@ -42,11 +42,11 @@ int __wasilibc_nocwd_scandirat(int dirfd, const char *dir, struct dirent ***res,
 			if (!tmp) break;
 			names = tmp;
 		}
-		// A whole struct for a short name too: the caller may copy it.
-		size_t used = offsetof(struct dirent, d_name) + strlen(de->d_name) + 1;
-		names[cnt] = malloc(used < sizeof *de ? sizeof *de : used);
+		// Only as much as the name needs, as in musl and glibc: 256 bytes for each entry add up.
+		size_t size = offsetof(struct dirent, d_name) + strlen(de->d_name) + 1;
+		names[cnt] = malloc(size);
 		if (!names[cnt]) break;
-		memcpy(names[cnt++], de, used);
+		memcpy(names[cnt++], de, size);
 	}
 
 	closedir(d);

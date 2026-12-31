@@ -1,5 +1,5 @@
 # Sourced by smoke-test-sysroot.sh. Checks that
-# - dirent.c gives the same names as on Linux, in records that can be copied as a struct dirent;
+# - dirent.c gives the same names as on Linux, and readdir's records can be copied as a struct dirent;
 # - a host's name that is longer than d_name arrives whole.
 check_dirent() {
   local src="$repo_root/scripts/dirent.c" dir="$work/dirent"

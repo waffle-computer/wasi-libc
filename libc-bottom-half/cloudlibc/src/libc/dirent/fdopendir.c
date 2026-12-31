@@ -48,7 +48,7 @@ DIR *fdopendir(int fd) {
   dirp->buffer_processed = 0;
   dirp->buffer_size = DIRENT_DEFAULT_BUFFER_SIZE;
   dirp->dirent = NULL;
-  dirp->dirent_size = sizeof(struct dirent);
+  dirp->dirent_size = 0;
   return dirp;
 #elif defined(__wasip2__) || defined(__wasip3__)
   defer free(dirp);
@@ -81,7 +81,7 @@ DIR *fdopendir(int fd) {
   dirp->skip = 0;
   dirp->offset = 0;
   dirp->dirent = NULL;
-  dirp->dirent_size = sizeof(struct dirent);
+  dirp->dirent_size = 0;
   DIR *ret = dirp;
   dirp = NULL;
   return ret;

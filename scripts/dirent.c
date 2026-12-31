@@ -1,5 +1,5 @@
-// readdir and scandir give whole records: each can be copied as a struct dirent, and the copy has the
-// whole name. Linux prints the same: cc scripts/dirent.c.
+// readdir and scandir give whole names, and a record of readdir can be copied as a struct dirent. One
+// of scandir is only as long as its name, on Linux too. Linux prints the same: cc scripts/dirent.c.
 //
 // With -DFAKE_HOST a wrapped fd_readdir gives the names, and some are longer than any on Linux.
 #define _GNU_SOURCE
@@ -70,12 +70,16 @@ static void check(const char *who, const struct dirent *entry) {
   make_name(index, name);
   if (strcmp(entry->d_name, name)) return fail(who, "another name", entry->d_name);
   found[index]++;
+}
+
+static void check_copy(const char *who, const struct dirent *entry) {
+  check(who, entry);
 #ifdef __wasi__
-  if (malloc_usable_size((void *)entry) < sizeof *entry) fail(who, "a short record", name);
+  if (malloc_usable_size((void *)entry) < sizeof *entry) fail(who, "a short record", entry->d_name);
 #endif
   struct dirent copy = *entry;
-  if (lengths[index] <= NAME_MAX && strcmp(copy.d_name, name)) {
-    fail(who, "a copy without its name", name);
+  if (strlen(entry->d_name) <= NAME_MAX && strcmp(copy.d_name, entry->d_name)) {
+    fail(who, "a copy without its name", entry->d_name);
   }
 }
 
@@ -105,10 +109,10 @@ int main(void) {
   DIR *dir = opendir(".");
   if (!dir) return perror("opendir"), 1;
   const struct dirent *entry;
-  while ((entry = readdir(dir))) check("readdir", entry);
+  while ((entry = readdir(dir))) check_copy("readdir", entry);
   report("readdir");
   rewinddir(dir);
-  while ((entry = readdir(dir))) check("readdir after rewinddir", entry);
+  while ((entry = readdir(dir))) check_copy("readdir after rewinddir", entry);
   report("readdir after rewinddir");
   closedir(dir);
 
