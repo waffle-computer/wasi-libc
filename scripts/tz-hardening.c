@@ -102,9 +102,9 @@ static void test_v1_v2_v3_valid_and_malformed(void)
 	write_file_bytes(p, bad, n2);
 	expect_utc_fallback(p);
 
-	/* Bad version ('4') */
+	/* Bad version ('5') */
 	memcpy(bad, buf, n2);
-	bad[4] = '4';
+	bad[4] = '5';
 	write_file_bytes(p, bad, n2);
 	expect_utc_fallback(p);
 
@@ -224,8 +224,9 @@ static void test_malformed_posix_tz(void)
 		"EST5EDT,J0,J365",
 		"EST5EDT,J366,J100",
 		"EST5EDT,366,100",
-		"EST5EDT,M3.2.0/-1,M11.1.0",
-		"EST5EDT,M3.2.0/25,M11.1.0",
+		"EST5EDT,M3.2.0/168,M11.1.0",
+		"EST5EDT,M3.2.0/-168,M11.1.0",
+		"EST5EDT,M3.2.0/+-1,M11.1.0",
 		"EST5EDT,M3.2.0,M11.1.0trailing",
 		"EST5,M3.2.0,M11.1.0",
 	};
@@ -650,6 +651,50 @@ static void test_year_boundary_dst_rules(void)
 	expect_roundtrip(1703980800, 2023, 12, 31, 1, 0, 0, 3600, 1, "DST");
 }
 
+/* POSIX allows a sign and up to 167 hours in the rule times of TZ itself. */
+static void test_extended_hours_in_env(void)
+{
+	/* Israel: Friday 02:00 as Thursday + 26h */
+	TZ_CHECK(setenv("TZ", "IST-2IDT,M3.4.4/26,M10.5.0", 1) == 0);
+	tzset();
+	expect_roundtrip(1711670399, 2024, 3, 29, 1, 59, 59, 7200, 0, "IST");
+	expect_roundtrip(1711670400, 2024, 3, 29, 3, 0, 0, 10800, 1, "IDT");
+
+	/* Nuuk: Saturday 23:00 as Sunday - 1h */
+	TZ_CHECK(setenv("TZ", "<-02>2<-01>,M3.5.0/-1,M10.5.0/0", 1) == 0);
+	tzset();
+	expect_roundtrip(1711846799, 2024, 3, 30, 22, 59, 59, -7200, 0, "-02");
+	expect_roundtrip(1711846800, 2024, 3, 31, 0, 0, 0, -3600, 1, "-01");
+
+	TZ_CHECK(setenv("TZ", "EST5EDT,M3.2.0/+2,M11.1.0/+2", 1) == 0);
+	tzset();
+	expect_roundtrip(1710053999, 2024, 3, 10, 1, 59, 59, -18000, 0, "EST");
+	expect_roundtrip(1710054000, 2024, 3, 10, 3, 0, 0, -14400, 1, "EDT");
+
+	/* The largest hours: 2024-03-10 + 167h, 2024-11-03 - 167h */
+	TZ_CHECK(setenv("TZ", "EST5EDT,M3.2.0/167,M11.1.0/-167", 1) == 0);
+	tzset();
+	expect_roundtrip(1710647999, 2024, 3, 16, 22, 59, 59, -18000, 0, "EST");
+	expect_roundtrip(1710648000, 2024, 3, 17, 0, 0, 0, -14400, 1, "EDT");
+	expect_zone_at(1730005199, -14400, 1, "EDT");
+	expect_zone_at(1730005200, -18000, 0, "EST");
+}
+
+/* RFC 9636 version 4 is version 3 with other rules for leap seconds. */
+static void test_v4_file(void)
+{
+	const char *p = "/tmp/v4.tzif";
+	unsigned char buf[4096];
+	struct tz_tt_spec tt = { -7200, 0, "-02" };
+	struct tz_build_spec sp = { '4', 0, NULL, NULL, 1, &tt, "<-02>2<-01>,M3.5.0/-1,M10.5.0/0" };
+	size_t n = build_tzif_bytes(buf, sizeof buf, &sp);
+	write_file_bytes(p, buf, n);
+	TZ_CHECK(setenv("TZ", p, 1) == 0);
+	tzset();
+	expect_zone_at(1711846799, -7200, 0, "-02");
+	expect_zone_at(1711846800, -3600, 1, "-01");
+}
+
 static void test_repeated_hour_and_positive_isdst(void)
 {
 	unsigned char buf[4096];
@@ -944,6 +989,8 @@ int main(int argc, char **argv)
 		test_type0_zero_one_trans_and_rothera();
 		test_legal_dst_and_dispatch();
 		test_year_boundary_dst_rules();
+		test_extended_hours_in_env();
+		test_v4_file();
 		test_repeated_hour_and_positive_isdst();
 		test_host_zoneinfo_if_present();
 		puts("core ok");
