@@ -1,16 +1,17 @@
 # Sourced by smoke-test-sysroot.sh. Checks that
 # - program-name.c has the same names, messages and exit codes as on Linux, for several argv[0];
-# - it has empty names without arguments, and exits with EX_OSERR when the host can't give them;
+# - it has empty names without arguments, and when the host can't give them: then main doesn't run;
 # - a reactor has empty names and does not read the arguments;
-# - only a program that uses a name links the code for it.
+# - only a program that uses a name links the code for it;
+# - a program that doesn't, but has the whole of libc.a, runs also when the arguments can't be read.
 check_program_name() {
   local src="$repo_root/scripts/program-name.c" dir="$work/program-name"
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
             -Wl,--fatal-warnings -Wl,--max-memory=268435456)
-  local native=(cc -O2) memory=() engine=() reactor_engine=()
+  local native=(cc -O2) memory=() engine=() alone_engine=()
   if [[ -n ${WASMTIME:-} ]]; then
     engine=("$WASMTIME" run)
-    reactor_engine=("$WASMTIME" run)
+    alone_engine=("$WASMTIME" run)
   fi
   if [[ $target == *-threads ]]; then
     # The messages come from a second thread here.
@@ -21,7 +22,7 @@ check_program_name() {
     if [[ -n ${WASMTIME_THREADS:-} ]]; then
       engine=("$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y)
     fi
-    if (( ${#reactor_engine[@]} )); then reactor_engine+=(-W threads=y,shared-memory=y); fi
+    if (( ${#alone_engine[@]} )); then alone_engine+=(-W threads=y,shared-memory=y); fi
   fi
   mkdir "$dir"
   check_unused_name
@@ -44,6 +45,50 @@ int main(int argc, char **argv) { return !argv[0]; }
 C
   refuse_import '^FUNC=__wasilibc_init_progname:' "$dir/arguments.wasm" \
     "a program that only reads argv sets the names"
+  check_failed_read
+}
+
+# --whole-archive links the names into every program. A main without arguments then runs even if
+# they can't be read, because the memory is too small or the host fails. One with arguments exits.
+check_failed_read() {
+  local small=(-Wl,--max-memory=262144)
+  local fails=(-Wl,--wrap=__wasi_args_sizes_get)
+  local whole=(-Wl,--whole-archive "$libdir/libc.a" -Wl,--no-whole-archive)
+  cat > "$dir/void.c" <<'C'
+#include <errno.h>
+#include <stdio.h>
+#include <wasi/api.h>
+__wasi_errno_t __wrap___wasi_args_sizes_get(__wasi_size_t *count, __wasi_size_t *bytes) {
+  return __WASI_ERRNO_IO;
+}
+int main(void) { printf("reached main, errno %d\n", errno); }
+C
+  sed 's/main(void)/main(int argc, char **argv)/' "$dir/void.c" > "$dir/argv.c"
+  "${cc[@]}" "$dir/void.c" "${whole[@]}" "${small[@]}" -o "$dir/void-small.wasm"
+  "${cc[@]}" "$dir/void.c" "${whole[@]}" "${fails[@]}" -o "$dir/void-fails.wasm"
+  "${cc[@]}" "$dir/argv.c" "${whole[@]}" "${small[@]}" -o "$dir/argv-small.wasm"
+  "${cc[@]}" "$dir/argv.c" "${whole[@]}" "${fails[@]}" -o "$dir/argv-fails.wasm"
+  "${cc[@]}" "$dir/argv.c" "${small[@]}" -o "$dir/argv-alone-small.wasm"
+  "${cc[@]}" "$dir/argv.c" "${fails[@]}" -o "$dir/argv-alone-fails.wasm"
+  if (( ! ${#alone_engine[@]} )); then return; fi
+  local large
+  large=$(printf '%0100000d' 0)
+  expect_run $'reached main, errno 0\nexit 0' "$dir/void-small.wasm" "$large" "$large" "$large"
+  expect_run $'reached main, errno 0\nexit 0' "$dir/void-fails.wasm"
+  expect_run 'exit 70' "$dir/argv-small.wasm" "$large" "$large" "$large"
+  expect_run 'exit 71' "$dir/argv-fails.wasm"
+  expect_run 'exit 70' "$dir/argv-alone-small.wasm" "$large" "$large" "$large"
+  expect_run 'exit 71' "$dir/argv-alone-fails.wasm"
+}
+
+expect_run() { # TEXT WASM [ARGUMENT...]
+  local want=$1
+  shift
+  record_run "$dir/wasm" "${alone_engine[@]}" -W unknown-imports-trap=y "$@"
+  if ! diff -u <(echo "$want") "$dir/wasm"; then
+    echo "FAIL: $1 when the arguments can't be read" >&2
+    exit 1
+  fi
 }
 
 check_reactor_name() {
@@ -58,8 +103,8 @@ __attribute__((export_name("diagnose"))) void diagnose(void) {
 }
 C
   refuse_import '^IMPORT=wasi_snapshot_preview1\.args_' "$reactor" "a reactor reads the arguments"
-  if (( ! ${#reactor_engine[@]} )); then return; fi
-  timeout 60 "${reactor_engine[@]}" --invoke diagnose "$reactor" > "$dir/out" 2> "$dir/err"
+  if (( ! ${#alone_engine[@]} )); then return; fi
+  timeout 60 "${alone_engine[@]}" --invoke diagnose "$reactor" > "$dir/out" 2> "$dir/err"
   test ! -s "$dir/out"
   diff -u <(echo ': [] []: No such file or directory') "$dir/err"
 }
@@ -89,7 +134,10 @@ one string: 1 1 1 1
 exit 0
 TEXT
   record_run "$dir/wasm" "${engine[@]}" "$dir/failing.wasm"
-  diff -u <(echo 'exit 71') "$dir/wasm"
+  diff -u - "$dir/wasm" <<'TEXT'
+constructor: [] []
+exit 71
+TEXT
 }
 
 # Everything a program writes, and its exit code.

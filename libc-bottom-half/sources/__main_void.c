@@ -40,6 +40,8 @@ int __main_argc_argv(int argc, char *argv[]);
 __attribute__((__weak__, nodebug)) int __main_void(void) {
 #if defined(__wasip1__)
   char **argv = __wasilibc_command_argv();
+  if (!argv)
+    _Exit(__wasilibc_command_argc);
   // Call `__main_argc_argv` with the arguments!
   return __main_argc_argv(__wasilibc_command_argc, argv);
 #elif defined(__wasip2__) || defined(__wasip3__)

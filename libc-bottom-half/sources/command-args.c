@@ -3,30 +3,33 @@
 #include <wasi/api.h>
 #include <wasi/command-args.h>
 
-int __wasilibc_command_argc;
+size_t __wasilibc_command_argc;
 
-// Returns the arguments and sets their number.
+static char **fail(int status) {
+  __wasilibc_command_argc = status;
+  return NULL;
+}
+
 char **__wasilibc_load_argv(void) {
   __wasi_errno_t err;
 
   // Get the sizes of the arrays we'll have to create to copy in the args.
   size_t argv_buf_size;
-  size_t argc;
-  err = __wasi_args_sizes_get(&argc, &argv_buf_size);
+  err = __wasi_args_sizes_get(&__wasilibc_command_argc, &argv_buf_size);
   if (err != __WASI_ERRNO_SUCCESS) {
-    _Exit(EX_OSERR);
+    return fail(EX_OSERR);
   }
 
   // Add 1 for the NULL pointer to mark the end, and check for overflow.
-  size_t num_ptrs = argc + 1;
+  size_t num_ptrs = __wasilibc_command_argc + 1;
   if (num_ptrs == 0) {
-    _Exit(EX_SOFTWARE);
+    return fail(EX_SOFTWARE);
   }
 
   // Allocate memory for storing the argument chars.
   char *argv_buf = malloc(argv_buf_size);
   if (argv_buf == NULL) {
-    _Exit(EX_SOFTWARE);
+    return fail(EX_SOFTWARE);
   }
 
   // Allocate memory for the array of pointers. This uses `calloc` both to
@@ -34,7 +37,7 @@ char **__wasilibc_load_argv(void) {
   char **argv = calloc(num_ptrs, sizeof(char *));
   if (argv == NULL) {
     free(argv_buf);
-    _Exit(EX_SOFTWARE);
+    return fail(EX_SOFTWARE);
   }
 
   // Fill the argument chars, and the argv array with pointers into those chars.
@@ -44,10 +47,9 @@ char **__wasilibc_load_argv(void) {
   if (err != __WASI_ERRNO_SUCCESS) {
     free(argv_buf);
     free(argv);
-    _Exit(EX_OSERR);
+    return fail(EX_OSERR);
   }
 
-  __wasilibc_command_argc = argc;
   return argv;
 }
 
