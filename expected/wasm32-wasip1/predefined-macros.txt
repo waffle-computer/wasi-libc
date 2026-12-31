@@ -4101,6 +4101,7 @@
 #define lgamma(x) __tg_real(lgamma, (x))
 #define llrint(x) __tg_real_nocast(llrint, (x))
 #define llround(x) __tg_real_nocast(llround, (x))
+#define lockf64 lockf
 #define loff_t off_t
 #define log(x) __tg_real_complex(log, (x))
 #define log10(x) __tg_real(log10, (x))

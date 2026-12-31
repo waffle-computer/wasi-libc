@@ -1179,6 +1179,8 @@ llroundl
 localeconv
 localtime
 localtime_r
+lockf
+lockf64
 log
 log10
 log10f
