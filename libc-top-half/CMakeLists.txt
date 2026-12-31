@@ -612,6 +612,9 @@ if (WASI STREQUAL "p1")
 
   list(APPEND top_half_sources musl/src/legacy/getloadavg.c)
 
+  # The messages of <err.h> start with the name that the bottom half's progname.c sets.
+  list(APPEND top_half_sources musl/src/legacy/err.c)
+
   # musl's utmp and utmpx calls: the database has no records and accepts none.
   list(APPEND top_half_sources musl/src/legacy/utmpx.c)
 

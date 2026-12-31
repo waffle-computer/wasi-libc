@@ -2,7 +2,9 @@
 #include <sysexits.h>
 #include <wasi/api.h>
 
-#ifndef __wasip1__
+#ifdef __wasip1__
+#include <wasi/command-args.h>
+#else
 #include <string.h>
 #include <wasi/libc-environ.h>
 #endif
@@ -37,48 +39,9 @@ int __main_argc_argv(int argc, char *argv[]);
 // (e.g. crt0.o or crtend.o) and teach Clang to use it when needed.
 __attribute__((__weak__, nodebug)) int __main_void(void) {
 #if defined(__wasip1__)
-  __wasi_errno_t err;
-
-  // Get the sizes of the arrays we'll have to create to copy in the args.
-  size_t argv_buf_size;
-  size_t argc;
-  err = __wasi_args_sizes_get(&argc, &argv_buf_size);
-  if (err != __WASI_ERRNO_SUCCESS) {
-    _Exit(EX_OSERR);
-  }
-
-  // Add 1 for the NULL pointer to mark the end, and check for overflow.
-  size_t num_ptrs = argc + 1;
-  if (num_ptrs == 0) {
-    _Exit(EX_SOFTWARE);
-  }
-
-  // Allocate memory for storing the argument chars.
-  char *argv_buf = malloc(argv_buf_size);
-  if (argv_buf == NULL) {
-    _Exit(EX_SOFTWARE);
-  }
-
-  // Allocate memory for the array of pointers. This uses `calloc` both to
-  // handle overflow and to initialize the NULL pointer at the end.
-  char **argv = calloc(num_ptrs, sizeof(char *));
-  if (argv == NULL) {
-    free(argv_buf);
-    _Exit(EX_SOFTWARE);
-  }
-
-  // Fill the argument chars, and the argv array with pointers into those chars.
-  // TODO: Remove the casts on `argv_ptrs` and `argv_buf` once the witx is
-  // updated with char8 support.
-  err = __wasi_args_get((uint8_t **)argv, (uint8_t *)argv_buf);
-  if (err != __WASI_ERRNO_SUCCESS) {
-    free(argv_buf);
-    free(argv);
-    _Exit(EX_OSERR);
-  }
-
+  char **argv = __wasilibc_command_argv();
   // Call `__main_argc_argv` with the arguments!
-  return __main_argc_argv(argc, argv);
+  return __main_argc_argv(__wasilibc_command_argc, argv);
 #elif defined(__wasip2__) || defined(__wasip3__)
 #ifdef __wasip2__
   typedef wasip2_list_string_t list_string_t;

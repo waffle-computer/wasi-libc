@@ -554,6 +554,8 @@ __wasi_thread_start_call
 __wasilibc_absolutize
 __wasilibc_access
 __wasilibc_close_preopen_fd
+__wasilibc_command_argc
+__wasilibc_command_argv
 __wasilibc_cwd
 __wasilibc_cwd_lock
 __wasilibc_cwd_mallocd
@@ -576,10 +578,12 @@ __wasilibc_futex_wait_maybe_busy
 __wasilibc_futex_wake
 __wasilibc_get_environ
 __wasilibc_iftodt
+__wasilibc_init_progname
 __wasilibc_initialize_environ
 __wasilibc_link
 __wasilibc_link_newat
 __wasilibc_link_oldat
+__wasilibc_load_argv
 __wasilibc_long_double_not_supported
 __wasilibc_maybe_reinitialize_environ_eagerly
 __wasilibc_nocwd___wasilibc_rmdirat
@@ -849,7 +853,9 @@ erfcf
 erfcl
 erff
 erfl
+err
 errno
+errx
 eventfd
 eventfd_read
 eventfd_write
@@ -1851,6 +1857,8 @@ utmpname
 utmpxname
 vasprintf
 vdprintf
+verr
+verrx
 versionsort
 versionsort64
 vfork
@@ -1866,6 +1874,8 @@ vsscanf
 vswprintf
 vswscanf
 vsyslog
+vwarn
+vwarnx
 vwprintf
 vwscanf
 wait
@@ -1873,6 +1883,8 @@ wait3
 wait4
 waitid
 waitpid
+warn
+warnx
 wasi_thread_start
 wcpcpy
 wcpncpy

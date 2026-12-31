@@ -263,7 +263,9 @@ int getpagesize(void);
 #ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int getdtablesize(void);
 int sethostname(const char *, size_t);
+#endif
 int getdomainname(char *, size_t);
+#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int setdomainname(const char *, size_t);
 int setgroups(size_t, const gid_t *);
 char *getpass(const char *);

@@ -1,0 +1,115 @@
+# Sourced by smoke-test-sysroot.sh. Checks that
+# - program-name.c has the same names, messages and exit codes as on Linux, for several argv[0];
+# - it has empty names without arguments, and exits with EX_OSERR when the host can't give them;
+# - a reactor has empty names and does not read the arguments;
+# - only a program that uses a name links the code for it.
+check_program_name() {
+  local src="$repo_root/scripts/program-name.c" dir="$work/program-name"
+  local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
+            -Wl,--fatal-warnings -Wl,--max-memory=268435456)
+  local native=(cc -O2) memory=() engine=() reactor_engine=()
+  if [[ -n ${WASMTIME:-} ]]; then
+    engine=("$WASMTIME" run)
+    reactor_engine=("$WASMTIME" run)
+  fi
+  if [[ $target == *-threads ]]; then
+    # The messages come from a second thread here.
+    cc+=(-pthread)
+    native+=(-pthread)
+    memory=(-Wl,--import-memory,--export-memory)
+    engine=()
+    if [[ -n ${WASMTIME_THREADS:-} ]]; then
+      engine=("$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y)
+    fi
+    if (( ${#reactor_engine[@]} )); then reactor_engine+=(-W threads=y,shared-memory=y); fi
+  fi
+  mkdir "$dir"
+  check_unused_name
+  check_reactor_name
+  check_command_name
+}
+
+check_unused_name() {
+  "${cc[@]}" -x c - -o "$dir/dropped.wasm" <<'C'
+#define _GNU_SOURCE
+#include <err.h>
+#include <errno.h>
+void never_called(void) { warnx("%s", program_invocation_name); }
+int main(void) { return 0; }
+C
+  refuse_import '^IMPORT=wasi_snapshot_preview1\.args_' "$dir/dropped.wasm" \
+    "a call that the linker drops reads the arguments"
+  "${cc[@]}" -x c - -o "$dir/arguments.wasm" <<'C'
+int main(int argc, char **argv) { return !argv[0]; }
+C
+  refuse_import '^FUNC=__wasilibc_init_progname:' "$dir/arguments.wasm" \
+    "a program that only reads argv sets the names"
+}
+
+check_reactor_name() {
+  local reactor="$dir/reactor.wasm"
+  "${cc[@]}" -mexec-model=reactor -x c - -o "$reactor" <<'C'
+#define _GNU_SOURCE
+#include <err.h>
+#include <errno.h>
+__attribute__((export_name("diagnose"))) void diagnose(void) {
+  errno = ENOENT;
+  warn("[%s] [%s]", program_invocation_name, program_invocation_short_name);
+}
+C
+  refuse_import '^IMPORT=wasi_snapshot_preview1\.args_' "$reactor" "a reactor reads the arguments"
+  if (( ! ${#reactor_engine[@]} )); then return; fi
+  timeout 60 "${reactor_engine[@]}" --invoke diagnose "$reactor" > "$dir/out" 2> "$dir/err"
+  test ! -s "$dir/out"
+  diff -u <(echo ': [] []: No such file or directory') "$dir/err"
+}
+
+check_command_name() {
+  local wrap=-Wl,--wrap=__wasi_args_sizes_get,--wrap=__wasi_args_get
+  "${cc[@]}" "${memory[@]}" "$src" -o "$dir/names.wasm"
+  "${cc[@]}" "${memory[@]}" "$wrap" -DFAKE_ARGS=__WASI_ERRNO_SUCCESS "$src" -o "$dir/none.wasm"
+  "${cc[@]}" "${memory[@]}" "$wrap" -DFAKE_ARGS=__WASI_ERRNO_IO "$src" -o "$dir/failing.wasm"
+  if (( ! ${#engine[@]} )); then return; fi
+
+  "${native[@]}" "$src" -o "$dir/native"
+  local name mode
+  for name in names ./names /usr/bin/names /usr/bin/ / 'a b/c d' ''; do
+    compare_with_linux "$name"
+  done
+  for mode in warn warnx err errx vwarn vwarnx verr verrx warn-null warnx-null err-null errx-null \
+      warn-errno closed declarations; do
+    compare_with_linux /usr/bin/names "$mode"
+  done
+
+  record_run "$dir/wasm" "${engine[@]}" "$dir/none.wasm"
+  diff -u - "$dir/wasm" <<'TEXT'
+constructor: [] []
+main: [] []
+one string: 1 1 1 1
+exit 0
+TEXT
+  record_run "$dir/wasm" "${engine[@]}" "$dir/failing.wasm"
+  diff -u <(echo 'exit 71') "$dir/wasm"
+}
+
+# Everything a program writes, and its exit code.
+record_run() { # FILE COMMAND...
+  local file=$1 status=0
+  shift
+  timeout 60 "$@" > "$file" 2> "$file.err" || status=$?
+  cat "$file.err" >> "$file"
+  echo "exit $status" >> "$file"
+}
+
+compare_with_linux() { # ARGV0 [MODE]
+  local name=$1
+  shift
+  record_run "$dir/linux" bash -c 'exec -a "$0" "$@"' "$name" "$dir/native" "$@"
+  record_run "$dir/wasm" "${engine[@]}" --argv0 "$name" "$dir/names.wasm" "$@"
+  if ! diff -u "$dir/linux" "$dir/wasm"; then
+    echo "FAIL: argv[0] '$name' $* differs from Linux" >&2
+    exit 1
+  fi
+}
+
+check_program_name
