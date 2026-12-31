@@ -421,6 +421,16 @@ _Static_assert(sizeof(struct waffle_waitid_usage) == 32 &&
                    offsetof(struct waffle_waitid_usage, cpu_time) == 24,
                "waffle_waitid_usage must be 32 bytes, with cpu_time at 24");
 
+// Linux's options that change nothing here, so the kernel isn't asked. Every
+// child is an ordinary one, which __WALL includes. __WNOTHREAD leaves out the
+// children of other threads: without threads there are none, and with them the
+// kernel can't tell, so there it stays EINVAL.
+#ifdef _REENTRANT
+#define WAIT_NO_EFFECT __WALL
+#else
+#define WAIT_NO_EFFECT (__WALL | __WNOTHREAD)
+#endif
+
 static int decode_waitid_target(idtype_t idtype, id_t id, int32_t *raw_id) {
   switch (idtype) {
   case P_ALL:
@@ -443,6 +453,7 @@ static int decode_waitid_target(idtype_t idtype, id_t id, int32_t *raw_id) {
 
 static int waitid_point(idtype_t idtype, id_t id, siginfo_t *infop,
                         int options) {
+  options &= ~WAIT_NO_EFFECT;
   int32_t raw_id = 0;
   int target_err = decode_waitid_target(idtype, id, &raw_id);
   if (target_err < 0)
@@ -498,6 +509,7 @@ static int waitid_status(const struct waffle_waitid_result *raw, int *status) {
 // `cpu_time` may be null. It is written only when a child was ready.
 static pid_t waitpid_point(pid_t pid, int *status, int options,
                            uint64_t *cpu_time) {
+  options &= ~WAIT_NO_EFFECT;
   if ((options & ~(WNOHANG | WUNTRACED | WCONTINUED)) != 0) {
     errno = EINVAL;
     return -1;

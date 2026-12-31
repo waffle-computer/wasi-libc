@@ -1,6 +1,6 @@
 // The time that wait3 and wait4 tell, with a kernel that answers what each part
 // of the test asks for. waitpid and waitid must not ask for the time: they give
-// the kernel room for 20 bytes only.
+// the kernel room for 20 bytes only. Also which of Linux's wait options pass.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
@@ -90,6 +90,20 @@ int main(void) {
   siginfo_t info;
   CHECK(waitid(P_ALL, 0, &info, WCONTINUED) == 0 && info.si_pid == CHILD);
   CHECK(asked_options == WCONTINUED);
+
+  // Linux's __WALL and __WNOTHREAD don't reach the kernel. With threads libc
+  // can't keep __WNOTHREAD's promise, so it refuses.
+  CHECK(waitpid(CHILD, &status, __WALL | WCONTINUED) == CHILD);
+  CHECK(asked_options == (WEXITED | WCONTINUED));
+  CHECK(waitid(P_ALL, 0, &info, __WALL | WCONTINUED) == 0 && info.si_pid == CHILD);
+  CHECK(asked_options == WCONTINUED);
+#ifdef _REENTRANT
+  errno = 0;
+  CHECK(waitpid(CHILD, &status, __WNOTHREAD | WCONTINUED) == -1 && errno == EINVAL);
+#else
+  CHECK(waitpid(CHILD, &status, __WNOTHREAD | WCONTINUED) == CHILD);
+  CHECK(asked_options == (WEXITED | WCONTINUED));
+#endif
 
   // No child is ready, and then none is left.
   pid = code = status_value = 0;

@@ -2,7 +2,7 @@
 //
 // "reserved" runs on both targets: signal sets refuse and never hold 32 to
 // 34. On wasm32-wasip1 sigaction and raise also refuse them before reaching
-// the host, and an action's recorded sa_mask never holds them. On the threads
+// the host, an action's recorded sa_mask never holds them, and raise(0) succeeds. On the threads
 // target "stock" checks that libc.a alone fails with ENOSYS, and with
 // -DRECORD_HOOKS, which defines the hooks waffle-process.o and sigaction
 // provide, "hooks" checks which thread number and signal reach
@@ -89,6 +89,7 @@ static void reserved(void) {
   expect(SIGRTMIN == FIRST_REALTIME, "SIGRTMIN is not 35");
 #ifndef _REENTRANT
   reserved_action_mask();
+  expect(raise(0) == 0, "raise refused the null signal");
 #endif
 }
 
