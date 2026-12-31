@@ -282,8 +282,12 @@ __strcasecmp_l
 __strchrnul
 __strcoll_l
 __strerror_l
+__strftime_case
+__strftime_fill
+__strftime_flag
 __strftime_fmt_1
 __strftime_l
+__strftime_takes
 __strncasecmp_l
 __strtod_l
 __strtof_l

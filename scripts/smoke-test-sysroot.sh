@@ -1970,6 +1970,7 @@ source "$repo_root/scripts/idle-sleep.sh"
 source "$repo_root/scripts/setvbuf.sh"
 source "$repo_root/scripts/stdio-dispatch.sh"
 source "$repo_root/scripts/tz-hardening.sh"
+source "$repo_root/scripts/strftime.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
 # Linking the process profile alone must not add this import.
