@@ -89,24 +89,36 @@ static int fail_seek(void *cookie, off_t *offset, int whence) {
   return -1;
 }
 
+// Where a file stands after fflush. glibc does the same since 2.41, so an older one isn't compared.
+static void check_position(FILE *file, long wanted) {
+#ifdef __wasm__
+  long position = lseek(fileno(file), 0, SEEK_CUR);
+  if (position != wanted) printf("  file at %ld, not %ld\n", position, wanted);
+#else
+  (void)file, (void)wanted;
+#endif
+}
+
 static void files(void) {
   FILE *file = fopen("text", "w");
   write_lines(file);
   fclose(file);
   file = open_text();
   next(file);
-  int flushed = fflush(NULL);
-  printf("  fflush(NULL): %d, file at %ld\n", flushed, (long)lseek(fileno(file), 0, SEEK_CUR));
+  long first = ftell(file);
+  printf("  fflush(NULL): %d\n", fflush(NULL));
+  check_position(file, first);
   next(file);
+  long second = ftell(file);
   ungetc('x', file);
-  flushed = fflush(file);
-  printf("  ungetc, fflush: %d, file at %ld\n", flushed, (long)lseek(fileno(file), 0, SEEK_CUR));
+  printf("  ungetc, fflush: %d\n", fflush(file));
+  check_position(file, second - 1);
   fclose(file);
 
   const char *text = "one\ntwo\n";
   file = fopencookie(&text, "r", (cookie_io_functions_t){.read = read_cookie, .seek = fail_seek});
   next(file);
-  flushed = fflush(file);
+  int flushed = fflush(file);
   printf("  failed seek, fflush: %d %d\n", flushed, errno == EIO);
   next(file);
   ungetc('\n', file);

@@ -18,8 +18,8 @@ enum { LINES = 2000, UNGET_MOST = 8, LONG_LINE = 9000, SMALL = 100 };
 
 static long offset(int fd) { return lseek(fd, 0, SEEK_CUR); }
 
-// Where fclose and exit leave the file. Another descriptor of the same file shows it on Linux. Here
-// stdio-buffers.sh links with --wrap, and libc's own last calls look.
+// Where fclose and exit leave the file. stdio-buffers.sh links with --wrap, and libc's own last calls
+// look. On Linux a child of fork exits, and its parent looks.
 #ifdef __wasm__
 static long closed_at;
 static int left_open = -1;
@@ -125,19 +125,18 @@ static void read_lines(FILE *file, int lines) {
   for (int i = 0; i < lines; i++) fgets(line, sizeof line, file);
 }
 
-static void show_fclose(int lines) {
+#ifdef __wasm__
+// fclose leaves the file where the program stopped reading. So does glibc since 2.41; an older one
+// leaves it behind the buffer, so this isn't compared.
+static void check_fclose(int lines) {
   FILE *file = open_text();
   read_lines(file, lines);
-#ifndef __wasm__
-  int other = dup(fileno(file));
-#endif
+  long stopped_at = ftell(file);
   int closed = fclose(file);
-#ifndef __wasm__
-  long closed_at = offset(other);
-  close(other);
-#endif
-  printf("%d lines, fclose %d: file at %ld\n", lines, closed, closed_at);
+  if (!closed && closed_at == stopped_at) return;
+  printf("%d lines, fclose %d: file at %ld, not %ld\n", lines, closed, closed_at, stopped_at);
 }
+#endif
 
 // A file that is still open when the program ends, after every other output.
 static void show_exit(int lines) {
@@ -171,6 +170,8 @@ int main(void) {
   for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) show_sizes(sizes[i]);
   show_long_line();
   show_update();
-  for (int lines = 1; lines < LINES; lines *= 6) show_fclose(lines);
+#ifdef __wasm__
+  for (int lines = 1; lines < LINES; lines *= 6) check_fclose(lines);
+#endif
   show_exit(3);
 }
