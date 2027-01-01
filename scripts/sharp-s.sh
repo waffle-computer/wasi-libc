@@ -1,5 +1,6 @@
 # Sourced by smoke-test-sysroot.sh. ß has no upper case letter of its own, as in glibc. The one that Unicode
 # has since 2008, ẞ, is a byte longer, and programs that change the case of a line in place lose letters with it.
+# fnmatch and regexec still take the two for the same letter when case is ignored.
 check_sharp_s() {
   local src="$repo_root/scripts/sharp-s.c" dir="$work/sharp-s"
   local engine=("${WASMTIME:-}" run)
