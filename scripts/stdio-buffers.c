@@ -126,7 +126,7 @@ static void read_lines(FILE *file, int lines) {
 }
 
 #ifdef __wasm__
-// fclose leaves the file where the program stopped reading. So does glibc since 2.41; an older one
+// fclose leaves the file where the program stopped reading. So does glibc since 2.42; an older one
 // leaves it behind the buffer, so this isn't compared.
 static void check_fclose(int lines) {
   FILE *file = open_text();

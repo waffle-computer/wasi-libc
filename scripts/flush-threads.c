@@ -1,5 +1,5 @@
 // Flushing all streams in a program with two threads, for flush-threads.sh. Linux prints the same:
-// cc scripts/flush-threads.c. Argument: the case. copy_and_exit needs glibc 2.41 or later: before that,
+// cc scripts/flush-threads.c. Argument: the case. copy_and_exit needs glibc 2.38 or later: before that,
 // exit did not wait for the other thread.
 #define _GNU_SOURCE
 #include <pthread.h>

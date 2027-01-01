@@ -47,9 +47,14 @@ int fflush(FILE *f)
 	 * buffer can't be read from the file again, so it stays. That is no error
 	 * for a pipe, a socket or a terminal, which have no position. */
 	if (f->rpos != f->rend && __wasi_stdio_seek(f, f->rpos-f->rend, SEEK_CUR) < 0) {
-		int r = errno == ESPIPE ? 0 : EOF;
+		int error = errno;
+		/* What ungetc put before the start of a file goes, as in glibc
+		 * since 2.42. Elsewhere it may be input that was read, so it stays. */
+		if (f->flags & F_PUSHED && __wasi_stdio_seek(f, 0, SEEK_CUR) == 0)
+			f->rpos = f->rend;
+		errno = error;
 		FUNLOCK(f);
-		return r;
+		return error == ESPIPE ? 0 : EOF;
 	}
 
 	/* Clear read and write modes */

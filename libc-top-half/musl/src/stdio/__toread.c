@@ -10,6 +10,7 @@ int __toread(FILE *f)
 		return EOF;
 	}
 	f->rpos = f->rend = f->buf + f->buf_size;
+	f->flags &= ~F_PUSHED;
 	return (f->flags & F_EOF) ? EOF : 0;
 }
 

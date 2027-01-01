@@ -12,6 +12,7 @@ int ungetc(int c, FILE *f)
 		return EOF;
 	}
 
+	if (f->rpos == f->rend) f->flags |= F_PUSHED;
 	*--f->rpos = c;
 	f->flags &= ~F_EOF;
 
