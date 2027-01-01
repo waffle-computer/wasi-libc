@@ -105,6 +105,18 @@ const char *__strftime_fmt_1(char (*s)[100], size_t *l, int f, const struct tm *
 		val = tm->tm_yday+1;
 		width = 3;
 		goto number;
+#ifndef __wasilibc_unmodified_upstream // glibc's %k, %l and %P
+	case 'k':
+		def_pad = '_';
+		val = tm->tm_hour;
+		goto number;
+	case 'l':
+		def_pad = '_';
+		val = tm->tm_hour;
+		if (!val) val = 12;
+		else if (val > 12) val -= 12;
+		goto number;
+#endif
 	case 'm':
 		val = tm->tm_mon+1;
 		goto number;
@@ -117,6 +129,14 @@ const char *__strftime_fmt_1(char (*s)[100], size_t *l, int f, const struct tm *
 	case 'p':
 		item = tm->tm_hour >= 12 ? PM_STR : AM_STR;
 		goto nl_strcat;
+#ifndef __wasilibc_unmodified_upstream
+	case 'P':
+		fmt = __nl_langinfo_l(tm->tm_hour >= 12 ? PM_STR : AM_STR, loc);
+		for (*l = 0; fmt[*l] && *l < sizeof *s - 1; ++*l)
+			(*s)[*l] = tolower(fmt[*l]);
+		(*s)[*l] = 0; /* wcsftime reads up to the NUL */
+		return *s;
+#endif
 	case 'r':
 		item = T_FMT_AMPM;
 		goto nl_strftime;
@@ -194,6 +214,9 @@ const char *__strftime_fmt_1(char (*s)[100], size_t *l, int f, const struct tm *
 		*l = 1;
 		return "%";
 	default:
+#ifndef __wasilibc_unmodified_upstream
+		*l = STRFTIME_UNKNOWN;
+#endif
 		return 0;
 	}
 number:
@@ -217,6 +240,7 @@ recu_strftime:
 	return *s;
 }
 
+#ifdef __wasilibc_unmodified_upstream
 size_t __strftime_l(char *restrict s, size_t n, const char *restrict f, const struct tm *restrict tm, locale_t loc)
 {
 	size_t l, k;
@@ -282,6 +306,116 @@ size_t __strftime_l(char *restrict s, size_t n, const char *restrict f, const st
 	}
 	return 0;
 }
+#else
+/* glibc's flags, in any order and number, and the + of POSIX. */
+int __strftime_flag(struct strftime_field *field, int c)
+{
+	switch (c) {
+	case '-': case '_': case '0':
+		field->pad = c;
+		return 1;
+	case '+':
+		field->plus = 1;
+		return 1;
+	case '^':
+		field->upper = 1;
+		return 1;
+	case '#':
+		field->swap = 1;
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/* Whether glibc takes E or O in front of this letter. */
+int __strftime_takes(int modifier, int c)
+{
+	if (!modifier || !c) return 1;
+	return !strchr(modifier=='E' ? "%aAbBhDdeFHIkljMmSUVgGWw" : "%aAcDFxXY", c);
+}
+
+/* What fills a field up to its width. The letter is 0 when it is unknown. */
+int __strftime_fill(const struct strftime_field *field, int c)
+{
+	if (field->pad) return field->pad=='0' ? '0' : ' ';
+	return c && strchr("CdFgGHIjmMSuUVwWyY", c) ? '0' : ' ';
+}
+
+int __strftime_case(const struct strftime_field *field, int c, int from)
+{
+	if (c=='P') return from;
+	if (field->swap && (c=='p' || c=='Z')) return tolower(from);
+	if (field->upper || (field->swap && c && strchr("aAbBh", c))) return toupper(from);
+	return from;
+}
+
+size_t __strftime_l(char *restrict s, size_t n, const char *restrict f, const struct tm *restrict tm, locale_t loc)
+{
+	size_t l, k, d;
+	char buf[100];
+	char *p;
+	const char *t;
+	for (l=0; l<n; f++) {
+		if (!*f) {
+			s[l] = 0;
+			return l;
+		}
+		if (*f != '%') {
+			s[l++] = *f;
+			continue;
+		}
+		struct strftime_field field = {0};
+		for (f++; __strftime_flag(&field, *f); f++);
+		if (isdigit(*f)) {
+			field.width = strtoul(f, &p, 10);
+			f = p;
+		}
+		int modifier = *f == 'E' || *f == 'O' ? *f++ : 0;
+		int letter = *f;
+		k = STRFTIME_UNKNOWN;
+		t = 0;
+		if (__strftime_takes(modifier, letter))
+			t = __strftime_fmt_1(&buf, &k, letter, tm, loc, field.pad);
+		if (!t && k != STRFTIME_UNKNOWN) break;
+		if (!t) {
+			/* As glibc, copy what isn't known, from the % on. */
+			letter = 0;
+			if (!*f) f--;
+			for (t = f; *t != '%'; t--);
+			k = f - t + 1;
+		}
+		if (field.width && letter && strchr("CFGY", letter) && field.pad != '_' && field.pad != '-') {
+			/* Trim off any sign and leading zeros, then
+			 * count remaining digits to determine behavior
+			 * for the + flag. */
+			if (*t=='+' || *t=='-') t++, k--;
+			for (; *t=='0' && t[1]-'0'<10U; t++, k--);
+			if (field.width < k) field.width = k;
+			for (d=0; t[d]-'0'<10U; d++);
+			if (tm->tm_year < -1900) {
+				s[l++] = '-';
+				field.width--;
+			} else if (field.plus && d+(field.width-k) >= (letter=='C'?3:5)) {
+				s[l++] = '+';
+				field.width--;
+			}
+		}
+		for (; field.width > k && l < n; field.width--)
+			s[l++] = __strftime_fill(&field, letter);
+		if (k > n-l) k = n-l;
+		memcpy(s+l, t, k);
+		if (field.upper || field.swap)
+			for (d=l; d<l+k; d++) s[d] = __strftime_case(&field, letter, s[d]);
+		l += k;
+	}
+	if (n) {
+		if (l==n) l=n-1;
+		s[l] = 0;
+	}
+	return 0;
+}
+#endif
 
 size_t strftime(char *restrict s, size_t n, const char *restrict f, const struct tm *restrict tm)
 {

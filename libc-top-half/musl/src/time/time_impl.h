@@ -20,4 +20,18 @@ hidden void __secs_to_zone(long long, int, int *, int *, int64_t *, const char *
 hidden void __secs_to_zone_snap(const struct tz_snapshot *, long long, int, int *, int *, int64_t *, const char **);
 #endif
 hidden const char *__strftime_fmt_1(char (*)[100], size_t *, int, const struct tm *, locale_t, int);
+#ifndef __wasilibc_unmodified_upstream
+/* The length __strftime_fmt_1 gives for a letter it doesn't know. */
+#define STRFTIME_UNKNOWN ((size_t)-1)
+/* What stands between the % and the letter, with glibc's flags. */
+struct strftime_field {
+	int pad; /* '-', '_', '0' or 0 */
+	int plus, upper, swap; /* + ^ # */
+	unsigned long width;
+};
+hidden int __strftime_flag(struct strftime_field *, int);
+hidden int __strftime_takes(int, int);
+hidden int __strftime_fill(const struct strftime_field *, int);
+hidden int __strftime_case(const struct strftime_field *, int, int);
+#endif
 extern hidden const char __utc[];

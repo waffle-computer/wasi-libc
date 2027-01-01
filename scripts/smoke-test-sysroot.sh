@@ -1952,14 +1952,18 @@ source "$repo_root/scripts/pthread-kill.sh"
 source "$repo_root/scripts/pthread-cancel.sh"
 source "$repo_root/scripts/thread-exit.sh"
 source "$repo_root/scripts/rlimit.sh"
+source "$repo_root/scripts/lockf.sh"
 source "$repo_root/scripts/sysconf.sh"
+source "$repo_root/scripts/pathconf.sh"
 source "$repo_root/scripts/scheduling.sh"
+source "$repo_root/scripts/dirent.sh"
 source "$repo_root/scripts/cpu-clocks.sh"
 source "$repo_root/scripts/process-time.sh"
 source "$repo_root/scripts/open-path.sh"
 source "$repo_root/scripts/pty.sh"
 source "$repo_root/scripts/getrandom.sh"
 source "$repo_root/scripts/main-archive.sh"
+source "$repo_root/scripts/program-name.sh"
 source "$repo_root/scripts/long-double.sh"
 source "$repo_root/scripts/inverse-trig.sh"
 source "$repo_root/scripts/popen.sh"
@@ -1968,8 +1972,11 @@ source "$repo_root/scripts/sem-open.sh"
 source "$repo_root/scripts/ppoll-mask.sh"
 source "$repo_root/scripts/idle-sleep.sh"
 source "$repo_root/scripts/setvbuf.sh"
+source "$repo_root/scripts/stdio-buffers.sh"
 source "$repo_root/scripts/stdio-dispatch.sh"
 source "$repo_root/scripts/tz-hardening.sh"
+source "$repo_root/scripts/strftime.sh"
+source "$repo_root/scripts/getopt.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
 # Linking the process profile alone must not add this import.
@@ -3146,16 +3153,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
   diff -u <(echo 'spawn path ok') "$work/spawn-path.out"
 fi
 
-# What execvp tries, what it reports, and that it allocates nothing.
-"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
-  -I "$repo_root/libc-bottom-half/headers/private" -Wl,--wrap=__waffle_rp_exec,--wrap=malloc \
-  -Wl,--max-memory=268435456 "$repo_root/scripts/exec-path.c" \
-  "$libdir/waffle-process.o" -o "$work/exec-path.wasm"
-if [[ -n "${WASMTIME:-}" ]]; then
-  "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y \
-    "$work/exec-path.wasm" > "$work/exec-path.out" || { cat "$work/exec-path.out" >&2; exit 1; }
-  diff -u <(echo 'exec path ok') "$work/exec-path.out"
-fi
+source "$repo_root/scripts/exec-path.sh"
 
 # 6b. <spawn.h> defines a scheduler flag only with the calls that set it. CPython's
 #     parse_posix_spawn_flags (Modules/posixmodule.c) calls posix_spawnattr_setschedpolicy and

@@ -9,7 +9,7 @@ __STDIO_USE_OPS(
 	&__wasi_stdio_close_needed);
 #endif
 
-static unsigned char buf[BUFSIZ+UNGET];
+static unsigned char buf[STREAM_BUFFER+UNGET];
 hidden FILE __stdout_FILE = {
 	.buf = buf+UNGET,
 	.buf_size = sizeof buf-UNGET,

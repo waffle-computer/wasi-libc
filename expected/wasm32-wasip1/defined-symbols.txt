@@ -194,7 +194,6 @@ __ofl_add
 __ofl_lock
 __ofl_unlock
 __open_nocancel
-__optpos
 __optreset
 __overflow
 __p1evll
@@ -293,8 +292,12 @@ __strcasecmp_l
 __strchrnul
 __strcoll_l
 __strerror_l
+__strftime_case
+__strftime_fill
+__strftime_flag
 __strftime_fmt_1
 __strftime_l
+__strftime_takes
 __strncasecmp_l
 __strtod_l
 __strtof_l
@@ -504,6 +507,8 @@ __wasi_stdio_wstring_read
 __wasilibc_absolutize
 __wasilibc_access
 __wasilibc_close_preopen_fd
+__wasilibc_command_argc
+__wasilibc_command_argv
 __wasilibc_cwd
 __wasilibc_cwd_mallocd
 __wasilibc_deinitialize_environ
@@ -521,10 +526,12 @@ __wasilibc_futex_wait
 __wasilibc_futex_wake
 __wasilibc_get_environ
 __wasilibc_iftodt
+__wasilibc_init_progname
 __wasilibc_initialize_environ
 __wasilibc_link
 __wasilibc_link_newat
 __wasilibc_link_oldat
+__wasilibc_load_argv
 __wasilibc_long_double_not_supported
 __wasilibc_maybe_reinitialize_environ_eagerly
 __wasilibc_nocwd___wasilibc_rmdirat
@@ -793,7 +800,9 @@ erfcf
 erfcl
 erff
 erfl
+err
 errno
+errx
 eventfd
 eventfd_read
 eventfd_write
@@ -803,6 +812,7 @@ execlp
 execv
 execve
 execvp
+execvpe
 exit
 exp
 exp10
@@ -1179,6 +1189,8 @@ llroundl
 localeconv
 localtime
 localtime_r
+lockf
+lockf64
 log
 log10
 log10f
@@ -1790,6 +1802,8 @@ utmpname
 utmpxname
 vasprintf
 vdprintf
+verr
+verrx
 versionsort
 versionsort64
 vfork
@@ -1805,6 +1819,8 @@ vsscanf
 vswprintf
 vswscanf
 vsyslog
+vwarn
+vwarnx
 vwprintf
 vwscanf
 wait
@@ -1812,6 +1828,8 @@ wait3
 wait4
 waitid
 waitpid
+warn
+warnx
 wcpcpy
 wcpncpy
 wcrtomb

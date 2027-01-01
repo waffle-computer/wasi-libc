@@ -46,10 +46,13 @@ static unsigned char filetype_to_d_type(__wasi_filetype_t filetype) {
 #endif
 
 #ifndef __webp2__
-// Grows a buffer to be large enough to hold a certain amount of data.
+// Grows a buffer to be large enough to hold a certain amount of data, and never makes it smaller
+// than a struct dirent, so that a caller can copy the one that readdir returns.
 static struct dirent* grow(struct dirent **buffer, size_t *buffer_size, size_t target_size) {
   if (*buffer_size < target_size) {
     size_t new_size = *buffer_size;
+    if (new_size < sizeof(struct dirent))
+      new_size = sizeof(struct dirent);
     while (new_size < target_size)
       new_size *= 2;
     void *new_buffer = realloc(*buffer, new_size);

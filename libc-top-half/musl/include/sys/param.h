@@ -9,7 +9,6 @@
 #define NGROUPS 32
 #define CANBSIZ 255
 #define NOFILE 256
-#define NCARGS 131072
 #define DEV_BSIZE 512
 #define NOGROUP (-1)
 

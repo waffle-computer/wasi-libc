@@ -200,7 +200,6 @@ __nl_langinfo_l
 __ofl_add
 __ofl_lock
 __ofl_unlock
-__optpos
 __optreset
 __overflow
 __p1evll
@@ -282,8 +281,12 @@ __strcasecmp_l
 __strchrnul
 __strcoll_l
 __strerror_l
+__strftime_case
+__strftime_fill
+__strftime_flag
 __strftime_fmt_1
 __strftime_l
+__strftime_takes
 __strncasecmp_l
 __strtod_l
 __strtof_l
