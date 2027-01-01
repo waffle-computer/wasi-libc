@@ -17,7 +17,18 @@
 #define ABORT __builtin_unreachable()
 
 // If threads are enabled, enable support for threads.
-#ifdef _REENTRANT
+#ifdef __wasm_atomics__
+// dlmalloc's own lock never sleeps. This one does.
+#define USE_LOCKS 2
+#include "sleeping_lock.h"
+#define MLOCK_T volatile int
+#define INITIAL_LOCK(l) (__atomic_store_n((l), LOCK_FREE, __ATOMIC_SEQ_CST), 0)
+#define DESTROY_LOCK(l) (0)
+#define ACQUIRE_LOCK(l) (lock_acquire(l), 0)
+#define RELEASE_LOCK(l) lock_release(l)
+#define TRY_LOCK(l) lock_try(l)
+static MLOCK_T malloc_global_mutex = LOCK_FREE;
+#elif defined(_REENTRANT)
 #define USE_LOCKS 1
 #endif
 
