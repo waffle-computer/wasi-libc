@@ -68,7 +68,12 @@ typedef wint_t tre_cint_t;
 #define tre_isxdigit iswxdigit
 
 #define tre_tolower towlower
-#define tre_toupper towupper
+/* Waffle: U+00DF and U+1E9E match each other with REG_ICASE, though towupper
+ * leaves U+00DF as it is. */
+static inline wint_t tre_toupper(wint_t c)
+{
+	return c == 0xdf ? 0x1e9e : towupper(c);
+}
 #define tre_strlen  wcslen
 
 /* Use system provided iswctype() and wctype(). */

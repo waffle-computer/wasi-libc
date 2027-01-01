@@ -100,7 +100,9 @@ escaped:
 
 static int casefold(int k)
 {
-	int c = towupper(k);
+	/* Waffle: U+00DF and U+1E9E match each other, though towupper leaves
+	 * U+00DF as it is. */
+	int c = k == 0xdf ? 0x1e9e : towupper(k);
 	return c == k ? towlower(k) : c;
 }
 
