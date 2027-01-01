@@ -24,6 +24,7 @@ execlp waffle-process.o
 execv waffle-process.o
 execve waffle-process.o
 execvp waffle-process.o
+execvpe waffle-process.o
 fgetpwent -
 getpgid waffle-process.o
 getpgrp waffle-process.o
