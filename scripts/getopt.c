@@ -15,12 +15,16 @@ static const struct option options[] = {
 	{0}
 };
 
-enum api { SHORT, LONG, ONLY, POSIX_SHORT };
+enum api { SHORT, LONG, ONLY, POSIX_SHORT, XOPEN_SHORT, DEFAULT_SHORT };
 int posix_option(int, char *const *, const char *);
+int xopen_option(int, char *const *, const char *);
+int default_option(int, char *const *, const char *);
 
 static int next(enum api api, int argc, char **argv, const char *spec, int *index)
 {
 	if (api == POSIX_SHORT) return posix_option(argc, argv, spec);
+	if (api == XOPEN_SHORT) return xopen_option(argc, argv, spec);
+	if (api == DEFAULT_SHORT) return default_option(argc, argv, spec);
 	if (api == SHORT) return getopt(argc, argv, spec);
 	if (api == LONG) return getopt_long(argc, argv, spec, options, index);
 	return getopt_long_only(argc, argv, spec, options, index);
@@ -93,8 +97,10 @@ int main(void)
 	RUN(ONLY, "ac:", "-a", "-al", "-alp", "-alpha", "-ax", "-z",
 		"-color", "-c=arg", "-cVALUE", "-out", "value", "-output");
 	RUN(SHORT, "a", "--a", "--", "-a");
-	RUN(POSIX_SHORT, "nao:", MIXED);
-	RUN(POSIX_SHORT, "-nao:", MIXED);
+	for (enum api api=POSIX_SHORT; api<=DEFAULT_SHORT; api++) {
+		RUN(api, "nao:", MIXED);
+		RUN(api, "-nao:", MIXED);
+	}
 	RUN(LONG, "n", "--alpha", "--alph", "--al", "--alpine");
 	RUN(ONLY, "aW;", "-aWout", "value", "-W", "alpha");
 	RUN(LONG, "o:", "s/a/b/", "file", "-o");

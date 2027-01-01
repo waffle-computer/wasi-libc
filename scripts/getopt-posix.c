@@ -1,9 +1,8 @@
-/* Including only unistd.h in a POSIX translation unit selects the
- * non-permuting entry point, even without POSIXLY_CORRECT. */
-#define _POSIX_C_SOURCE 200809L
+/* A program that includes only unistd.h. getopt.sh compiles it once for
+ * each set of macros that decides whether getopt moves options ahead. */
 #include <unistd.h>
 
-int posix_option(int argc, char *const *argv, const char *spec)
+int SCAN(int argc, char *const *argv, const char *spec)
 {
 	return getopt(argc, argv, spec);
 }
