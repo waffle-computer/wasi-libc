@@ -203,6 +203,9 @@ int gethostname(char *, size_t);
 char *ctermid(char *);
 
 int getopt(int, char * const [], const char *);
+#if _POSIX_C_SOURCE-0 >= 2 && !defined(_GNU_SOURCE) && !defined(_GETOPT_H)
+__REDIR(getopt, __posix_getopt);
+#endif
 extern char *optarg;
 extern int optind, opterr, optopt;
 

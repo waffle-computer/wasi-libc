@@ -260,7 +260,6 @@ set(top_half_sources
   musl/src/misc/getdomainname.c
   musl/src/misc/gethostid.c
   musl/src/misc/getopt.c
-  musl/src/misc/getopt_long.c
   musl/src/misc/getsubopt.c
   musl/src/misc/nftw.c
   musl/src/misc/realpath.c
