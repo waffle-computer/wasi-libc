@@ -1,6 +1,6 @@
 // The time that wait3 and wait4 tell, with a kernel that answers what each part
 // of the test asks for. waitpid and waitid must not ask for the time: they give
-// the kernel room for 20 bytes only.
+// the kernel room for 20 bytes only. Also which of Linux's wait options pass.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
@@ -38,6 +38,16 @@ int32_t __wrap___waffle_rp_waitid(int32_t idtype, int32_t id, int32_t options, v
   uint64_t time = pid ? NANOSECONDS : 0;
   if (options & WUSAGE) memcpy((char *)out + 24, &time, sizeof time);
   return 0;
+}
+
+// The kernel must not see these options.
+static void refused(int options) {
+  siginfo_t info;
+  asked_options = 0;
+  errno = 0;
+  CHECK(waitid(P_ALL, 0, &info, options) == -1 && errno == EINVAL && asked_options == 0);
+  errno = 0;
+  CHECK(waitpid(CHILD, NULL, options & ~WEXITED) == -1 && errno == EINVAL && asked_options == 0);
 }
 
 static struct rusage usage;
@@ -90,6 +100,25 @@ int main(void) {
   siginfo_t info;
   CHECK(waitid(P_ALL, 0, &info, WCONTINUED) == 0 && info.si_pid == CHILD);
   CHECK(asked_options == WCONTINUED);
+
+  // Linux's __WALL and __WNOTHREAD don't reach the kernel. With threads libc
+  // can't keep __WNOTHREAD's promise, so it refuses.
+  CHECK(waitpid(CHILD, &status, __WALL | WCONTINUED) == CHILD);
+  CHECK(asked_options == (WEXITED | WCONTINUED));
+  CHECK(waitid(P_ALL, 0, &info, __WALL | WCONTINUED) == 0 && info.si_pid == CHILD);
+  CHECK(asked_options == WCONTINUED);
+#ifdef _REENTRANT
+  refused(WEXITED | __WNOTHREAD);
+#else
+  CHECK(waitpid(CHILD, &status, __WNOTHREAD | WCONTINUED) == CHILD);
+  CHECK(asked_options == (WEXITED | WCONTINUED));
+#endif
+
+  // Only wait3 and wait4 may ask for the time.
+  refused(WEXITED | WUSAGE);
+  refused(WEXITED | WUSAGE | __WALL);
+  CHECK(waitid(P_ALL, 0, &info, WEXITED | WSTOPPED | WCONTINUED | WNOHANG | WNOWAIT) == 0);
+  CHECK(asked_options == (WEXITED | WSTOPPED | WCONTINUED | WNOHANG | WNOWAIT));
 
   // No child is ready, and then none is left.
   pid = code = status_value = 0;

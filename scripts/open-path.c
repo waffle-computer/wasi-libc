@@ -1,4 +1,4 @@
-// Path-only opens. The guest links its own path_open_mode hook, which records
+// Path-only opens, and the mode of an open that takes none. The guest links its own path_open_mode hook, which records
 // what libc hands the host and refuses with EACCES, so every case reads as -1
 // EACCES and shows the oflags, lookup flags, rights, fdflags and mode.
 #include <errno.h>
@@ -11,6 +11,7 @@
 
 #define PREOPEN_FD 3
 #define CREATE_MODE 0644
+#define DEFAULT_CREATE_MODE 0666
 #define WAFFLE_OFLAGS_NOCTTY 16
 #define WAFFLE_OFLAGS_WRITE 32
 #define WAFFLE_OFLAGS_CLOEXEC 64
@@ -82,6 +83,18 @@ static void expect_path_only(const char *what, int ret, const char *path,
   errno = 0;
 }
 
+static void expect_created(const char *what, int ret, mode_t mode) {
+  bool ok = ret == -1 && errno == EACCES && seen.calls == 1 &&
+            (seen.oflags & __WASI_OFLAGS_CREAT) != 0 && seen.mode == mode;
+  if (!ok) {
+    printf("FAIL %s: ret %d errno %d calls %d oflags %#x mode %o\n", what, ret, errno, seen.calls,
+           (unsigned)seen.oflags, (unsigned)seen.mode);
+    failures++;
+  }
+  memset(&seen, 0, sizeof seen);
+  errno = 0;
+}
+
 static void expect_einval(const char *what, int ret) {
   if (ret != -1 || errno != EINVAL || seen.calls != 0) {
     printf("FAIL %s: ret %d errno %d calls %d oflags %#x\n", what, ret, errno, seen.calls,
@@ -127,6 +140,14 @@ int main(void) {
   expect_path_only("nocwd openat O_PATH",
                    __wasilibc_nocwd_openat_nomode(PREOPEN_FD, "dir", O_PATH | O_DIRECTORY),
                    "dir", follow, path_only | directory);
+
+  // An open that takes no mode creates with fopen's.
+  expect_created("nocwd openat O_CREAT|O_WRONLY",
+                 __wasilibc_nocwd_openat_nomode(PREOPEN_FD, "new", O_CREAT | O_WRONLY),
+                 DEFAULT_CREATE_MODE);
+  expect_created("nocwd openat O_CREAT|O_RDONLY",
+                 __wasilibc_nocwd_openat_nomode(PREOPEN_FD, "new", O_CREAT | O_RDONLY),
+                 DEFAULT_CREATE_MODE);
 
   // An undefined flag bit must not forge a private oflag at the host.
   expect_einval("forged O_PATH oflag",
