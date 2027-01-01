@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
 #include <wasi/waffle_limits.h>
@@ -46,10 +47,11 @@ static void every_name(void) {
     if (sysconf(number) < -1) expect("a number", number, -1);
 }
 
-// As with glibc, <limits.h> has no number that a program could take instead.
+// No header has a number that a program could take instead. GNU find doesn't
+// compile where <sys/param.h> has NCARGS and <limits.h> has no ARG_MAX.
 static void arguments(void) {
-#ifdef ARG_MAX
-#error "limits.h must not define ARG_MAX"
+#if defined ARG_MAX || defined NCARGS
+#error "the headers must not define ARG_MAX or NCARGS"
 #endif
   expect("_SC_ARG_MAX", sysconf(_SC_ARG_MAX), WAFFLE_ARG_MAX);
 }

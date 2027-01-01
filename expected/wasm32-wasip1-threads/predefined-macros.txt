@@ -1514,7 +1514,6 @@
 #define NAME_MAX 255
 #define NAN (0.0f/0.0f)
 #define NBBY 8
-#define NCARGS 131072
 #define NCCS 32
 #define NCP_SUPER_MAGIC 0x564c
 #define ND_NA_FLAG_OVERRIDE 0x00000020
