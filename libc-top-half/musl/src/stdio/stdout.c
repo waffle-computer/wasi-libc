@@ -4,7 +4,7 @@
 
 #ifndef __wasilibc_unmodified_upstream
 __STDIO_USE_OPS(
-	&__wasi_stdio_stdout_write_needed,
+	&__wasi_stdio_stdout_begin_needed,
 	&__wasi_stdio_seek_needed,
 	&__wasi_stdio_close_needed);
 #endif

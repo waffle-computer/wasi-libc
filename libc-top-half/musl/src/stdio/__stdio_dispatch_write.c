@@ -10,15 +10,6 @@ hidden size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
 }
 
 __attribute__((__weak__))
-hidden size_t __stdout_write(FILE *f, const unsigned char *buf, size_t len)
-{
-	(void)f;
-	(void)buf;
-	(void)len;
-	__builtin_trap();
-}
-
-__attribute__((__weak__))
 hidden size_t __wasi_stdio_sn_write(FILE *f, const unsigned char *buf, size_t len)
 {
 	(void)f;
@@ -77,8 +68,6 @@ hidden size_t __wasi_stdio_write(FILE *f, const unsigned char *buf, size_t len)
 	switch (f->ops) {
 	case __STDIO_OP_FD:
 		return __stdio_write(f, buf, len);
-	case __STDIO_OP_STDOUT:
-		return __stdout_write(f, buf, len);
 	case __STDIO_OP_SN:
 		return __wasi_stdio_sn_write(f, buf, len);
 	case __STDIO_OP_SW:

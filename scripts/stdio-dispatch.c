@@ -470,14 +470,14 @@ static void test_qsort_and_qsort_r(void) {
   check_sorted_ints(nums, 500, 1);
 }
 
-// --- stdout first-write transition & freopen(stdout) ---
+// --- stdout first-output transition & freopen(stdout) ---
 
 static void test_stdout_default_transition(void) {
   current_case = "stdout_default";
-  // Before first write, stdout starts line-buffered (__STDIO_OP_STDOUT).
+  // Before its first output, stdout starts line-buffered (__STDIO_OP_STDOUT).
   CHECK(__flbf(stdout) != 0);
   CHECK(fputs("line1\n", stdout) >= 0);
-  // Redirected to a non-tty file/pipe, __stdout_write clears lbf and switches to __STDIO_OP_FD.
+  // Redirected to a non-tty file/pipe, __stdout_begin clears lbf and switches to __STDIO_OP_FD.
   CHECK(__flbf(stdout) == 0);
   CHECK(fputs("line2\n", stdout) >= 0);
   CHECK(fflush(stdout) == 0);
@@ -488,7 +488,7 @@ static void test_stdout_setvbuf_transition(void) {
   CHECK(setvbuf(stdout, NULL, _IOLBF, 0) == 0);
   CHECK(__flbf(stdout) != 0);
   CHECK(fputs("kept-lbf\n", stdout) >= 0);
-  // F_SVB prevents __stdout_write from clearing lbf while still switching to __STDIO_OP_FD.
+  // F_SVB prevents __stdout_begin from clearing lbf while still switching to __STDIO_OP_FD.
   CHECK(__flbf(stdout) != 0);
   CHECK(fflush(stdout) == 0);
 }
@@ -497,16 +497,13 @@ static void test_freopen_stdout(void) {
   current_case = "freopen_stdout";
   // Untouched stdout starts line-buffered (__STDIO_OP_STDOUT).
   CHECK(__flbf(stdout) != 0);
-  // freopen untouched stdout transfers ops from __STDIO_OP_STDOUT to __STDIO_OP_FD
-  // while leaving lbf intact (musl freopen does not overwrite f->lbf).
+  // freopen takes ops and lbf from the new file, which is no terminal.
   FILE *r = freopen("stdout-reopen.txt", "w", stdout);
   CHECK(r == stdout);
-  CHECK(__flbf(stdout) != 0);
+  CHECK(__flbf(stdout) == 0);
   CHECK(printf("redirected=%d", 55) == 13);
   CHECK(fflush(stdout) == 0);
-  // Because ops switched to __STDIO_OP_FD, __stdout_write must not run on flush;
-  // a stale __STDIO_OP_STDOUT tag would clear lbf to -1 on a regular file.
-  CHECK(__flbf(stdout) != 0);
+  CHECK(__flbf(stdout) == 0);
   FILE *in = fopen("stdout-reopen.txt", "r");
   CHECK(in != NULL);
   char buf[32] = {0};
