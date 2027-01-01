@@ -592,6 +592,10 @@ if (WASI STREQUAL "p1")
     musl/src/unistd/ttyname_r.c
   )
 
+  # lockf is fcntl's record locks from the current position. They need waffle-locks.o and fail with
+  # ENOTSUP without it.
+  list(APPEND top_half_sources musl/src/misc/lockf.c)
+
   # forkpty and daemon fork, so <pty.h> and <unistd.h> declare them only in
   # the continuation fork profile. They reach fork, setsid and waitpid weakly
   # and fail with ENOSYS without waffle-continuation-fork.o and
