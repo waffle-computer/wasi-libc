@@ -32,6 +32,8 @@
 #define F_ERR 32
 #define F_SVB 64
 #define F_APP 128
+/* Waffle: all unread input in the buffer comes from ungetc. */
+#define F_PUSHED 256
 
 enum __stdio_ops {
 	__STDIO_OP_NONE = 0,
@@ -87,8 +89,6 @@ struct _IO_FILE {
 	off_t shlim, shcnt;
 	FILE *prev_locked, *next_locked;
 	struct __locale_struct *locale;
-	/* Waffle: what lies before this in the buffer comes from ungetc. */
-	unsigned char *pushed_end;
 };
 
 extern hidden FILE *volatile __stdin_used;

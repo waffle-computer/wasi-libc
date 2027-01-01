@@ -1,6 +1,6 @@
 // What becomes of input that a stream has read ahead, for unread-input.sh. Linux prints the same:
 // cc scripts/unread-input.c. Argument: what to do with stdin, which is a pipe with the lines of
-// write_lines. The cases "files" and "pushed" write "text" in the current folder.
+// write_lines. Some cases write "text" in the current folder.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -128,15 +128,6 @@ static void files(void) {
   printf("  failed seek, fclose: %d\n", fclose(file));
 }
 
-// The first error counts, whatever a later call says.
-static int fail_twice(void *cookie, off_t *offset, int whence) {
-  static int calls;
-  (void)cookie, (void)offset, (void)whence;
-  errno = calls++ ? EIO : EINVAL;
-  return -1;
-}
-
-// fflush drops what ungetc pushed back. Before the start of a file that has no position, so it fails.
 static void flush_pushed(FILE *file, int count, const char *characters) {
   for (int i = 0; i < count; i++) getc(file);
   for (const char *c = characters; *c; c++) ungetc(*c, file);
@@ -146,36 +137,39 @@ static void flush_pushed(FILE *file, int count, const char *characters) {
   printf("  read %d, push %s, fflush: %s\n", count, characters, flushed ? error : "0");
 }
 
+static off_t cookie_at;
+static ssize_t read_at(void *text, char *bytes, size_t size) {
+  size_t length = strnlen((char *)text + cookie_at, size);
+  memcpy(bytes, (char *)text + cookie_at, length);
+  cookie_at += length;
+  return length;
+}
+static int seek_at(void *text, off_t *offset, int whence) {
+  (void)text;
+  off_t at = *offset + (whence == SEEK_CUR ? cookie_at : 0);
+  if (at < 0) { errno = EINVAL; return -1; }
+  *offset = cookie_at = at;
+  return 0;
+}
+
+// Before the start of a file a character has no position, so fflush fails. It drops the character.
 static void pushed(void) {
   FILE *file = fopen("text", "w");
   write_lines(file);
   fclose(file);
-
   file = open_text();
   flush_pushed(file, 0, "x");
   check_position(file, 0);
   printf("  fflush again: %d\n", fflush(file));
   next(file);
   rewind(file);
-  flush_pushed(file, 1, "xy");
-  printf("  fflush again: %d\n", fflush(file));
-  next(file);
-  rewind(file);
-  flush_pushed(file, 1, "0y");
+  flush_pushed(file, 0, "xy");
   next(file);
   rewind(file);
   ungetc('x', file);
   printf("  fflush(NULL): %d\n", fflush(NULL));
   next(file);
   fclose(file);
-
-  puts("  stdin, a pipe");
-  flush_pushed(stdin, 0, "x");
-  next(stdin);
-  flush_pushed(stdin, 1, "xy");
-  next(stdin);
-  flush_pushed(stdin, 1, "2");
-  next(stdin);
 
   puts("  memory");
   char text[] = "one\ntwo\n";
@@ -185,33 +179,97 @@ static void pushed(void) {
   fclose(file);
 
   puts("  a cookie");
-  const char *left = text;
-  file = fopencookie(&left, "r", (cookie_io_functions_t){.read = read_cookie, .seek = fail_twice});
+  file = fopencookie(text, "r", (cookie_io_functions_t){.read = read_at, .seek = seek_at});
+  flush_pushed(file, 0, "x");
+  next(file);
+  fclose(file);
+
+  puts("  write next");
+  file = fopen("text", "r+");
+  flush_pushed(file, 0, "x");
+  fputs("new", file);
+  fclose(file);
+  file = open_text();
+  next(file);
+  fclose(file);
+
+  puts("  a character that was read stays");
+  file = open_text();
+  getc(file);
+  printf("  read n, fflush: %d\n", fflush(file));
+  flush_pushed(file, 0, "n");
+  next(file);
+  fclose(file);
+}
+
+// The same for a pipe without a buffer.
+static void unbuffered(void) {
+  setvbuf(stdin, NULL, _IONBF, 0);
+  flush_pushed(stdin, 1, "0");
+  next(stdin);
+}
+
+// At the end of an empty file nothing was read, whatever the program's own buffer held before.
+static void old_buffer(void) {
+  static char buffer[BUFSIZ];
+  fclose(fopen("text", "w"));
+  for (const char *old = "ab"; *old; old++) {
+    memset(buffer, *old, sizeof buffer);
+    FILE *file = fopen("text", "r");
+    setvbuf(file, buffer, _IOFBF, sizeof buffer);
+    flush_pushed(file, 1, "a");
+    next(file);
+    fclose(file);
+  }
+}
+
+static int fail_twice(void *cookie, off_t *offset, int whence) {
+  static int calls;
+  (void)cookie, (void)offset, (void)whence;
+  errno = calls++ ? EIO : EINVAL;
+  return -1;
+}
+
+// Here glibc drops the characters and this library keeps them, because one of them may have been read.
+static void kept(void) {
+  FILE *file = fopen("text", "w");
+  write_lines(file);
+  fclose(file);
+  file = open_text();
   flush_pushed(file, 1, "xy");
   next(file);
   fclose(file);
 
-  // What is written next goes to the start.
-  file = fopen("text", "r+");
-  flush_pushed(file, 0, "x");
-  int written = fputs("new", file) >= 0;
-  printf("  write: %d %d\n", written, fclose(file));
+  puts("  ungetwc");
   file = open_text();
+  ungetwc(L'x', file);
+  printf("  fflush: %d\n", fflush(file));
+  printf("  next: %c\n", (int)getwc(file));
+  fclose(file);
+
+  puts("  stdin, a pipe");
+  flush_pushed(stdin, 0, "x");
+  next(stdin);
+
+  puts("  memory");
+  char text[] = "abc\n";
+  file = fmemopen(text, sizeof text - 1, "r");
+  flush_pushed(file, 1, "ax");
   next(file);
   fclose(file);
 
-  // ungetwc is left alone: glibc keeps the character in this locale and drops it in C.UTF-8.
-  setlocale(LC_ALL, "C");
-  file = open_text();
-  ungetwc(L'x', file);
-  printf("  ungetwc, fflush: %d\n", fflush(file));
-  printf("  next: %c\n", (int)getwc(file));
+  puts("  a cookie, which fails with another error the second time");
+  const char *left = text;
+  file = fopencookie(&left, "r", (cookie_io_functions_t){.read = read_cookie, .seek = fail_twice});
+  flush_pushed(file, 0, "x");
+  next(file);
   fclose(file);
 }
 
 static const struct { const char *name; void (*run)(void); } cases[] = {
     {"flush_one", flush_one}, {"flush_all", flush_all}, {"flush_wide", flush_wide}, {"seek", seek},
-    {"reopen", reopen}, {"close_it", close_it}, {"files", files}, {"pushed", pushed},
+    {"reopen", reopen}, {"close_it", close_it}, {"files", files},
+    {"unbuffered", unbuffered}, {"pushed", pushed}, {"old_buffer", old_buffer}, {"kept", kept},
 };
 
 int main(int argc, char **argv) {
