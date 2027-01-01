@@ -83,6 +83,14 @@ IMPORTS
     timeout 120 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
       "$work/shm-race.wasm"
   fi
+  # Children with a copy of the memory. Only the host of the fork-call guest makes one.
+  if [[ "$target" == *-threads ]]; then
+    "${cc[@]}" -pthread -I "$repo_root/libc-bottom-half/headers/private" \
+      "$repo_root/scripts/fork-mappings.c" -lwasi-emulated-mman \
+      -Wl,--import-memory,--export-memory,--max-memory=33554432 -o "$work/fork-mappings.wasm"
+    diff -u <(echo 'fork mappings ok') \
+      <(timeout 60 node "$repo_root/scripts/fork-call-host.mts" "$work/fork-mappings.wasm")
+  fi
 }
 
 check_shared_memory
