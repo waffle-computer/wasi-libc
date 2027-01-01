@@ -122,6 +122,8 @@ struct change {
   int prot;
   struct map *old;
   bool may_move;
+  // The host has answered this request before.
+  bool asked;
   // An existing copy that this change also claims.
   struct allocation *target;
   // Somebody else claims the target. The caller releases the source, waits
@@ -203,18 +205,25 @@ static bool must_move(const struct change *c, const __waffle_mapping_t *plan) {
          (uintptr_t)plan->base + plan->bias != (uintptr_t)c->old->addr;
 }
 
-// The caller releases the target, also after an error.
+// The host shares no memory with this program, or not this file. A host without
+// the call shares nothing. Only the first answer to an mmap can say that. After
+// any other answer it is a real error.
+static bool shares_nothing(const struct change *c, int error) {
+  return c->op == __WAFFLE_MAP && !c->asked &&
+         (error == ENOTSUP || error == ENOSYS);
+}
+
+// The caller releases the target, also after an error. The result is negative
+// if the host shares nothing.
 static int negotiate(struct change *c, __waffle_mapping_t *out) {
   int error;
-  bool first = c->op == __WAFFLE_MAP;
   bool refused = false;
   do {
     __waffle_mapping_t plan;
     error = mapping_call(c, NULL, NULL, 0, &plan);
-    // After any other answer this would be a real error.
-    if (first && error == ENOTSUP)
-      return NOT_SHARED;
-    first = false;
+    if (shares_nothing(c, error))
+      return -error;
+    c->asked = true;
     if (error == EAGAIN)
       pause_before_query();
     if (error)
@@ -299,10 +308,11 @@ static int map_or_remap(struct map *map, struct change *c, void **result) {
   return error;
 }
 
+// A negative result is the error of a host that shares nothing.
 static int map_shared(struct map *map, int fd, off_t offset, int prot,
                       void **result) {
   if (!__waffle_mmap_shared_hook)
-    return NOT_SHARED;
+    return -ENOTSUP;
   struct change c = {.op = __WAFFLE_MAP,
                      .fd = fd,
                      .offset = offset,
@@ -311,11 +321,18 @@ static int map_shared(struct map *map, int fd, off_t offset, int prot,
   if (!(map->flags & MAP_ANON))
     return map_or_remap(map, &c, result);
 
+  // Memory of its own needs no file, so ask before making one.
+  c.fd = -1;
+  c.offset = 0;
+  __waffle_mapping_t out;
+  int error = mapping_call(&c, NULL, NULL, 0, &out);
+  if (shares_nothing(&c, error))
+    return -error;
+  c.asked = true;
   c.fd = memfd_create("mmap", MFD_CLOEXEC);
   if (c.fd < 0)
     return errno;
-  c.offset = 0;
-  int error = ftruncate(c.fd, c.length) ? errno : map_or_remap(map, &c, result);
+  error = ftruncate(c.fd, c.length) ? errno : map_or_remap(map, &c, result);
   // Even a close error cannot undo a committed mapping.
   (void)__close_nocancel(c.fd);
   return error;

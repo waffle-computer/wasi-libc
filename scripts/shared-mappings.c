@@ -42,6 +42,8 @@ static struct {
   // The answer to the query after a retry.
   int later_error;
   int retry, lost_race, query_only, claimed;
+  // An anonymous mmap asks a first question, before it has a file.
+  int fileless;
   // A refused commit with the reason gone or still there at the next query.
   struct cover *replacement;
   int refuse;
@@ -221,13 +223,30 @@ static int commit(void *copy, void *twin, size_t capacity,
   return 0;
 }
 
+static int create_error, truncate_error, anonymous_open, closes;
+
+// A host that shares memory finds no file there. Without a target the caller
+// goes no further.
+static int refuse_fileless(int fd, off_t offset, size_t length, int prot,
+                           size_t capacity) {
+  assert(fd == -1 && !offset && !capacity && !anonymous_open);
+  assert(length == call.length && prot == call.prot);
+  call.fileless = 0;
+  if (!call.target)
+    call.phase = DONE;
+  return EBADF;
+}
+
 uint32_t __wrap___waffle_runtime_fs_mmap_shared(uint32_t op, int fd,
                                                 int64_t offset, uint32_t length,
                                                 uint32_t prot, void *old,
                                                 uint32_t old_length, void *copy,
                                                 void *twin, uint32_t capacity,
                                                 __waffle_mapping_t *out) {
-  assert(call.phase != DONE && op == call.op && fd == call.fd);
+  assert(call.phase != DONE && op == call.op);
+  if (call.fileless)
+    return refuse_fileless(fd, offset, length, prot, capacity);
+  assert(fd == call.fd);
   assert(offset == call.offset && old_length == call.old_length);
   if (call.other_sync && old == call.other_sync) {
     call.other_sync = call.old;
@@ -259,7 +278,6 @@ uint32_t __wrap___waffle_runtime_fs_mmap_shared(uint32_t op, int fd,
   return call.error;
 }
 
-static int create_error, truncate_error, anonymous_open, closes;
 uint32_t anonymous_file(uint32_t flags, uint32_t *fd) {
   assert(!anonymous_open && flags == MFD_CLOEXEC);
   if (create_error)
@@ -293,24 +311,30 @@ int __wrap_close(int fd) {
   return 0;
 }
 
+static void expect_anonymous(struct cover *target) {
+  expect_map(2 * PAGE, RW, target);
+  call.fd = ANON_FD;
+  call.fileless = 1;
+}
+
 static void anonymous(void) {
   const int flags = MAP_SHARED | MAP_ANONYMOUS;
   create_error = EMFILE;
+  expect_anonymous(NULL);
   FAILS(mmap(NULL, PAGE + 1, RW, flags, -1, 0), MAP_FAILED, EMFILE);
   assert(!closes);
   create_error = 0;
   truncate_error = EFBIG;
+  expect_anonymous(NULL);
   FAILS(mmap(NULL, PAGE + 1, RW, flags, -1, 0), MAP_FAILED, EFBIG);
   assert(closes == 1 && !anonymous_open);
   truncate_error = 0;
   struct cover a = {.bytes = 2 * PAGE};
-  expect_map(2 * PAGE, RW, &a);
-  call.fd = ANON_FD;
+  expect_anonymous(&a);
   call.error = ENOSPC;
   FAILS(mmap(NULL, PAGE + 1, RW, flags, -1, 0), MAP_FAILED, ENOSPC);
   assert(closes == 2 && !anonymous_open && !active);
-  expect_map(2 * PAGE, RW, &a);
-  call.fd = ANON_FD;
+  expect_anonymous(&a);
   char *p = mmap(NULL, PAGE + 1, RW, flags, -1, 0);
   assert(p == a.base && active == 2 && closes == 3 && !anonymous_open);
   for (size_t i = 0; i < a.bytes; i++)
@@ -324,19 +348,22 @@ static void anonymous(void) {
 }
 
 extern int read_error;
-static void expect_not_shared(size_t length, int prot) {
+static void expect_not_shared(size_t length, int prot, int error) {
   expect_map(length, prot, NULL);
-  call.query_error = ENOTSUP;
+  call.query_error = error;
 }
 
-// The host shares no memory with this program, and hears of nothing more.
-static void copied_file(void) {
-  expect_not_shared(PAGE, PROT_READ);
+// The host shares no memory with this program, or doesn't have the call. It
+// hears of nothing more.
+static void copied_file(int error) {
+  expect_not_shared(PAGE, PROT_READ, error);
   char *p = mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0);
   assert(p != MAP_FAILED && active == 1 && !memcmp(p, "abcd", 5));
   for (size_t i = 4; i < PAGE; i++)
     assert(!p[i]);
-  assert(!msync(p, 4, MS_SYNC) && !msync(p, PAGE, MS_ASYNC | MS_INVALIDATE));
+  assert(!msync(p, 4, MS_SYNC) && !msync(p, PAGE, MS_ASYNC) && !msync(p, 1, 0));
+  FAILS(msync(p, 1, MS_INVALIDATE), -1, ENOTSUP);
+  FAILS(msync(p, PAGE, MS_SYNC | MS_INVALIDATE), -1, ENOTSUP);
   FAILS(madvise(p, PAGE, MADV_DONTNEED), -1, ENOTSUP);
   FAILS(mremap(p, 4, PAGE + 1, MREMAP_MAYMOVE), MAP_FAILED, ENOTSUP);
   assert(mremap(p, PAGE, 4, 0) == p && !memcmp(p, "abcd", 4));
@@ -344,7 +371,7 @@ static void copied_file(void) {
 }
 
 static void copy_stays_readable(void) {
-  expect_not_shared(PAGE, PROT_READ);
+  expect_not_shared(PAGE, PROT_READ, ENOTSUP);
   char *p = mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0);
   assert(p != MAP_FAILED && !mprotect(p, PAGE, PROT_READ));
   FAILS(mprotect(p, 1, RW), -1, ENOTSUP);
@@ -352,12 +379,36 @@ static void copy_stays_readable(void) {
   assert(!munmap(p, 4) && !active);
 }
 
-static void writer_needs_sharing(void) {
+// A range that only ends in a copy, or only begins in one, needs its file too.
+static void copy_beside_shared(int copy_first) {
+  struct cover a = {.bytes = PAGE};
+  char *shared = pair + (copy_first ? PAGE : 0);
+  adjacent = 1;
+  for (int copy = copy_first; active < 2; copy = !copy) {
+    if (copy)
+      expect_not_shared(PAGE, PROT_READ, ENOTSUP);
+    else
+      expect_map(PAGE, PROT_READ, &a);
+    assert(mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0) != MAP_FAILED);
+  }
+  adjacent = 0;
+  assert(a.base == shared);
+  FAILS(mprotect(pair, 2 * PAGE, RW), -1, ENOTSUP);
+  FAILS(msync(pair, 2 * PAGE, MS_SYNC | MS_INVALIDATE), -1, ENOTSUP);
+  expect(__WAFFLE_SYNC, shared, PAGE, 0, 0, NULL);
+  assert(!msync(pair, 2 * PAGE, MS_SYNC));
+  expect(__WAFFLE_SYNC, shared, PAGE, 0, 0, NULL);
+  assert(!msync(shared, PAGE, MS_SYNC | MS_INVALIDATE));
+  expect_drop(shared, PAGE, &a);
+  assert(!munmap(shared, PAGE));
+  assert(!munmap(pair + (copy_first ? 0 : PAGE), PAGE) && !active);
+}
+
+static void writer_needs_sharing(int error) {
   const int writes[] = {RW, PROT_WRITE};
   for (size_t i = 0; i < 2; i++) {
-    expect_not_shared(PAGE, writes[i]);
-    FAILS(mmap(NULL, 4, writes[i], MAP_SHARED, FILE_FD, 0), MAP_FAILED,
-          ENOTSUP);
+    expect_not_shared(PAGE, writes[i], error);
+    FAILS(mmap(NULL, 4, writes[i], MAP_SHARED, FILE_FD, 0), MAP_FAILED, error);
   }
   assert(!active);
 }
@@ -366,7 +417,7 @@ static void unreadable(void) {
   const int errors[][2] = {{ESPIPE, ENODEV}, {EISDIR, ENODEV}, {EIO, EIO}};
   for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); i++) {
     read_error = errors[i][0];
-    expect_not_shared(PAGE, PROT_READ);
+    expect_not_shared(PAGE, PROT_READ, ENOTSUP);
     FAILS(mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0), MAP_FAILED,
           errors[i][1]);
   }
@@ -376,7 +427,7 @@ static void unreadable(void) {
 
 // Only the first answer can say that this program shares nothing.
 static void other_refusals(void) {
-  const int errors[] = {ENODEV, EACCES, EBADF, ENOSYS, ENOMEM, EINVAL};
+  const int errors[] = {ENODEV, EACCES, EBADF, ENOMEM, EINVAL};
   for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); i++) {
     expect_map(PAGE, PROT_READ, NULL);
     call.query_error = errors[i];
@@ -386,29 +437,38 @@ static void other_refusals(void) {
   assert(!active);
 }
 
-static void late_refusal(void) {
+static void late_refusal(int error) {
   struct cover a = {.bytes = PAGE};
   expect_map(PAGE, PROT_READ, &a);
   call.retry = 1;
-  call.later_error = ENOTSUP;
-  FAILS(mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0), MAP_FAILED, ENOTSUP);
+  call.later_error = error;
+  FAILS(mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0), MAP_FAILED, error);
   expect_map(PAGE, PROT_READ, &a);
-  call.error = ENOTSUP;
-  FAILS(mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0), MAP_FAILED, ENOTSUP);
-  assert(!active);
+  call.error = error;
+  FAILS(mmap(NULL, 4, PROT_READ, MAP_SHARED, FILE_FD, 0), MAP_FAILED, error);
+  a.bytes = 2 * PAGE;
+  expect_anonymous(&a);
+  call.query_error = error;
+  FAILS(mmap(NULL, PAGE + 1, RW, MAP_SHARED | MAP_ANONYMOUS, -1, 0), MAP_FAILED,
+        error);
+  assert(!active && !anonymous_open);
 }
 
-static void own_anonymous(void) {
+// Memory of its own takes no descriptor and no file, not even for a moment.
+static void own_anonymous(int error) {
   int before = closes;
-  expect_not_shared(2 * PAGE, RW);
-  call.fd = ANON_FD;
+  create_error = EMFILE;
+  expect_not_shared(2 * PAGE, RW, error);
+  call.fd = -1;
   char *p = mmap(NULL, PAGE + 1, RW, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  create_error = 0;
   assert(p != MAP_FAILED && active == 1);
-  assert(closes == before + 1 && !anonymous_open);
+  assert(closes == before && !anonymous_open);
   for (size_t i = 0; i < 2 * PAGE; i++)
     assert(!p[i]);
   p[PAGE] = 77;
-  assert(!mprotect(p, 2 * PAGE, RW) && !msync(p, 2 * PAGE, MS_SYNC));
+  assert(!mprotect(p, 2 * PAGE, RW));
+  assert(!msync(p, 2 * PAGE, MS_SYNC | MS_INVALIDATE));
   assert(!madvise(p, 2 * PAGE, MADV_DONTNEED) && p[PAGE] == 77);
   p = mremap(p, 2 * PAGE, 3 * PAGE, MREMAP_MAYMOVE);
   assert(p != MAP_FAILED && p[PAGE] == 77 && !p[2 * PAGE] && active == 1);
@@ -848,13 +908,19 @@ void shared_mappings(void) {
   assert(!active);
   failures();
   anonymous();
-  copied_file();
+  copied_file(ENOTSUP);
+  copied_file(ENOSYS);
   copy_stays_readable();
-  writer_needs_sharing();
+  copy_beside_shared(0);
+  copy_beside_shared(1);
+  writer_needs_sharing(ENOTSUP);
+  writer_needs_sharing(ENOSYS);
   unreadable();
   other_refusals();
-  late_refusal();
-  own_anonymous();
+  late_refusal(ENOTSUP);
+  late_refusal(ENOSYS);
+  own_anonymous(ENOTSUP);
+  own_anonymous(ENOSYS);
   holes();
   sync_neighbors();
   aliases();

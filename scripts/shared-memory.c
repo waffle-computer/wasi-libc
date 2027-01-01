@@ -202,11 +202,16 @@ static void stock_files(void) {
   assert(p != MAP_FAILED && !p[0] && !memcmp(p + PAGE, "key\0\0", 5));
   assert(pwrite(fd, "x", 1, PAGE) == 1 && p[PAGE] == 'k');
   assert(pwrite(fd, "k", 1, PAGE) == 1);
-  assert(!msync(p, 2 * PAGE, MS_SYNC | MS_INVALIDATE));
+  assert(!msync(p, 2 * PAGE, MS_SYNC) && !msync(p, 1, MS_ASYNC));
+  FAILS(msync(p, 2 * PAGE, MS_SYNC | MS_INVALIDATE), -1, ENOTSUP);
+  FAILS(msync(p + PAGE, 1, MS_INVALIDATE), -1, ENOTSUP);
   assert(!mprotect(p, 2 * PAGE, PROT_READ));
   FAILS(mprotect(p, 2 * PAGE, RW), -1, ENOTSUP);
   FAILS(mprotect(p, 1, RW), -1, ENOTSUP);
   FAILS(mprotect(p + PAGE, 1, RW), -1, ENOTSUP);
+  // Ranges that begin below the copy or end above it.
+  FAILS(mprotect(p - PAGE, 2 * PAGE, RW), -1, ENOTSUP);
+  FAILS(mprotect(p + PAGE, 2 * PAGE, RW), -1, ENOTSUP);
   assert(!mprotect(p + 2 * PAGE, PAGE, RW) && !mprotect(p - PAGE, PAGE, RW));
   FAILS(munmap(p, PAGE), -1, EINVAL);
   FAILS(mremap(p, 2 * PAGE, 3 * PAGE, MREMAP_MAYMOVE), MAP_FAILED, ENOTSUP);
@@ -217,7 +222,7 @@ static void stock_files(void) {
   p = mmap(NULL, 1, RW, MAP_SHARED | MAP_ANON, -1, 0);
   assert(p != MAP_FAILED && !p[0] && !mprotect(p, PAGE, RW));
   p[0] = 77;
-  assert(!msync(p, 1, MS_SYNC) && p[0] == 77 && !munmap(p, 1));
+  assert(!msync(p, 1, MS_SYNC | MS_INVALIDATE) && p[0] == 77 && !munmap(p, 1));
   assert(lseek(fd, 0, SEEK_CUR) == 2);
   assert(!close(fd));
   // The guest has a 32 MiB limit. Leaking failed snapshots would exhaust it.

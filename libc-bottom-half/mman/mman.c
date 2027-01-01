@@ -154,9 +154,6 @@ static size_t page_index(const struct map *map, uintptr_t addr) {
   return (addr - (uintptr_t)map->addr) / PAGESIZE;
 }
 
-// No errno: this program can share no memory with others, or not this file.
-enum { NOT_SHARED = -1 };
-
 #include "shared.h"
 #include "unmap.h"
 
@@ -222,12 +219,12 @@ static int map_private(struct map *map, int fd, off_t offset, size_t length,
 
 // A program that cannot share gets memory of its own, as from MAP_PRIVATE. That
 // serves a reader, who misses only later changes. It would lose what a writer
-// stores, so a writable mapping of a file fails.
+// stores, so a writable mapping of a file fails with the host's refusal.
 static int map_not_shared(struct map *map, int fd, off_t offset, size_t length,
-                          int prot, void **result) {
+                          int prot, int refusal, void **result) {
   bool file = !(map->flags & MAP_ANON);
   if (file && (prot & PROT_WRITE))
-    return ENOTSUP;
+    return refusal;
   int error = map_private(map, fd, offset, length, result);
   // What has no offset or is a directory cannot be mapped at all.
   return error == ESPIPE || error == EISDIR ? ENODEV : error;
@@ -262,7 +259,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
   if (!map)
     return map_error(ENOMEM);
 
-  int error = NOT_SHARED;
+  int error = -ENOTSUP;
   if (type == MAP_PRIVATE)
     error = map_private(map, fd, offset, length, &addr);
 #ifdef __wasip1__
@@ -274,8 +271,8 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
     complete_change();
   }
 #endif
-  if (error == NOT_SHARED)
-    error = map_not_shared(map, fd, offset, length, prot, &addr);
+  if (error < 0)
+    error = map_not_shared(map, fd, offset, length, prot, -error, &addr);
   if (!error)
     return addr;
   free(map);
@@ -520,7 +517,8 @@ static bool touches_shared_locked(uintptr_t begin, uintptr_t end) {
   return false;
 }
 
-// A store in such a copy would never reach the file.
+// A store in such a copy would never reach the file, and no later change of the
+// file reaches the copy.
 static bool copies_file_locked(uintptr_t begin, uintptr_t end) {
   for (struct map *m = mappings; m; m = m->next) {
     uintptr_t start = (uintptr_t)m->addr;
@@ -532,10 +530,12 @@ static bool copies_file_locked(uintptr_t begin, uintptr_t end) {
 }
 
 // Validate the whole span before the first operation. A sync of several
-// copies flushes each once.
-static int shared_range(uintptr_t begin, size_t length, int prot) {
+// copies flushes each once. A caller that `needs_file` wants to write to it or
+// to see its latest bytes.
+static int shared_range(uintptr_t begin, size_t length, int prot,
+                        bool needs_file) {
   STRONG_LOCK(mappings_lock);
-  if ((prot & PROT_WRITE) && copies_file_locked(begin, begin + length)) {
+  if (needs_file && copies_file_locked(begin, begin + length)) {
     STRONG_UNLOCK(mappings_lock);
     return ENOTSUP;
   }
@@ -633,7 +633,7 @@ int mprotect(void *addr, size_t length, int prot) {
   uint64_t memory_size = (uint64_t)__builtin_wasm_memory_size(0) * PAGESIZE;
   if (begin + rounded > memory_size)
     return status(ENOMEM);
-  return status(shared_range(begin, rounded, prot));
+  return status(shared_range(begin, rounded, prot, prot & PROT_WRITE));
 }
 
 int msync(void *addr, size_t length, int flags) {
@@ -648,7 +648,8 @@ int msync(void *addr, size_t length, int flags) {
   int error = validate_aligned_span(addr, length, &rounded);
   if (error)
     return status(error);
-  return status(shared_range((uintptr_t)addr, rounded, PROT_NONE));
+  return status(
+      shared_range((uintptr_t)addr, rounded, PROT_NONE, flags & MS_INVALIDATE));
 }
 
 int madvise(void *addr, size_t length, int advice) {

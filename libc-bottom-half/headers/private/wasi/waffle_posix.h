@@ -69,18 +69,20 @@ typedef struct __waffle_filestat_ext {
 
 // The Waffle profile's hooks. waffle-fs-hooks.c defines each over a
 // runtime_fs import; a plain link leaves them null and imports nothing new.
-// Filesystem operations return a WASI errno. The cwd, open, truncate, memfd,
-// seal and mapping hooks' answers are final, ENOSYS included.
+// Filesystem operations return a WASI errno. The cwd, open, truncate, memfd
+// and seal hooks' answers are final, ENOSYS included.
 // For the others, ENOSYS means the host has no such support, and the
 // caller falls back to plain Preview 1. For system information that means
-// one CPU and release "0.0.0", just as when the profile is absent.
+// one CPU and release "0.0.0", just as when the profile is absent. For mmap
+// it means that nothing can be shared.
 #ifdef __WAFFLE_PROFILE_HOOKS_DEFINED
 #define __WAFFLE_HOOK
 #else
 #define __WAFFLE_HOOK __attribute__((__weak__))
 #endif
 // Without these hooks, memfd_create fails with ENOSYS, seal operations
-// with EINVAL, and all shared mappings with ENOTSUP.
+// with EINVAL, and writable shared mappings of a file with ENOTSUP. Other
+// shared mappings get memory of their own.
 __WAFFLE_HOOK extern __wasi_errno_t
 __waffle_memfd_create_hook(const char *name, uint32_t len, uint32_t flags,
                            uint32_t *fd);
