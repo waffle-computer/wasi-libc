@@ -3516,6 +3516,7 @@ fi
 if [[ "$target" == *-threads ]]; then
   source "$repo_root/scripts/threaded-fork.sh"
   source "$repo_root/scripts/sem-eintr.sh"
+  source "$repo_root/scripts/malloc-lock.sh"
 fi
 
 # 10d. Entry shapes (0-arg, 2-arg, 3-arg with waffle-main-envp.o, reactor) under plain and LTO,
