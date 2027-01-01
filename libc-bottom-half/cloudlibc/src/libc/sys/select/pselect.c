@@ -7,7 +7,13 @@
 #include <wasi/api.h>
 #include <errno.h>
 #include <poll.h>
+#include <stdlib.h>
+#include <wasi/waffle_cancel.h>
 #include <wasi/waffle_poll.h>
+
+// Waffle: the sets together can name 3 * FD_SETSIZE descriptors, and a thread
+// may have a stack of 64 KiB, so only a short list is on it.
+#define STACK_ENTRIES 8
 
 #ifdef __wasip1__
 #include <wasi/waffle_posix.h>
@@ -29,27 +35,13 @@ static int remove_exception_only(const struct pollfd *fds, size_t *count) {
 }
 #endif
 
-int __waffle_select_point(int nfds, fd_set *restrict readfds,
-                          fd_set *restrict writefds, fd_set *restrict errorfds,
-                          const struct timespec *restrict timeout,
-                          const struct __waffle_poll_mask *mask) {
-  // Negative file descriptor upperbound.
-  if (nfds < 0) {
-    errno = EINVAL;
-    return -1;
-  }
-
-  // Replace NULL pointers by the empty set.
-  fd_set empty;
-  FD_ZERO(&empty);
-  if (readfds == NULL)
-    readfds = &empty;
-  if (writefds == NULL)
-    writefds = &empty;
-  if (errorfds == NULL)
-    errorfds = &empty;
-
-  struct pollfd poll_fds[readfds->__nfds + writefds->__nfds + errorfds->__nfds];
+// poll_fds has room for every descriptor of the three sets.
+static int select_with_list(int nfds, fd_set *restrict readfds,
+                            fd_set *restrict writefds,
+                            fd_set *restrict errorfds,
+                            const struct timespec *restrict timeout,
+                            const struct __waffle_poll_mask *mask,
+                            struct pollfd *poll_fds) {
   size_t poll_nfds = 0;
 
   // Combine the event bits when the same file descriptor appears in more than
@@ -134,4 +126,56 @@ int __waffle_select_point(int nfds, fd_set *restrict readfds,
   }
 
   return readfds->__nfds + writefds->__nfds + errorfds->__nfds;
+}
+
+static int select_checked(int nfds, fd_set *restrict readfds,
+                          fd_set *restrict writefds, fd_set *restrict errorfds,
+                          const struct timespec *restrict timeout,
+                          const struct __waffle_poll_mask *mask) {
+  // Negative file descriptor upperbound.
+  if (nfds < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  // Replace NULL pointers by the empty set.
+  fd_set empty;
+  FD_ZERO(&empty);
+  if (readfds == NULL)
+    readfds = &empty;
+  if (writefds == NULL)
+    writefds = &empty;
+  if (errorfds == NULL)
+    errorfds = &empty;
+
+  // malloc is safe here for the same reason as in ppoll.
+  struct pollfd few[STACK_ENTRIES];
+  struct pollfd *poll_fds = few;
+  size_t count = readfds->__nfds + writefds->__nfds + errorfds->__nfds;
+  if (count > STACK_ENTRIES) {
+    poll_fds = malloc(count * sizeof(*poll_fds));
+    if (poll_fds == NULL) {
+      errno = ENOMEM;
+      return -1;
+    }
+  }
+  int ready = select_with_list(nfds, readfds, writefds, errorfds, timeout, mask,
+                               poll_fds);
+  if (poll_fds != few) {
+    int saved = errno;
+    free(poll_fds);
+    errno = saved;
+  }
+  return ready;
+}
+
+// The wait inside is a point of its own. This one is around it, so that a
+// cancel acts only after the list is freed.
+int __waffle_select_point(int nfds, fd_set *restrict readfds,
+                          fd_set *restrict writefds, fd_set *restrict errorfds,
+                          const struct timespec *restrict timeout,
+                          const struct __waffle_poll_mask *mask) {
+  int outer = __waffle_cancel_point_enter();
+  return __waffle_cancel_point_finish(
+      outer, select_checked(nfds, readfds, writefds, errorfds, timeout, mask));
 }
