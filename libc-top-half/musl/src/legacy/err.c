@@ -1,4 +1,5 @@
 #include <err.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -7,11 +8,14 @@ extern char *__progname;
 
 void vwarn(const char *fmt, va_list ap)
 {
+	/* Writing the prefix and the message can fail and change errno. */
+	int error = errno;
 	fprintf (stderr, "%s: ", __progname);
 	if (fmt) {
 		vfprintf(stderr, fmt, ap);
 		fputs (": ", stderr);
 	}
+	errno = error;
 	perror(0);
 }
 
