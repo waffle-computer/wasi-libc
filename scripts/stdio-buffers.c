@@ -8,10 +8,29 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef __wasm__
+#include <stdnoreturn.h>
+#else
+#include <sys/wait.h>
+#endif
 
 enum { LINES = 2000, UNGET_MOST = 8, LONG_LINE = 9000, SMALL = 100 };
 
 static long offset(int fd) { return lseek(fd, 0, SEEK_CUR); }
+
+// Where fclose and exit leave the file. stdio-buffers.sh links with --wrap, and libc's own last calls
+// look. On Linux a child of fork exits, and its parent looks.
+#ifdef __wasm__
+static long closed_at;
+static int left_open = -1;
+int __real___close_nocancel(int);
+int __wrap___close_nocancel(int fd) { closed_at = offset(fd); return __real___close_nocancel(fd); }
+noreturn void __real__Exit(int);
+noreturn void __wrap__Exit(int code) {
+  dprintf(1, "exit: file at %ld\n", offset(left_open));
+  __real__Exit(code);
+}
+#endif
 
 static FILE *open_text(void) {
   FILE *file = fopen("text", "r");
@@ -101,6 +120,42 @@ static void show_update(void) {
   fclose(file);
 }
 
+static void read_lines(FILE *file, int lines) {
+  char line[SMALL];
+  for (int i = 0; i < lines; i++) fgets(line, sizeof line, file);
+}
+
+#ifdef __wasm__
+// fclose leaves the file where the program stopped reading. So does glibc since 2.41; an older one
+// leaves it behind the buffer, so this isn't compared.
+static void check_fclose(int lines) {
+  FILE *file = open_text();
+  read_lines(file, lines);
+  long stopped_at = ftell(file);
+  int closed = fclose(file);
+  if (!closed && closed_at == stopped_at) return;
+  printf("%d lines, fclose %d: file at %ld, not %ld\n", lines, closed, closed_at, stopped_at);
+}
+#endif
+
+// A file that is still open when the program ends, after every other output.
+static void show_exit(int lines) {
+  FILE *file = open_text();
+  int fd = fileno(file);
+  fflush(stdout);
+#ifdef __wasm__
+  left_open = fd;
+#else
+  if (fork()) {
+    wait(NULL);
+    dprintf(1, "exit: file at %ld\n", offset(fd));
+    _exit(0);
+  }
+#endif
+  read_lines(file, lines);
+  exit(0);
+}
+
 int main(void) {
   static const int modes[] = {_IOFBF, _IOLBF, _IONBF};
   static const size_t sizes[] = {1, 1023, 1024, 4095, 4096, 4097, 10000};
@@ -115,5 +170,8 @@ int main(void) {
   for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) show_sizes(sizes[i]);
   show_long_line();
   show_update();
-  return 0;
+#ifdef __wasm__
+  for (int lines = 1; lines < LINES; lines *= 6) check_fclose(lines);
+#endif
+  show_exit(3);
 }

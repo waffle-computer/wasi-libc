@@ -77,6 +77,8 @@ extern WAFFLE_WEAK_HIDDEN void __pthread_key_atfork(int who);
 extern WAFFLE_WEAK_HIDDEN void __waffle_tl_atfork(int who);
 // pthread_kill names the child's leader as the image's main thread.
 extern WAFFLE_WEAK_HIDDEN void __waffle_pthread_kill_atfork(pthread_t self);
+// Frees the streams that threads of the parent held.
+extern WAFFLE_WEAK_HIDDEN void __waffle_stdio_atfork(int tid);
 hidden void __malloc_atfork(int who);
 
 // Only the caller restored in the child takes this path. The ordinary
@@ -215,6 +217,7 @@ __attribute__((__noinline__)) static void reset_child_state(pthread_t self) {
   reset_blocking_words();
   volatile int *syslog = &__waffle_syslog_lock;
   if (syslog) a_store(syslog, 0);
+  if (__waffle_stdio_atfork) __waffle_stdio_atfork(self->tid);
   volatile int *ofl = &__waffle_stdio_ofl_lock;
   if (ofl) a_store(ofl, 0);
   __reset_ptc();

@@ -250,8 +250,8 @@ __stdio_read
 __stdio_seek
 __stdio_write
 __stdout_FILE
+__stdout_begin
 __stdout_used
-__stdout_write
 __stpcpy
 __stpncpy
 __strcasecmp_l
@@ -329,7 +329,7 @@ __wasi_stdio_read_needed
 __wasi_stdio_seek
 __wasi_stdio_seek_needed
 __wasi_stdio_sn_write
-__wasi_stdio_stdout_write_needed
+__wasi_stdio_stdout_begin_needed
 __wasi_stdio_string_read
 __wasi_stdio_sw_write
 __wasi_stdio_wcsto_init

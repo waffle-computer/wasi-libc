@@ -299,8 +299,8 @@ __stdio_read
 __stdio_seek
 __stdio_write
 __stdout_FILE
+__stdout_begin
 __stdout_used
-__stdout_write
 __stpcpy
 __stpncpy
 __strcasecmp_l
@@ -459,6 +459,7 @@ __waffle_sleep_poll_hook
 __waffle_sleep_read_hook
 __waffle_spawnp_with_path
 __waffle_stack_drops
+__waffle_stdio_atfork
 __waffle_stdio_ofl_lock
 __waffle_suspend_point
 __waffle_sync_hook
@@ -541,7 +542,7 @@ __wasi_stdio_read_needed
 __wasi_stdio_seek
 __wasi_stdio_seek_needed
 __wasi_stdio_sn_write
-__wasi_stdio_stdout_write_needed
+__wasi_stdio_stdout_begin_needed
 __wasi_stdio_string_read
 __wasi_stdio_sw_write
 __wasi_stdio_wcsto_init

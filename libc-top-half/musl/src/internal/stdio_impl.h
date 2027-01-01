@@ -98,7 +98,11 @@ void __unlockfile(FILE *);
 
 hidden size_t __stdio_read(FILE *, unsigned char *, size_t);
 hidden size_t __stdio_write(FILE *, const unsigned char *, size_t);
+#ifdef __wasilibc_unmodified_upstream
 hidden size_t __stdout_write(FILE *, const unsigned char *, size_t);
+#else
+hidden void __stdout_begin(FILE *);
+#endif
 hidden off_t __stdio_seek(FILE *, off_t, int);
 hidden int __stdio_close(FILE *);
 
@@ -110,7 +114,7 @@ hidden int __wasi_stdio_close(FILE *);
 
 extern hidden const unsigned char __wasi_stdio_read_needed;
 extern hidden const unsigned char __wasi_stdio_write_needed;
-extern hidden const unsigned char __wasi_stdio_stdout_write_needed;
+extern hidden const unsigned char __wasi_stdio_stdout_begin_needed;
 extern hidden const unsigned char __wasi_stdio_seek_needed;
 extern hidden const unsigned char __wasi_stdio_close_needed;
 

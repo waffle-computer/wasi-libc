@@ -5,7 +5,8 @@ check_stdio_buffers() {
   local engine=()
   if [[ -n ${WASMTIME:-} ]]; then engine=("$WASMTIME" run --dir "$dir/wasm::/"); fi
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Wextra -Werror
-            -Wl,--fatal-warnings -Wl,--max-memory=268435456)
+            -Wl,--fatal-warnings -Wl,--max-memory=268435456
+            -Wl,--wrap=__close_nocancel -Wl,--wrap=_Exit)
   if [[ $target == *-threads ]]; then
     cc+=(-pthread)
     if (( ${#engine[@]} )); then engine+=(-W threads=y,shared-memory=y); fi
