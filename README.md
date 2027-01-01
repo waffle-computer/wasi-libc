@@ -83,6 +83,8 @@ With `waffle-process.o`, `isatty()` asks for the terminal's settings (`TCGETS`),
 
 On `wasm32-wasip1-threads`, a signal handler that runs while `sem_wait` or `sem_timedwait` waits ends it with `EINTR` as on Linux: `sem_timedwait` always, `sem_wait` unless the action has `SA_RESTART`. Mutexes, condition variables, read-write locks, barriers and `pthread_join` keep waiting. The first handler that interrupts a wait decides, and `EINTR` never consumes a unit. See [the check](scripts/sem-eintr.sh).
 
+On `wasm32-wasip1-threads`, a thread that needs `malloc` while another one is inside it tries for a moment and then sleeps. dlmalloc's own lock would keep trying. There is still one heap and one lock for all threads. See [the lock](dlmalloc/src/sleeping_lock.h) and [its check](scripts/malloc-lock.sh).
+
 `chown`, `fchown`, `lchown` and `fchownat` succeed when they keep the owner that `stat` reports, and fail with `EPERM` when they would give the file another one. Waffle runs a program as one user without privileges, so on Linux it couldn't give a file away either.
 
 `uname` answers `Linux`, `localhost` and `wasm32`. With `waffle-process.o` the release comes from the kernel; a plain link reports `0.0.0`.

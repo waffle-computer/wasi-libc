@@ -1,9 +1,9 @@
 // The lock of malloc.c in a program with threads. It tries for a moment and then
 // sleeps until the holder wakes it.
 //
-// __lock of musl does not fit. It does nothing while libc.need_locks is zero, and
-// a detached thread that ends still frees the stack of another one after it may
-// have set that.
+// musl's __lock doesn't fit. It does nothing while libc.need_locks is zero. When
+// the last other thread ends, the main thread may set that to zero while the
+// ending thread still has a stack to free.
 
 #ifndef SLEEPING_LOCK_H
 #define SLEEPING_LOCK_H
