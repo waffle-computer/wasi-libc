@@ -22,7 +22,8 @@ check_stdout_buffer() {
     if [[ $system == wasm ]]; then run=("${engine[@]}" "$dir/buffer.wasm"); fi
     cd "$dir/$system"
     for name in printf puts putchar putc_unlocked fwrite wprintf putwchar line_buffered \
-                fully_buffered unbuffered reopened line_buffered_reopened used_reopened keeps_errno; do
+                fully_buffered unbuffered late_unbuffered late_own reopened \
+                line_buffered_reopened used_reopened keeps_errno; do
       echo "$name, pipe"
       timeout 60 "${run[@]}" "$name" 2>&1 | cat
       echo "$name, file"

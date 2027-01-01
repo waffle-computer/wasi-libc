@@ -51,6 +51,22 @@ static void line_buffered(void) { show_mode(_IOLBF); }
 static void fully_buffered(void) { show_mode(_IOFBF); }
 static void unbuffered(void) { show_mode(_IONBF); }
 
+// The text that waits goes out when setvbuf takes its buffer away.
+static void show_late(char *buffer, int mode, size_t size) {
+  printf("first\n");
+  printf("rest");
+  int result = setvbuf(stdout, buffer, mode, size);
+  direct();
+  printf("last\n");
+  direct();
+  fprintf(stderr, "setvbuf %d\n", result);
+}
+static void late_unbuffered(void) { show_late(NULL, _IONBF, 0); }
+static void late_own(void) {
+  static char own[1000];
+  show_late(own, _IOFBF, sizeof own);
+}
+
 // What a file has before and after fflush, when stdout goes there.
 static void show_file(void) {
   char text[SMALL];
@@ -102,7 +118,8 @@ static const struct { const char *name; void (*print)(const char *); void (*run)
     {"putc_unlocked", with_unlocked, NULL}, {"fwrite", with_fwrite, NULL},
     {"wprintf", with_wprintf, NULL}, {"putwchar", with_putwchar, NULL},
     {"line_buffered", NULL, line_buffered}, {"fully_buffered", NULL, fully_buffered},
-    {"unbuffered", NULL, unbuffered}, {"reopened", NULL, reopened},
+    {"unbuffered", NULL, unbuffered}, {"late_unbuffered", NULL, late_unbuffered},
+    {"late_own", NULL, late_own}, {"reopened", NULL, reopened},
     {"line_buffered_reopened", NULL, line_buffered_reopened}, {"used_reopened", NULL, used_reopened},
     {"keeps_errno", NULL, keeps_errno}, {"results", NULL, results}, {"closes", NULL, closes},
 };

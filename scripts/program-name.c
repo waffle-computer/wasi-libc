@@ -27,6 +27,7 @@ static char *early_name;
 __attribute__((constructor)) static void early(void) {
   early_name = program_invocation_name;
   printf("constructor: [%s] [%s]\n", program_invocation_name, program_invocation_short_name);
+  fflush(stdout);  // Without arguments from the host the program ends with _Exit before main.
 }
 
 static void names(char *argv0) {
