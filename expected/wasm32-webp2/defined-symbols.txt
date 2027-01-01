@@ -89,9 +89,6 @@ __get_locale
 __getdelim
 __getentropy
 __getopt_msg
-__getopt_prepare
-__getopt_short
-__getopt_state
 __gmtime_r
 __hwcap
 __inet_aton
