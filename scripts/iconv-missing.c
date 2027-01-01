@@ -102,7 +102,33 @@ static void check_written(const char *to, const char *from, const char *letter, 
   check(to, from, letter, texts);
 }
 
+// Big5-HKSCS has four letters that are two characters in Unicode, and EUC-JP lacks the second one. With a byte left
+// after the A the buffer is full, and the letter is still whole in the input.
+static void check_pairs(void) {
+  static const char *const pairs[] = {"\x88\x62", "\x88\x64", "\x88\xa3", "\x88\xa5"};
+  enum { BEFORE = 1, ONE_BYTE_LEFT = 2 };
+  for (size_t i = 0; i < COUNT(pairs); i++) {
+    struct text text = join("A", pairs[i], "Z"), rest = join("", pairs[i], "Z"), result = {0};
+    char out[ROOM], *in = text.bytes, *next = out;
+    size_t left = text.size, room = ONE_BYTE_LEFT;
+    printf("EUC-JP from BIG5-HKSCS, pair %zu:", i);
+    convert("EUC-JP", "BIG5-HKSCS", text, ONE_BYTE_LEFT);
+
+    iconv_t cd = iconv_open("EUC-JP", "BIG5-HKSCS");
+    iconv(cd, &in, &left, &next, &room);
+    int whole = in == text.bytes + BEFORE && left == rest.size && !memcmp(in, rest.bytes, left);
+    room = ROOM - BEFORE;
+    errno = 0;
+    size_t status = iconv(cd, &in, &left, &next, &room);
+    iconv_close(cd);
+    printf(" %s, then %s", whole ? "whole" : "broken", status == (size_t)-1 && errno == EILSEQ ? "EILSEQ" : "?");
+    printf(", as UTF-8 %s", encode("UTF-8", "BIG5-HKSCS", rest, &result) ? "" : "refused ");
+    printf("%.*s\n", (int)result.size, result.bytes);
+  }
+}
+
 int main(void) {
+  check_pairs();
   for (size_t to = 0; to < COUNT(targets); to++) {
     for (size_t i = 0; i < COUNT(targets); i++) check_letters(targets[to], targets[i]);
     for (size_t i = 0; i < COUNT(complete); i++) check_letters(targets[to], complete[i]);

@@ -624,8 +624,8 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			} else {
 				c = uni_to_jis(c);
 			}
-			if (*outb < 2) goto toobig;
 			if (!c) goto missing;
+			if (*outb < 2) goto toobig;
 			*(*out)++ = c/256 + 0x80;
 			*(*out)++ = c%256 + 0x80;
 			*outb -= 2;
@@ -703,9 +703,9 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 	return x;
 	/* Waffle: the target has no such character. Upstream writes '*' and
 	 * goes on. This stops in front of it as glibc does, and a full buffer
-	 * comes first. */
+	 * comes first. EUC-JP is full there when only one byte is left. */
 missing:
-	if (!*outb) goto toobig;
+	if (*outb < 1 + (totype==EUC_JP)) goto toobig;
 	err = EILSEQ;
 	goto unconverted;
 toobig:
