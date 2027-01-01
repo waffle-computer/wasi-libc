@@ -38,6 +38,13 @@ runs:
         fi
         verify_llvm_archive "$LLVM_ARCHIVE"
 
+    # scripts/fork-call-host.mts needs exception references and type stripping.
+    - name: Install Node.js
+      if: inputs.threads == 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: 26
+
     - name: Cache Wasmtime archives
       uses: actions/cache@v4
       with:

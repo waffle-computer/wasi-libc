@@ -4,12 +4,12 @@
 
 #ifndef __wasilibc_unmodified_upstream
 __STDIO_USE_OPS(
-	&__wasi_stdio_stdout_write_needed,
+	&__wasi_stdio_stdout_begin_needed,
 	&__wasi_stdio_seek_needed,
 	&__wasi_stdio_close_needed);
 #endif
 
-static unsigned char buf[BUFSIZ+UNGET];
+static unsigned char buf[STREAM_BUFFER+UNGET];
 hidden FILE __stdout_FILE = {
 	.buf = buf+UNGET,
 	.buf_size = sizeof buf-UNGET,

@@ -2,7 +2,8 @@
 
 int iswlower(wint_t wc)
 {
-	return towupper(wc) != wc;
+	/* Waffle: U+00DF is lower case without an upper case letter. */
+	return towupper(wc) != wc || wc == 0xdf;
 }
 
 int __iswlower_l(wint_t c, locale_t l)

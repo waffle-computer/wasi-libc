@@ -2,6 +2,13 @@
 #include <stdatomic.h>
 #endif
 
+#ifdef __wasip1__
+#include <wasi/command-args.h>
+
+// A reactor has no command line. This one wins over libc.a's, which reads the arguments.
+void __wasilibc_init_progname(void) {}
+#endif
+
 extern void __wasm_call_ctors(void);
 
 #include "wasip3_symbol_references.h"

@@ -1,13 +1,14 @@
-// getrlimit, setrlimit, prlimit and sysconf(_SC_OPEN_MAX) over the
-// __waffle_prlimit_hook that waffle-process.o defines.
+// getrlimit, setrlimit, prlimit, sysconf(_SC_OPEN_MAX) and
+// sysconf(_SC_CHILD_MAX) over the __waffle_prlimit_hook that waffle-process.o
+// defines.
 // - Without the hook every call fails with ENOSYS, and sysconf(_SC_OPEN_MAX)
 //   and sysconf(_SC_CHILD_MAX) report an indeterminate -1 with errno left
 //   alone.
 // - With -DFAKE_HOOK the program defines the hook itself, keeping one table
 //   as the kernel would, and checks that a negative result becomes errno, that
 //   RLIMIT_STACK starts at the linked stack, never rises above it and never
-//   reaches the kernel's table, that sysconf reads the NOFILE soft limit, and
-//   that the 64-bit names are the same calls.
+//   reaches the kernel's table, that sysconf reads the NOFILE and NPROC soft
+//   limits, and that the 64-bit names are the same calls.
 // Wasmtime has no runtime_proc, so the run guest imports nothing from it.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -35,6 +36,7 @@ static void expect(int ok, const char *what) {
 #ifdef FAKE_HOOK
 #define SELF 42
 #define OPEN_FILES 4096
+#define PROCESSES 512
 #define LARGE_STACK (8ull << 20)
 // What the kernel's table holds for RLIMIT_STACK: less than any linked stack, as
 // a program that stored its own limit there would leave its child.
@@ -129,6 +131,7 @@ static void check_hook(void) {
   for (int resource = 0; resource < RLIM_NLIMITS; resource++)
     table[resource] = (struct rlimit){RLIM_INFINITY, RLIM_INFINITY};
   table[RLIMIT_NOFILE] = (struct rlimit){OPEN_FILES, OPEN_FILES};
+  table[RLIMIT_NPROC] = (struct rlimit){PROCESSES, 2 * PROCESSES};
   table[RLIMIT_STACK] = (struct rlimit){INHERITED_STACK, INHERITED_STACK};
 
   struct rlimit limit;
@@ -138,7 +141,7 @@ static void check_hook(void) {
   limit.rlim_cur = 64;
   expect(setrlimit(RLIMIT_NOFILE, &limit) == 0, "setrlimit NOFILE");
   expect(sysconf(_SC_OPEN_MAX) == 64, "sysconf follows the soft limit");
-  expect(sysconf(_SC_CHILD_MAX) == -1, "sysconf(_SC_CHILD_MAX)");
+  expect(sysconf(_SC_CHILD_MAX) == PROCESSES, "sysconf(_SC_CHILD_MAX)");
 
   limit.rlim_max = OPEN_FILES + 1;
   errno = 0;

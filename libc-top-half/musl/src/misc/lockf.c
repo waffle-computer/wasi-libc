@@ -14,7 +14,12 @@ int lockf(int fd, int op, off_t size)
 		l.l_type = F_RDLCK;
 		if (fcntl(fd, F_GETLK, &l) < 0)
 			return -1;
+#ifdef __wasilibc_unmodified_upstream
 		if (l.l_type == F_UNLCK || l.l_pid == getpid())
+#else
+		/* F_GETLK never reports a lock of the caller, and getpid needs waffle-process.o. */
+		if (l.l_type == F_UNLCK)
+#endif
 			return 0;
 		errno = EACCES;
 		return -1;

@@ -1891,6 +1891,8 @@ fi
 source "$repo_root/scripts/chdir-ownership.sh"
 source "$repo_root/scripts/profile-routing.sh"
 source "$repo_root/scripts/signal-locks.sh"
+source "$repo_root/scripts/vfork-state.sh"
+source "$repo_root/scripts/fork-call.sh"
 
 # 3. Fork-profile guest: imports runtime_proc.fork_{begin,exit,restore} and uses exnref EH tag.
 cat > "$work/fork.c" <<'EOF'
@@ -1960,13 +1962,18 @@ source "$repo_root/scripts/pthread-kill.sh"
 source "$repo_root/scripts/pthread-cancel.sh"
 source "$repo_root/scripts/thread-exit.sh"
 source "$repo_root/scripts/rlimit.sh"
+source "$repo_root/scripts/lockf.sh"
+source "$repo_root/scripts/sysconf.sh"
+source "$repo_root/scripts/pathconf.sh"
 source "$repo_root/scripts/scheduling.sh"
+source "$repo_root/scripts/dirent.sh"
 source "$repo_root/scripts/cpu-clocks.sh"
 source "$repo_root/scripts/process-time.sh"
 source "$repo_root/scripts/open-path.sh"
 source "$repo_root/scripts/pty.sh"
 source "$repo_root/scripts/getrandom.sh"
 source "$repo_root/scripts/main-archive.sh"
+source "$repo_root/scripts/program-name.sh"
 source "$repo_root/scripts/long-double.sh"
 source "$repo_root/scripts/inverse-trig.sh"
 source "$repo_root/scripts/popen.sh"
@@ -1975,8 +1982,18 @@ source "$repo_root/scripts/sem-open.sh"
 source "$repo_root/scripts/ppoll-mask.sh"
 source "$repo_root/scripts/idle-sleep.sh"
 source "$repo_root/scripts/setvbuf.sh"
+source "$repo_root/scripts/stdio-buffers.sh"
+source "$repo_root/scripts/stdio-writes.sh"
+source "$repo_root/scripts/unread-input.sh"
+source "$repo_root/scripts/stdout-buffer.sh"
+source "$repo_root/scripts/flush-threads.sh"
 source "$repo_root/scripts/stdio-dispatch.sh"
 source "$repo_root/scripts/tz-hardening.sh"
+source "$repo_root/scripts/strftime.sh"
+source "$repo_root/scripts/sharp-s.sh"
+source "$repo_root/scripts/iconv-missing.sh"
+source "$repo_root/scripts/iconv-cp932.sh"
+source "$repo_root/scripts/getopt.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
 # Linking the process profile alone must not add this import.
@@ -1999,9 +2016,9 @@ fi
 
 # 3b. Continuation-profile fork(): waffle-continuation-fork.o defines a real fork() that the
 #     wafflify pass transforms. Checks:
-#     - the object's runtime imports are exactly fork_reserve, fork_resume, the deferral's
-#       signal and the wafflify.suspend intrinsic, and its arena is a 64 KiB, 16-byte-aligned
-#       .bss buffer;
+#     - the object's runtime imports are exactly fork_reserve, fork_resume, the wafflify.suspend
+#       intrinsic and, without threads, the deferral's signal, and its arena is a 64 KiB,
+#       16-byte-aligned .bss buffer;
 #     - a guest using <unistd.h> with -D_WAFFLE_CONTINUATION_FORK links with the object, gets
 #       a function (not a macro) and imports none of the Phase 1 fork calls;
 #     - an autoconf-style probe that declares fork() itself links with the object and fails
@@ -2017,6 +2034,10 @@ expected_continuation_imports="IMPORT=runtime_proc.fork_reserve:()->(i32)
 IMPORT=runtime_proc.fork_resume:()->(i32)
 IMPORT=runtime_proc.signal:(i32,i32)->(i32)
 IMPORT=wafflify.suspend:(i32,i32)->(i32)"
+# With threads, libc.a defers signals for both forks.
+if [[ "$target" == *-threads ]]; then
+  expected_continuation_imports=$(grep -v '\.signal:' <<< "$expected_continuation_imports")
+fi
 if [[ "$continuation_runtime_imports" != "$expected_continuation_imports" ]]; then
   echo "FAIL: waffle-continuation-fork.o runtime imports differ; got:" >&2
   printf '%s\n' "$continuation_runtime_imports" >&2
@@ -2134,7 +2155,8 @@ fork_call_names=()
 fork_functions=(__fork_prepare __fork_unlock __fork_complete __waffle_rp_fork_reserve
   __waffle_rp_fork_resume __waffle_rp_signal __wafflify_suspend)
 if [[ "$target" == *-threads ]]; then
-  fork_functions+=(acquire_internal_locks reset_child_state release_internal_locks)
+  fork_functions=(__waffle_fork_begin __waffle_fork_take_locks __waffle_fork_drop_locks __waffle_fork_end
+    __waffle_rp_fork_reserve __waffle_rp_fork_resume __wafflify_suspend)
 fi
 for name in "${fork_functions[@]}"; do
   idx=$(continuation_func "$name")
@@ -2162,9 +2184,8 @@ expected_fork_calls="__fork_prepare __waffle_rp_fork_reserve __fork_unlock __for
 __waffle_rp_signal:$rp_signal_critical_enter __wafflify_suspend __waffle_rp_fork_resume \
 __fork_unlock __waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
 if [[ "$target" == *-threads ]]; then
-  expected_fork_calls="__fork_prepare __waffle_rp_signal:$rp_signal_critical_enter acquire_internal_locks \
-__waffle_rp_fork_reserve __wafflify_suspend __waffle_rp_fork_resume reset_child_state release_internal_locks \
-__waffle_rp_signal:$rp_signal_critical_exit_dispatch __fork_complete "
+  expected_fork_calls="__waffle_fork_begin __waffle_fork_take_locks __waffle_fork_end __waffle_rp_fork_reserve \
+__wafflify_suspend __waffle_rp_fork_resume __waffle_fork_drop_locks __waffle_fork_end "
 fi
 if [[ "$fork_calls" != "$expected_fork_calls" ]]; then
   echo "FAIL: fork() calls [${fork_calls}], expected [${expected_fork_calls}]" >&2
@@ -3153,16 +3174,7 @@ if [[ -n "${WASMTIME:-}" ]]; then
   diff -u <(echo 'spawn path ok') "$work/spawn-path.out"
 fi
 
-# What execvp tries, what it reports, and that it allocates nothing.
-"$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror \
-  -I "$repo_root/libc-bottom-half/headers/private" -Wl,--wrap=__waffle_rp_exec,--wrap=malloc \
-  -Wl,--max-memory=268435456 "$repo_root/scripts/exec-path.c" \
-  "$libdir/waffle-process.o" -o "$work/exec-path.wasm"
-if [[ -n "${WASMTIME:-}" ]]; then
-  "$WASMTIME" run "${wasmtime_flags[@]}" -W unknown-imports-trap=y \
-    "$work/exec-path.wasm" > "$work/exec-path.out" || { cat "$work/exec-path.out" >&2; exit 1; }
-  diff -u <(echo 'exec path ok') "$work/exec-path.out"
-fi
+source "$repo_root/scripts/exec-path.sh"
 
 # 6b. <spawn.h> defines a scheduler flag only with the calls that set it. CPython's
 #     parse_posix_spawn_flags (Modules/posixmodule.c) calls posix_spawnattr_setschedpolicy and
@@ -3520,6 +3532,7 @@ fi
 if [[ "$target" == *-threads ]]; then
   source "$repo_root/scripts/threaded-fork.sh"
   source "$repo_root/scripts/sem-eintr.sh"
+  source "$repo_root/scripts/malloc-lock.sh"
 fi
 
 # 10d. Entry shapes (0-arg, 2-arg, 3-arg with waffle-main-envp.o, reactor) under plain and LTO,

@@ -219,6 +219,9 @@ static void check_statistics(void) {
 
 int main(void) {
   _Static_assert(PROC_SUPER_MAGIC == 0x9fa0 && DEVPTS_SUPER_MAGIC == 0x1cd1, "magic");
+  _Static_assert(AFS_SUPER_MAGIC == 0x5346414F && CODA_SUPER_MAGIC == 0x73757245, "AFS and Coda");
+  _Static_assert(NCP_SUPER_MAGIC == 0x564c && NFS_SUPER_MAGIC == 0x6969, "NCP and NFS");
+  _Static_assert(SMB_SUPER_MAGIC == 0x517B && USBDEVICE_SUPER_MAGIC == 0x9fa2, "SMB and USB");
   check(getloadavg(NULL, 0) == 0, "empty load request");
   check(getloadavg(NULL, -1) == -1, "negative load count");
   check_statistics();

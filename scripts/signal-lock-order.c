@@ -9,6 +9,7 @@
 #ifdef __wasm_atomics__
 #include <pthread.h>
 #include <setjmp.h>
+#include <wasi/waffle_fork_call.h>
 #endif
 #include <stdint.h>
 #include <stdio.h>
@@ -35,6 +36,8 @@ int32_t __waffle_rp_signal(int32_t sig, int32_t mode) {
   return __wrap___waffle_runtime_signal(sig, mode);
 }
 int32_t __waffle_rp_fork_reserve(void) { return -EAGAIN; }
+int32_t __waffle_rp_fork_call(const void *record) { return -EAGAIN; }
+static int child(void *argument) { return 0; }
 #endif
 extern int32_t __waffle_signal_dispatch(void);
 
@@ -75,6 +78,8 @@ int __wrap___waffle_runtime_claim_signal(void *info) {
 static void refused(void) {
   int before = prepares;
   assert(fork() == -1 && errno == ENOSYS && prepares == before);
+  errno = 0;
+  assert(__waffle_fork_call(child, NULL) == -1 && errno == ENOSYS && prepares == before);
 }
 
 static void jump_from_handler(void) {
@@ -100,6 +105,7 @@ static void check_fork(void) {
   }
   jumping = NO_JUMP;
   assert(fork() == -1 && errno == EAGAIN && prepares == 1);
+  assert(__waffle_fork_call(child, NULL) == -1 && errno == EAGAIN && prepares == 2);
 }
 #endif
 

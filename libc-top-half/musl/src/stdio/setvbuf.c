@@ -21,8 +21,21 @@ static int is_fresh_stderr(FILE *f)
 	return f == __stderr_used && !f->buf_size && !(f->flags & F_SVB) && !f->mode;
 }
 
+/* A program can call setvbuf after its first output, though C doesn't allow it.
+ * As in glibc, text that waits in the old buffer goes out before that goes. */
+static int leave_buffer(FILE *f)
+{
+	if (f->wpos != f->wbase) {
+		__wasi_stdio_write(f, 0, 0);
+		if (!f->wpos) return -1;
+	}
+	f->wpos = f->wbase = f->wend = 0;
+	return 0;
+}
+
 int setvbuf(FILE *restrict f, char *restrict buf, int type, size_t size)
 {
+	if ((type == _IONBF || buf) && leave_buffer(f)) return -1;
 	f->lbf = EOF;
 
 	if (type == _IONBF) {

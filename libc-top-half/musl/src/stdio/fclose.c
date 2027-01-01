@@ -9,7 +9,14 @@ int fclose(FILE *f)
 	int r;
 	FILE **head = 0;
 
+	/* Unread input goes, also if its position can't be synced, and that is no
+	 * error here. Nothing may seek this descriptor's number after the close. */
+	int reading = f->rpos != f->rend;
 	r = fflush(f);
+	if (reading) {
+		r = 0;
+		f->rpos = f->rend = 0;
+	}
 #if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__) // Waffle: popen
 	if (f->pipe_pid) head = __ofl_lock();
 #endif

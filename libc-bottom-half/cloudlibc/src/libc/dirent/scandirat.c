@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -41,7 +42,8 @@ int __wasilibc_nocwd_scandirat(int dirfd, const char *dir, struct dirent ***res,
 			if (!tmp) break;
 			names = tmp;
 		}
-                size_t size = sizeof(struct dirent) + strlen(de->d_name) + 1;
+		// Only as much as the name needs, as in musl and glibc: 256 bytes for each entry add up.
+		size_t size = offsetof(struct dirent, d_name) + strlen(de->d_name) + 1;
 		names[cnt] = malloc(size);
 		if (!names[cnt]) break;
 		memcpy(names[cnt++], de, size);

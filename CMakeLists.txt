@@ -404,6 +404,11 @@ elseif (WEB STREQUAL "p2")
   set(libc_extra_objects libc-bottom-half/sources/webp2_component_type.o)
 endif()
 
+set(libc_last_objects)
+if (TARGET waffle-fork-call)
+  set(libc_last_objects $<TARGET_OBJECTS:waffle-fork-call>)
+endif()
+
 add_library(c SHARED EXCLUDE_FROM_ALL
   $<TARGET_OBJECTS:bottom-half-shared>
   $<TARGET_OBJECTS:top-half-shared>
@@ -421,6 +426,7 @@ add_library(c-static STATIC EXCLUDE_FROM_ALL
   $<TARGET_OBJECTS:bulk-memory-static>
   $<TARGET_OBJECTS:fts-static>
   ${libc_extra_objects}
+  ${libc_last_objects}
 )
 add_dependencies(c sysroot-startup-objects builtins)
 

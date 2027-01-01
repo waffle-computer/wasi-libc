@@ -20,4 +20,13 @@
 #define XFS_SUPER_MAGIC 0x58465342
 #define BTRFS_SUPER_MAGIC 0x9123683E
 
+// Linux's network filesystems and its USB devices, which a program asks for
+// to tell a remote or synthetic mount from a local one.
+#define AFS_SUPER_MAGIC 0x5346414F
+#define CODA_SUPER_MAGIC 0x73757245
+#define NCP_SUPER_MAGIC 0x564c
+#define NFS_SUPER_MAGIC 0x6969
+#define SMB_SUPER_MAGIC 0x517B
+#define USBDEVICE_SUPER_MAGIC 0x9fa2
+
 #endif

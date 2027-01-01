@@ -18,6 +18,10 @@
 #define __WAFFLE_SIGNAL_LOCK_DEFINED
 #include <wasi/waffle_signal_lock.h>
 #include <wasi/waffle_signal_modes.h>
+#ifndef __wasm_atomics__
+#define __WAFFLE_VFORK_STATE_DEFINED
+#include <wasi/waffle_vfork.h>
+#endif
 #include <wasi/waffle_wait_signal.h>
 
 #define WAFFLE_IMPORT(name) \
@@ -108,6 +112,28 @@ __waffle_signal_atfork(int who) {
     unlock_sigaction();
   } else {
     __atomic_store_n(&sigaction_lock, 0u, __ATOMIC_RELAXED);
+  }
+}
+#else
+unsigned __waffle_signal_save_actions(struct waffle_set_action *saved) {
+  unsigned count = 0;
+  for (int sig = 1; sig < _NSIG; sig++) {
+    if (!action_set[sig]) continue;
+    if (saved) saved[count] = (struct waffle_set_action){sig, actions[sig]};
+    count++;
+  }
+  return count;
+}
+
+void __waffle_signal_restore_actions(const struct waffle_set_action *saved,
+                                     unsigned count) {
+  // A child that was killed inside a lock, as in malloc, never left it.
+  lock_depth = 0;
+  memset(actions, 0, sizeof actions);
+  memset(action_set, 0, sizeof action_set);
+  for (unsigned i = 0; i < count; i++) {
+    actions[saved[i].signal] = saved[i].action;
+    action_set[saved[i].signal] = 1;
   }
 }
 #endif

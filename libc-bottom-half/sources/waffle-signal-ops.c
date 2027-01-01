@@ -80,6 +80,8 @@ __attribute__((__visibility__("hidden"))) int __waffle_raise_main(int sig) {
 }
 
 int raise(int sig) {
+  // The null signal sends nothing, as in kill and pthread_kill.
+  if (sig == 0) return 0;
 #ifdef _REENTRANT
   if (!__waffle_application_signal(sig)) return reject_signal();
   int thread_result = __waffle_raise_on_thread(sig);

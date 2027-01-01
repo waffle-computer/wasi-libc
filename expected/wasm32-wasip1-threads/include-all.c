@@ -197,6 +197,7 @@
 #include <wasi/libc-nocwd.h>
 #include <wasi/libc.h>
 #include <wasi/version.h>
+#include <wasi/waffle_fork_call.h>
 #include <wasi/waffle_siginfo.h>
 #include <wasi/wasip1.h>
 #include <wasi/wasip2.h>

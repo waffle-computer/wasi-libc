@@ -22,6 +22,7 @@
 #define EUC_JP      0320
 #define SHIFT_JIS   0321
 #define ISO2022_JP  0322
+#define CP932       0323
 #define GB18030     0330
 #define GBK         0331
 #define GB2312      0332
@@ -34,6 +35,8 @@
  * 3. Character table (size determined by field 2), consisting
  *    of 5 bytes for every 4 characters, interpreted as 10-bit
  *    indices into the legacy_chars table. */
+
+#define countof(a) (sizeof (a) / sizeof *(a))
 
 static const unsigned char charmaps[] =
 "utf8\0char\0\0\310"
@@ -49,7 +52,8 @@ static const unsigned char charmaps[] =
 "ucs4\0utf32\0\0\313"
 "ucs2\0\0\314"
 "eucjp\0\0\320"
-"shiftjis\0sjis\0cp932\0\0\321"
+"shiftjis\0sjis\0\0\321"
+"cp932\0windows31j\0ms932\0\0\323"
 "iso2022jp\0\0\322"
 "gb18030\0\0\330"
 "gbk\0cp936\0windows936\0\0\331"
@@ -92,6 +96,27 @@ static const unsigned short ksc[93][94] = {
 
 static const unsigned short rev_jis[] = {
 #include "revjis.h"
+};
+
+/* Waffle: CP932 is Shift JIS with the characters of NEC and IBM and a private
+ * area. Cells count through the rows of 94 characters. */
+#define CP932_NEC_CELL       (12*94)
+#define CP932_NEC_COUNT      92
+#define CP932_SELECTION_CELL (88*94)
+#define CP932_PRIVATE_CELL   (94*94)
+#define CP932_PRIVATE_COUNT  (20*94)
+#define CP932_IBM_CELL       (114*94)
+
+static const unsigned short cp932[] = {
+#include "cp932.h"
+};
+
+/* What JIS X 0208 has in a cell, and what CP932 has there. As in glibc, both
+ * forms of the first four can be written in Shift JIS. */
+#define SJIS_DIFFERS 4
+static const unsigned short cp932_differs[][2] = {
+	{ 0x5c, 0xff3c }, { 0xa2, 0xffe0 }, { 0xa3, 0xffe1 }, { 0xac, 0xffe2 },
+	{ 0x301c, 0xff5e }, { 0x2016, 0x2225 }, { 0x2212, 0xff0d },
 };
 
 static int fuzzycmp(const unsigned char *a, const unsigned char *b)
@@ -213,6 +238,8 @@ static unsigned uni_to_jis(unsigned c)
 {
 	unsigned nel = sizeof rev_jis / sizeof *rev_jis;
 	unsigned d, j, i, b = 0;
+	/* Waffle: the table has the plain backslash for the wide one. */
+	if (c == 0xff3c) c = 0x5c;
 	for (;;) {
 		i = nel/2;
 		j = rev_jis[b+i];
@@ -228,7 +255,63 @@ static unsigned uni_to_jis(unsigned c)
 	}
 }
 
-#define countof(a) (sizeof (a) / sizeof *(a))
+/* NEC's selection repeats IBM's characters: 360 kanji, two empty cells, ten
+ * small Roman numerals and four symbols. Returns the cell in IBM's order. */
+static unsigned cp932_selection_to_ibm(unsigned i)
+{
+	if (i < 360) return CP932_IBM_CELL + 28 + i;
+	if (i < 362) return CP932_SELECTION_CELL + i;
+	if (i < 372) return CP932_IBM_CELL + i - 362;
+	return CP932_IBM_CELL + 20 + i - 372;
+}
+
+static unsigned sjis_to_uni(unsigned type, unsigned row, unsigned col)
+{
+	/* Most text is in the rows that both have alike. */
+	if (row-2 < 10 || row-13 < 71) return jis0208[row][col];
+	if (type == SHIFT_JIS) {
+		unsigned c = jis0208[row][col];
+		return c == 0x5c ? 0xff3c : c;
+	}
+	unsigned cell = 94*row + col;
+	if (cell-CP932_SELECTION_CELL < 4*94)
+		cell = cp932_selection_to_ibm(cell-CP932_SELECTION_CELL);
+	if (cell-CP932_PRIVATE_CELL < CP932_PRIVATE_COUNT)
+		return 0xe000 + cell-CP932_PRIVATE_CELL;
+	if (cell-CP932_NEC_CELL < CP932_NEC_COUNT)
+		return cp932[cell-CP932_NEC_CELL];
+	if (cell-CP932_IBM_CELL < countof(cp932)-CP932_NEC_COUNT)
+		return cp932[cell-CP932_IBM_CELL+CP932_NEC_COUNT];
+	if (row >= 84) return 0;
+	unsigned c = jis0208[row][col];
+	for (int i=0; i<countof(cp932_differs); i++)
+		if (c == cp932_differs[i][0]) return cp932_differs[i][1];
+	return c;
+}
+
+static unsigned cell_to_jis(unsigned cell)
+{
+	return cell/94*256 + cell%94 + 0x2121;
+}
+
+/* A character with several codes gets that of JIS X 0208, then NEC's row 13,
+ * then IBM's, as in glibc. */
+static unsigned uni_to_sjis(unsigned type, unsigned c)
+{
+	unsigned differs = type == SHIFT_JIS ? SJIS_DIFFERS : countof(cp932_differs);
+	for (int i=0; i<differs; i++)
+		if (c == cp932_differs[i][1]) c = cp932_differs[i][0];
+	if (c == 0x2014 && type == CP932) c = 0x2015;
+	unsigned jis = uni_to_jis(c);
+	if (jis || type == SHIFT_JIS) return jis;
+	if (c-0xe000 < CP932_PRIVATE_COUNT)
+		return cell_to_jis(CP932_PRIVATE_CELL + c-0xe000);
+	unsigned i = 0;
+	while (i<countof(cp932) && cp932[i]!=c) i++;
+	if (i == countof(cp932)) return 0;
+	if (i < CP932_NEC_COUNT) return cell_to_jis(CP932_NEC_CELL + i);
+	return cell_to_jis(CP932_IBM_CELL + i-CP932_NEC_COUNT);
+}
 
 size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restrict out, size_t *restrict outb)
 {
@@ -247,6 +330,8 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 	unsigned c, d;
 	size_t k, l;
 	int err;
+	char *escape=0;
+	unsigned before_escape=0;
 	unsigned char type = map[-1];
 	unsigned char totype = tomap[-1];
 	locale_t *ploc = &CURRENT_LOCALE, loc = *ploc;
@@ -254,6 +339,11 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 	if (!in || !*in || !*inb) return 0;
 
 	*ploc = UTF8_LOCALE;
+
+	/* Waffle: set here and not where they are written. In the loop the
+	 * compiler takes totype for a changing state and copies the loop. */
+	if (totype == UCS2) totype = UCS2BE;
+	if (totype == UTF_32) totype = UTF_32BE;
 
 	for (; *inb; *in+=l, *inb-=l) {
 		c = *(unsigned char *)*in;
@@ -325,8 +415,10 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			}
 			type = scd->state;
 			continue;
+		case CP932:
 		case SHIFT_JIS:
 			if (c < 128) break;
+			if (c == 128 || c == 160 || c > (type==CP932 ? 252 : 234)) goto ilseq;
 			if (c-0xa1 <= 0xdf-0xa1) {
 				c += 0xff61-0xa1;
 				break;
@@ -334,9 +426,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			l = 2;
 			if (*inb < 2) goto starved;
 			d = *((unsigned char *)*in + 1);
-			if (c-129 <= 159-129) c -= 129;
-			else if (c-224 <= 239-224) c -= 193;
-			else goto ilseq;
+			c -= c < 160 ? 129 : 193;
 			c *= 2;
 			if (d-64 <= 158-64) {
 				if (d==127) goto ilseq;
@@ -348,8 +438,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			} else {
 				goto ilseq;
 			}
-			if (c>=84) goto ilseq;
-			c = jis0208[c][d];
+			c = sjis_to_uni(type, c, d);
 			if (!c) goto ilseq;
 			break;
 		case EUC_JP:
@@ -377,6 +466,10 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 				c = *((unsigned char *)*in + 1);
 				d = *((unsigned char *)*in + 2);
 				if (c != '(' && c != '$') goto ilseq;
+				if (!escape) {
+					escape = *in;
+					before_escape = scd->state;
+				}
 				switch (128*(c=='$') + d) {
 				case 'B': scd->state=0; continue;
 				case 'J': scd->state=1; continue;
@@ -492,6 +585,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 						"\303\252\314\214"
 						+c%256}, &(size_t){4},
 						&ptmp, &(size_t){sizeof tmp});
+					if (tmpx == -1) goto missing;
 					size_t tmplen = ptmp - tmp.c;
 					if (tmplen > *outb) goto toobig;
 					if (tmpx) x++;
@@ -568,7 +662,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			*outb -= k;
 			break;
 		case US_ASCII:
-			if (c > 0x7f) subst: x++, c='*';
+			if (c > 0x7f) goto missing;
 		default:
 			if (*outb < 1) goto toobig;
 			if (c<256 && c==legacy_map(tomap, c)) {
@@ -584,7 +678,11 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 					goto revout;
 				}
 			}
-			goto subst;
+			goto missing;
+		case CP932:
+			/* As in glibc, these two don't count as replaced. */
+			if (c == 0xa5) c = '\\';
+			if (c == 0x203e) c = '~';
 		case SHIFT_JIS:
 			if (c < 128) goto revout;
 			if (c == 0xa5) {
@@ -601,8 +699,8 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 				c += 0xa1 - 0xff61;
 				goto revout;
 			}
-			c = uni_to_jis(c);
-			if (!c) goto subst;
+			c = uni_to_sjis(totype, c);
+			if (!c) goto missing;
 			if (*outb < 2) goto toobig;
 			d = c%256;
 			c = c/256;
@@ -617,7 +715,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			} else {
 				c = uni_to_jis(c);
 			}
-			if (!c) goto subst;
+			if (!c) goto missing;
 			if (*outb < 2) goto toobig;
 			*(*out)++ = c/256 + 0x80;
 			*(*out)++ = c%256 + 0x80;
@@ -646,7 +744,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 				break;
 			}
 			c = uni_to_jis(c);
-			if (!c) goto subst;
+			if (!c) goto missing;
 			if (*outb < 8) goto toobig;
 			*(*out)++ = '\033';
 			*(*out)++ = '$';
@@ -658,16 +756,14 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			*(*out)++ = 'B';
 			*outb -= 8;
 			break;
-		case UCS2:
-			totype = UCS2BE;
 		case UCS2BE:
 		case UCS2LE:
 		case UTF_16:
 		case UTF_16BE:
 		case UTF_16LE:
 			if (c < 0x10000 || totype-UCS2BE < 2U) {
-				if (c >= 0x10000) c = 0xFFFD;
 				if (*outb < 2) goto toobig;
+				if (c >= 0x10000) goto missing;
 				put_16((void *)*out, c, totype);
 				*out += 2;
 				*outb -= 2;
@@ -680,8 +776,6 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			*out += 4;
 			*outb -= 4;
 			break;
-		case UTF_32:
-			totype = UTF_32BE;
 		case UTF_32BE:
 		case UTF_32LE:
 			if (*outb < 4) goto toobig;
@@ -690,15 +784,30 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			*outb -= 4;
 			break;
 		}
+		escape = 0;
 	}
 	*ploc = loc;
 	return x;
-ilseq:
+	/* Waffle: the target has no such character. Upstream writes '*' and
+	 * goes on. This stops in front of it as glibc does, and a full buffer
+	 * comes first. EUC-JP is full there when only one byte is left. */
+missing:
+	if (*outb < 1 + (totype==EUC_JP)) goto toobig;
 	err = EILSEQ;
-	x = -1;
-	goto end;
+	goto unconverted;
 toobig:
 	err = E2BIG;
+unconverted:
+	/* An escape sequence belongs to the character behind it, as in glibc. */
+	if (escape) {
+		*inb += *in - escape;
+		*in = escape;
+		scd->state = before_escape;
+	}
+	x = -1;
+	goto end;
+ilseq:
+	err = EILSEQ;
 	x = -1;
 	goto end;
 starved:

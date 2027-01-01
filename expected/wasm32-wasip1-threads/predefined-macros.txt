@@ -34,6 +34,7 @@
 #define ADJ_TAI 0x0080
 #define ADJ_TICK 0x4000
 #define ADJ_TIMECONST 0x0020
+#define AFS_SUPER_MAGIC 0x5346414F
 #define AF_INET PF_INET
 #define AF_INET6 PF_INET6
 #define AF_LOCAL PF_LOCAL
@@ -53,7 +54,6 @@
 #define AO 245
 #define AREGTYPE '\0'
 #define ARFMAG "`\n"
-#define ARG_MAX 131072
 #define ARMAG "!<arch>\n"
 #define AT_EACCESS (0x0)
 #define AT_EMPTY_PATH (0x8)
@@ -192,6 +192,7 @@
 #define CMSG_NXTHDR(msg,cmsg) __wasilibc_cmsg_nxthdr((msg), (cmsg))
 #define CMSG_SPACE(len) CMSG_LEN(CMSG_ALIGN(len))
 #define CMSPAR 010000000000
+#define CODA_SUPER_MAGIC 0x73757245
 #define CODESET 14
 #define COLL_WEIGHTS_MAX 2
 #define COMPLETE 2
@@ -1513,8 +1514,8 @@
 #define NAME_MAX 255
 #define NAN (0.0f/0.0f)
 #define NBBY 8
-#define NCARGS 131072
 #define NCCS 32
+#define NCP_SUPER_MAGIC 0x564c
 #define ND_NA_FLAG_OVERRIDE 0x00000020
 #define ND_NA_FLAG_ROUTER 0x00000080
 #define ND_NA_FLAG_SOLICITED 0x00000040
@@ -1539,6 +1540,7 @@
 #define NEW_ENV_VALUE 1
 #define NEW_ENV_VAR 0
 #define NEW_TIME 3
+#define NFS_SUPER_MAGIC 0x6969
 #define NGROUPS 32
 #define NGROUPS_MAX 32
 #define NI_DGRAM 0x10
@@ -2246,6 +2248,7 @@
 #define SLC_VARIABLE 2
 #define SLC_XOFF 16
 #define SLC_XON 15
+#define SMB_SUPER_MAGIC 0x517B
 #define SNDPIPE 0x002
 #define SNDZERO 0x001
 #define SOCKFS_MAGIC 0x534F434B
@@ -2697,6 +2700,7 @@
 #define ULLONG_MAX (2ULL*LLONG_MAX+1)
 #define ULONG_MAX (2UL*LONG_MAX+1)
 #define UMOUNT_NOFOLLOW 8
+#define USBDEVICE_SUPER_MAGIC 0x9fa2
 #define USER_PROCESS 7
 #define USHRT_MAX 0xffff
 #define UTIME_NOW (-1)
@@ -3853,6 +3857,7 @@
 #define __wasi_pthread_exit__ 1
 #define __wasi_sdk_major__ 35
 #define __wasi_sdk_version__ "35.0+m"
+#define __wasi_waffle_fork_call_h 
 #define __wasi_waffle_siginfo_h 
 #define __wasi_wasip1_h 
 #define __wasilibc___errno_values_h 
@@ -4104,6 +4109,7 @@
 #define lgamma(x) __tg_real(lgamma, (x))
 #define llrint(x) __tg_real_nocast(llrint, (x))
 #define llround(x) __tg_real_nocast(llround, (x))
+#define lockf64 lockf
 #define loff_t off_t
 #define log(x) __tg_real_complex(log, (x))
 #define log10(x) __tg_real(log10, (x))

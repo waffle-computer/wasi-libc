@@ -499,7 +499,7 @@ static int parse_tzif_block(const unsigned char *buf, size_t total, size_t offse
 	if (memcmp(hdr, tz_magic, sizeof tz_magic) != 0) return 0;
 
 	unsigned char ver = hdr[4];
-	if (!is_v2 && ver != '\0' && ver != '2' && ver != '3') return 0;
+	if (!is_v2 && ver != '\0' && ver != '2' && ver != '3' && ver != '4') return 0;
 	if (is_v2 && ver != expected_ver) return 0;
 
 	uint32_t isutcnt = zi_read32(hdr + 20);
@@ -584,7 +584,8 @@ static enum tz_read_status build_tzif_snapshot(unsigned char *buf, size_t total,
 	if (!parse_tzif_block(buf, total, 0, 0, 0, &v1)) return TZ_READ_INVALID;
 
 	int has_footer = 0;
-	int is_v3 = (v1.version == '3');
+	/* Version 4 differs from 3 only in its leap seconds, which are not used here. */
+	int is_v3 = (v1.version == '3' || v1.version == '4');
 	if (v1.version == '\0') {
 		active = v1;
 	} else {
@@ -819,8 +820,9 @@ static struct tz_snapshot *resolve_inline_locked(const char *tz, size_t tz_len, 
 		return &utc_snapshot;
 	}
 
+	/* POSIX allows the rule times of a version 3 footer in TZ: signed, up to 167 hours. */
 	if (key[0] == '\0' || (key[0] == ':' && key[1] == '\0') ||
-	    !parse_posix_tz(key, '\0', 0, 1, snap)) {
+	    !parse_posix_tz(key, '\0', 1, 1, snap)) {
 		memset(snap->r0, 0, sizeof snap->r0);
 		memset(snap->r1, 0, sizeof snap->r1);
 		snap->std_off = 0;

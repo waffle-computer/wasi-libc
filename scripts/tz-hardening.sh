@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by smoke-test-sysroot.sh. Verifies hardened TZif v1/v2/v3 loading,
+# Sourced by smoke-test-sysroot.sh. Verifies hardened TZif v1 to v4 loading,
 # RFC 9636 offset bounds, type 0 pre-first-transition handling, zero-dangling
 # interned tm_zone/tzname/strftime/wcsftime, bounded nonblocking I/O & fault
 # recovery, and threaded generation-guarded reload + fork-during-read safety.
@@ -56,10 +56,10 @@ check_tz_hardening() {
       mkdir -p "$rroot/etc" "$rroot/tmp"
       local rmode
       for rmode in stale-cold delayed-transient mktime-snap displaced-tzset fork-parent; do
-        diff -u <(echo "$rmode ok") <(
-          timeout 60 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
-            --dir "$rroot::/" "$work/tz-threaded-races.wasm" "$rmode"
-        )
+        # On its own, not inside the diff: the guest still checks after its last line.
+        timeout 60 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
+          --dir "$rroot::/" "$work/tz-threaded-races.wasm" "$rmode" > "$work/tz-race.out"
+        diff -u <(echo "$rmode ok") "$work/tz-race.out"
       done
       timeout 60 "$WASMTIME_THREADS" run -S threads -W threads=y,shared-memory=y \
         --dir "$rroot::/" "$work/tz-threaded-races.wasm" fork-child

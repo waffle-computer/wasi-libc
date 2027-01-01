@@ -203,6 +203,9 @@ int gethostname(char *, size_t);
 char *ctermid(char *);
 
 int getopt(int, char * const [], const char *);
+#if _POSIX_C_SOURCE-0 >= 2 && !defined(_GNU_SOURCE) && !defined(_GETOPT_H)
+__REDIR(getopt, __posix_getopt);
+#endif
 extern char *optarg;
 extern int optind, opterr, optopt;
 
@@ -220,7 +223,7 @@ size_t confstr(int, char *, size_t);
 int setreuid(uid_t, uid_t);
 int setregid(gid_t, gid_t);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no POSIX file locking */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 int lockf(int, int, off_t);
 #endif
 long gethostid(void);
@@ -263,7 +266,9 @@ int getpagesize(void);
 #ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int getdtablesize(void);
 int sethostname(const char *, size_t);
+#endif
 int getdomainname(char *, size_t);
+#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int setdomainname(const char *, size_t);
 int setgroups(size_t, const gid_t *);
 char *getpass(const char *);
@@ -279,8 +284,8 @@ int acct(const char *);
 #endif
 /* Waffle: every number fails with ENOSYS, and <sys/syscall.h> names none. */
 long syscall(long, ...);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int execvpe(const char *, char *const [], char *const []);
+#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
 int issetugid(void);
 #endif
 int getentropy(void *, size_t);
@@ -320,7 +325,7 @@ pid_t gettid(void);
 #define truncate64 truncate
 #endif
 #define ftruncate64 ftruncate
-#ifdef __wasilibc_unmodified_upstream /* WASI has no POSIX file locking */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 #define lockf64 lockf
 #endif
 #define off64_t off_t
