@@ -92,10 +92,15 @@ static char *map(size_t length) {
   return p;
 }
 
+static void *use_once(void *argument) {
+  char *p = map(PAGE);
+  require(!msync(p, PAGE, MS_SYNC) && !munmap(p, PAGE));
+  return argument;
+}
+
 static void *use_the_file(void *argument) {
   while (!stop) {
-    char *p = map(PAGE);
-    require(!msync(p, PAGE, MS_SYNC) && !munmap(p, PAGE));
+    use_once(NULL);
     rest();
   }
   return argument;
@@ -114,7 +119,12 @@ static int child(void *argument) {
   require(!munmap(p, COVER));
   for (int left = others + 1; left; left--)
     require(copy.references == left && !munmap(p, PAGE));
-  require(!copy.base && map(COVER) && copy.references == 1);
+  // libc takes its locks only beside another thread, so this needs one to find
+  // a lock that the fork left taken.
+  pthread_t thread;
+  require(!copy.base && !pthread_create(&thread, NULL, use_once, NULL));
+  require(!pthread_join(thread, NULL) && !copy.base);
+  require(map(COVER) && copy.references == 1);
   return CHILD_STATUS;
 }
 
