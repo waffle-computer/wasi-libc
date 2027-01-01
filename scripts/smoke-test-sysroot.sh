@@ -1984,6 +1984,7 @@ source "$repo_root/scripts/tz-hardening.sh"
 source "$repo_root/scripts/strftime.sh"
 source "$repo_root/scripts/sharp-s.sh"
 source "$repo_root/scripts/iconv-missing.sh"
+source "$repo_root/scripts/iconv-cp932.sh"
 source "$repo_root/scripts/getopt.sh"
 
 # A language runtime may need a null handle before main, with no preopened root.
