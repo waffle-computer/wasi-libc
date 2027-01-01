@@ -13,8 +13,8 @@ static const char *const targets[] = {
     "ISO-8859-7",  "ISO-8859-8",  "ISO-8859-9",  "ISO-8859-10", "ISO-8859-11", "ISO-8859-13", "ISO-8859-14",
     "ISO-8859-15", "ISO-8859-16", "TIS-620",     "CP1250",      "CP1251",      "CP1252",      "CP1253",
     "CP1254",      "CP1255",      "CP1256",      "CP1257",      "CP1258",      "KOI8-R",      "KOI8-U",
-    "CP437",       "CP850",       "CP858",       "CP866",       "IBM1047",     "SHIFT_JIS",   "EUC-JP",
-    "ISO-2022-JP", "UCS-2BE",     "UCS-2LE",
+    "CP437",       "CP850",       "CP858",       "CP866",       "IBM1047",     "SHIFT_JIS",   "CP932",
+    "EUC-JP",      "ISO-2022-JP", "UCS-2BE",     "UCS-2LE",
 };
 static const char *const complete[] = {"UTF-8", "UTF-16BE", "UTF-16LE", "UTF-32BE", "UTF-32LE", "WCHAR_T"};
 static const char *const letters[] = {"é", "€", "Я", "ع", "あ", "中", "😀"};
