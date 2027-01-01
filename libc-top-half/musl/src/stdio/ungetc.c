@@ -6,11 +6,17 @@ int ungetc(int c, FILE *f)
 
 	FLOCK(f);
 
-	if (!f->rpos) __toread(f);
+	int nothing_read = !f->rpos;
+	if (nothing_read) __toread(f);
 	if (!f->rpos || f->rpos <= f->buf - UNGET) {
 		FUNLOCK(f);
 		return EOF;
 	}
+
+	/* For fflush. A character that was just read only goes back, as in glibc. */
+	int was_read = !nothing_read && f->rpos > f->buf
+		&& f->rpos[-1] == (unsigned char)c;
+	if (f->rpos >= f->pushed_end && !was_read) f->pushed_end = f->rpos;
 
 	*--f->rpos = c;
 	f->flags &= ~F_EOF;

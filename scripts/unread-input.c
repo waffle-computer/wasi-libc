@@ -4,6 +4,9 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#ifdef __GLIBC__
+#include <gnu/libc-version.h>
+#endif
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,7 +92,7 @@ static int fail_seek(void *cookie, off_t *offset, int whence) {
   return -1;
 }
 
-// Where a file stands after fflush. glibc does the same since 2.41, so an older one isn't compared.
+// Where a file stands after fflush. glibc does the same since 2.42, so an older one isn't compared.
 static void check_position(FILE *file, long wanted) {
 #ifdef __wasm__
   long position = lseek(fileno(file), 0, SEEK_CUR);
@@ -125,46 +128,84 @@ static void files(void) {
   printf("  failed seek, fclose: %d\n", fclose(file));
 }
 
-// What ungetc puts in front of the file's first byte has no position, so fflush fails and drops it.
-static void flush_pushed(FILE *file) {
-  ungetc('x', file);
+// The first error counts, whatever a later call says.
+static int fail_twice(void *cookie, off_t *offset, int whence) {
+  static int calls;
+  (void)cookie, (void)offset, (void)whence;
+  errno = calls++ ? EIO : EINVAL;
+  return -1;
+}
+
+// fflush drops what ungetc pushed back. Before the start of a file that has no position, so it fails.
+static void flush_pushed(FILE *file, int count, const char *characters) {
+  for (int i = 0; i < count; i++) getc(file);
+  for (const char *c = characters; *c; c++) ungetc(*c, file);
   errno = 0;
   int flushed = fflush(file);
-  printf("  before the start, fflush: %d %d\n", flushed, errno == EINVAL);
-  check_position(file, 0);
-  printf("  fflush again: %d\n", fflush(file));
-  next(file);
+  const char *error = errno == EINVAL ? "EINVAL" : "another error";
+  printf("  read %d, push %s, fflush: %s\n", count, characters, flushed ? error : "0");
 }
 
 static void pushed(void) {
   FILE *file = fopen("text", "w");
   write_lines(file);
   fclose(file);
+
   file = open_text();
-  flush_pushed(file);
+  flush_pushed(file, 0, "x");
+  check_position(file, 0);
+  printf("  fflush again: %d\n", fflush(file));
+  next(file);
+  rewind(file);
+  flush_pushed(file, 1, "xy");
+  printf("  fflush again: %d\n", fflush(file));
+  next(file);
+  rewind(file);
+  flush_pushed(file, 1, "0y");
+  next(file);
   rewind(file);
   ungetc('x', file);
   printf("  fflush(NULL): %d\n", fflush(NULL));
   next(file);
   fclose(file);
 
-  // What is written next goes to the start, too.
+  puts("  stdin, a pipe");
+  flush_pushed(stdin, 0, "x");
+  next(stdin);
+  flush_pushed(stdin, 1, "xy");
+  next(stdin);
+  flush_pushed(stdin, 1, "2");
+  next(stdin);
+
+  puts("  memory");
+  char text[] = "one\ntwo\n";
+  file = fmemopen(text, sizeof text - 1, "r");
+  flush_pushed(file, 0, "x");
+  next(file);
+  fclose(file);
+
+  puts("  a cookie");
+  const char *left = text;
+  file = fopencookie(&left, "r", (cookie_io_functions_t){.read = read_cookie, .seek = fail_twice});
+  flush_pushed(file, 1, "xy");
+  next(file);
+  fclose(file);
+
+  // What is written next goes to the start.
   file = fopen("text", "r+");
-  flush_pushed(file);
-  rewind(file);
-  ungetc('x', file);
-  fflush(file);
+  flush_pushed(file, 0, "x");
   int written = fputs("new", file) >= 0;
   printf("  write: %d %d\n", written, fclose(file));
   file = open_text();
   next(file);
   fclose(file);
 
-  char text[] = "one\ntwo\n";
-  file = fmemopen(text, sizeof text - 1, "r");
-  ungetc('x', file);
-  printf("  memory, fflush: %d\n", fflush(file));
-  next(file);
+  // ungetwc is left alone: glibc keeps the character in this locale and drops it in C.UTF-8.
+  setlocale(LC_ALL, "C");
+  file = open_text();
+  ungetwc(L'x', file);
+  printf("  ungetwc, fflush: %d\n", fflush(file));
+  printf("  next: %c\n", (int)getwc(file));
   fclose(file);
 }
 
@@ -176,6 +217,9 @@ static const struct { const char *name; void (*run)(void); } cases[] = {
 int main(int argc, char **argv) {
   setlocale(LC_ALL, "C.UTF-8");
   if (argc == 1) { write_lines(stdout); return 0; }
+#ifdef __GLIBC__
+  if (!strcmp(argv[1], "version")) { puts(gnu_get_libc_version()); return 0; }
+#endif
   for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
     if (strcmp(cases[i].name, argv[1])) continue;
     printf("%s\n", argv[1]);

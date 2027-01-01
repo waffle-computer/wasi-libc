@@ -8,17 +8,6 @@ weak_alias(dummy, __stdin_used);
 weak_alias(dummy, __stdout_used);
 weak_alias(dummy, __stderr_used);
 
-/* ungetc can push back more than was read from the start of a file, and that has
- * no position. It goes, and the file is read from its start, as in glibc. Any
- * other input stays. So does what was pushed back to a pipe, unlike in glibc:
- * the buffer doesn't show which characters those are. */
-static int restart(FILE *f)
-{
-	off_t pos = __wasi_stdio_seek(f, 0, SEEK_CUR);
-	return pos >= 0 && pos < f->rend - f->rpos
-		&& __wasi_stdio_seek(f, 0, SEEK_SET) == 0;
-}
-
 int fflush(FILE *f)
 {
 	if (!f) {
@@ -56,14 +45,13 @@ int fflush(FILE *f)
 
 	/* If reading, sync position, per POSIX. If that fails, the input in the
 	 * buffer can't be read from the file again, so it stays. That is no error
-	 * for a pipe, a socket or a terminal, which have no position. */
-	int r = 0;
+	 * for a pipe, a socket or a terminal, which have no position. What ungetc
+	 * pushed back goes in any case, as POSIX asks and as in glibc since 2.42. */
 	if (f->rpos != f->rend && __wasi_stdio_seek(f, f->rpos-f->rend, SEEK_CUR) < 0) {
-		r = errno == ESPIPE ? 0 : EOF;
-		if (errno != EINVAL || !restart(f)) {
-			FUNLOCK(f);
-			return r;
-		}
+		int r = errno == ESPIPE ? 0 : EOF;
+		if (f->rpos < f->pushed_end) f->rpos = f->pushed_end;
+		FUNLOCK(f);
+		return r;
 	}
 
 	/* Clear read and write modes */
@@ -75,7 +63,7 @@ int fflush(FILE *f)
 #endif
 
 	FUNLOCK(f);
-	return r;
+	return 0;
 }
 
 weak_alias(fflush, fflush_unlocked);

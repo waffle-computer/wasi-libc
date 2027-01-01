@@ -87,6 +87,8 @@ struct _IO_FILE {
 	off_t shlim, shcnt;
 	FILE *prev_locked, *next_locked;
 	struct __locale_struct *locale;
+	/* Waffle: what lies before this in the buffer comes from ungetc. */
+	unsigned char *pushed_end;
 };
 
 extern hidden FILE *volatile __stdin_used;
