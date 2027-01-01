@@ -12,16 +12,22 @@ int fflush(FILE *f)
 {
 	if (!f) {
 		int r = 0;
-		if (__stdin_used) r |= fflush(__stdin_used);
 		if (__stdout_used) r |= fflush(__stdout_used);
 		if (__stderr_used) r |= fflush(__stderr_used);
 
+		/* Not the unread input of a cookie stream: its seek function may
+		 * open or close a stream, and the list is locked here. */
 		for (f=*__ofl_lock(); f; f=f->next) {
 			FLOCK(f);
-			if (f->wpos != f->wbase || f->rpos != f->rend) r |= fflush(f);
+			int unread = f->rpos != f->rend && f->ops != __STDIO_OP_COOKIE;
+			if (f->wpos != f->wbase || unread) r |= fflush(f);
 			FUNLOCK(f);
 		}
 		__ofl_unlock();
+
+		/* Last, because another thread may hold it until input comes, and
+		 * that input may be the answer to a question in stdout. */
+		if (__stdin_used) r |= fflush(__stdin_used);
 
 		return r;
 	}
