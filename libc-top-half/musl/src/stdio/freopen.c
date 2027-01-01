@@ -28,6 +28,8 @@ FILE *freopen(const char *restrict filename, const char *restrict mode, FILE *re
 	FLOCK(f);
 
 	fflush(f);
+	/* Input that fflush had to keep belongs to the old file. */
+	f->rpos = f->rend = 0;
 
 	if (!filename) {
 		if (fl&O_CLOEXEC)

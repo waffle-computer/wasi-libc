@@ -1,8 +1,10 @@
 #include "stdio_impl.h"
+#include <errno.h>
 #include <wasi/webp2_stdio.h>
 
-/* stdout.c will override this if linked */
+/* stdin.c, stdout.c and stderr.c override these if linked */
 static FILE *volatile dummy = 0;
+weak_alias(dummy, __stdin_used);
 weak_alias(dummy, __stdout_used);
 weak_alias(dummy, __stderr_used);
 
@@ -10,12 +12,13 @@ int fflush(FILE *f)
 {
 	if (!f) {
 		int r = 0;
+		if (__stdin_used) r |= fflush(__stdin_used);
 		if (__stdout_used) r |= fflush(__stdout_used);
 		if (__stderr_used) r |= fflush(__stderr_used);
 
 		for (f=*__ofl_lock(); f; f=f->next) {
 			FLOCK(f);
-			if (f->wpos != f->wbase) r |= fflush(f);
+			if (f->wpos != f->wbase || f->rpos != f->rend) r |= fflush(f);
 			FUNLOCK(f);
 		}
 		__ofl_unlock();
@@ -34,8 +37,14 @@ int fflush(FILE *f)
 		}
 	}
 
-	/* If reading, sync position, per POSIX */
-	if (f->rpos != f->rend) __wasi_stdio_seek(f, f->rpos-f->rend, SEEK_CUR);
+	/* If reading, sync position, per POSIX. If that fails, the input in the
+	 * buffer can't be read from the file again, so it stays. That is no error
+	 * for a pipe, a socket or a terminal, which have no position. */
+	if (f->rpos != f->rend && __wasi_stdio_seek(f, f->rpos-f->rend, SEEK_CUR) < 0) {
+		int r = errno == ESPIPE ? 0 : EOF;
+		FUNLOCK(f);
+		return r;
+	}
 
 	/* Clear read and write modes */
 	f->wpos = f->wbase = f->wend = 0;
