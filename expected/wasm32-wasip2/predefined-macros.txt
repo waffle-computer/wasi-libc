@@ -50,7 +50,6 @@
 #define AO 245
 #define AREGTYPE '\0'
 #define ARFMAG "`\n"
-#define ARG_MAX 131072
 #define ARMAG "!<arch>\n"
 #define AT_EACCESS (0x0)
 #define AT_EMPTY_PATH (0x8)

@@ -1,13 +1,15 @@
 # Sourced by smoke-test-sysroot.sh. Checks that
 # - sysconf gives no marker of its table for any name of <unistd.h>, and the page counts are what
 #   sysinfo says, or -1 without a host for it;
+# - the space for arguments is what the kernel takes, and limits.h has no number for it;
 # - libc.a alone imports nothing for the page counts, and waffle-process.o gives them
 #   runtime_fs.sysinfo;
 # - a program may have its own sysinfo and still use sysconf.
 check_sysconf() {
   local src="$repo_root/scripts/sysconf.c" process="$libdir/waffle-process.o" count info
   local cc=("$clang" --target="$target" --sysroot="$sysroot" -O2 -Wall -Werror
-            -Wl,--fatal-warnings -Wl,--max-memory=268435456 -I "$work/sysconf")
+            -Wl,--fatal-warnings -Wl,--max-memory=268435456 -I "$work/sysconf"
+            -I "$repo_root/libc-bottom-half/headers/private")
   mkdir "$work/sysconf"
   "$clang" --target="$target" --sysroot="$sysroot" -E -dM -include unistd.h -x c /dev/null |
     sed -n 's/^#define \(_SC_[A-Z0-9_]*\) .*/NAME(\1)/p' > "$work/sysconf/names.h"
@@ -38,8 +40,7 @@ C
   fi
 
   if [[ -z ${WASMTIME:-} ]]; then return; fi
-  "${cc[@]}" -DFAKE_SYSINFO -I "$repo_root/libc-bottom-half/headers/private" "$src" \
-    -o "$work/sysconf-fake.wasm"
+  "${cc[@]}" -DFAKE_SYSINFO "$src" -o "$work/sysconf-fake.wasm"
   local engine=("$WASMTIME" run) guest
   if [[ $target == *-threads ]]; then engine+=(-W threads=y,shared-memory=y); fi
   for guest in sysconf-stock sysconf-fake; do
