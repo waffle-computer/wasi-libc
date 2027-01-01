@@ -32,6 +32,8 @@
 #define F_ERR 32
 #define F_SVB 64
 #define F_APP 128
+/* Waffle: all unread input in the buffer comes from ungetc. */
+#define F_PUSHED 256
 
 enum __stdio_ops {
 	__STDIO_OP_NONE = 0,

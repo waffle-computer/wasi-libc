@@ -15,6 +15,9 @@
 #endif
 
 #if defined(__wasip1__)
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/select.h>
 #include <wasi/waffle_continuation_arena.h>
 #include <wasi/waffle_posix.h>
 
@@ -41,12 +44,31 @@ static short waffle_revents(__wasi_eventrwflags_t flags, short events) {
   return revents & (events | POLLERR | POLLHUP | POLLNVAL);
 }
 
-static int ppoll_impl(struct pollfd *fds, size_t nfds,
-                      const struct timespec *timeout,
-                      const struct __waffle_poll_mask *mask) {
+// Waffle: a thread may have a stack of 64 KiB, so only the lists of a short
+// call are on it.
+#define STACK_ENTRIES 8
+// One subscription for each direction of an entry, and one for the timeout.
+#define MAX_SUBSCRIPTIONS(nfds) (2 * (nfds) + 1)
+// Each subscription has room for its event.
+#define SUBSCRIPTION_BYTES                                                     \
+  (sizeof(__wasi_subscription_t) + sizeof(__wasi_event_t))
+
+// Linux refuses more entries than the process may have descriptors, which are
+// FD_SETSIZE in Waffle. A stock host names no limit, so there the lists only
+// have to fit in memory.
+static size_t max_entries(void) {
+  if (__waffle_poll_fd_state_hook)
+    return FD_SETSIZE;
+  return (SIZE_MAX / SUBSCRIPTION_BYTES - 1) / 2;
+}
+
+// Both lists have room for MAX_SUBSCRIPTIONS(nfds).
+static int poll_with_lists(struct pollfd *fds, size_t nfds,
+                           const struct timespec *timeout,
+                           const struct __waffle_poll_mask *mask,
+                           __wasi_subscription_t *subscriptions,
+                           __wasi_event_t *events) {
   // Construct events for poll().
-  size_t maxevents = 2 * nfds + 1;
-  __wasi_subscription_t subscriptions[maxevents];
   size_t nsubscriptions = 0;
 
   for (size_t i = 0; i < nfds; ++i) {
@@ -136,7 +158,6 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
 
   // Execute poll().
   size_t nevents;
-  __wasi_event_t events[nsubscriptions];
   __wasi_errno_t error;
   if (__waffle_sleep_poll_hook) {
     error = __waffle_sleep_poll_hook(subscriptions, events, nsubscriptions,
@@ -221,6 +242,34 @@ static int ppoll_impl(struct pollfd *fds, size_t nfds,
       ++retval;
   }
   return retval;
+}
+
+// A signal handler may call poll, also while malloc is interrupted. malloc
+// holds handlers back until it has returned (wasi/waffle_signal_lock.h), so
+// none of them finds its lock taken by its own thread.
+static int ppoll_impl(struct pollfd *fds, size_t nfds,
+                      const struct timespec *timeout,
+                      const struct __waffle_poll_mask *mask) {
+  __wasi_subscription_t few_subscriptions[MAX_SUBSCRIPTIONS(STACK_ENTRIES)];
+  __wasi_event_t few_events[MAX_SUBSCRIPTIONS(STACK_ENTRIES)];
+  __wasi_subscription_t *subscriptions = few_subscriptions;
+  __wasi_event_t *events = few_events;
+  if (nfds > STACK_ENTRIES) {
+    size_t count = MAX_SUBSCRIPTIONS(nfds);
+    subscriptions = malloc(count * SUBSCRIPTION_BYTES);
+    if (!subscriptions) {
+      errno = ENOMEM;
+      return -1;
+    }
+    events = (__wasi_event_t *)(subscriptions + count);
+  }
+  int ready = poll_with_lists(fds, nfds, timeout, mask, subscriptions, events);
+  if (subscriptions != few_subscriptions) {
+    int saved = errno;
+    free(subscriptions);
+    errno = saved;
+  }
+  return ready;
 }
 
 #elif defined(__wasip2__)
@@ -734,6 +783,12 @@ static int ppoll_checked(struct pollfd *fds, nfds_t nfds,
     errno = EINVAL;
     return -1;
   }
+#if defined(__wasip1__)
+  if (nfds > max_entries()) {
+    errno = EINVAL;
+    return -1;
+  }
+#endif
   if (validate_something_not_pollpri(fds, nfds) < 0)
     return -1;
   for (size_t i = 0; i < nfds; ++i)

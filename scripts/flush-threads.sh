@@ -54,7 +54,7 @@ check_flush_threads() {
     done
   done
   diff -u "$dir/linux.txt" "$dir/wasm.txt"
-  # Not compared with the Linux at hand: exit of glibc before 2.41 doesn't wait for the other thread.
+  # Not compared with the Linux at hand: exit of glibc before 2.38 doesn't wait for the other thread.
   diff -u <(printf 'Copy?\n yes\nyes\nstatus 0\n') \
     <(answer_question "$dir/copy" "${run[@]}" copy_and_exit)
 }
