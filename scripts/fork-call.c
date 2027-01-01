@@ -244,6 +244,42 @@ static void waits_for(volatile int *lock) {
   require(start(nothing, NULL) == 0);
 }
 
+struct reader {
+  sem_t holds, release;
+};
+
+static void *hold_stream(void *argument) {
+  struct reader *reader = argument;
+  flockfile(stdin);
+  require(!sem_post(&reader->holds) && !sem_wait(&reader->release));
+  funlockfile(stdin);
+  return NULL;
+}
+
+static int use_streams(void *argument) {
+  require(!ftrylockfile(stdin));
+  funlockfile(stdin);
+  // The caller's own lock came along with its owner.
+  require(!ftrylockfile(stderr));
+  funlockfile(stderr);
+  funlockfile(stderr);
+  return CHILD_STATUS;
+}
+
+// Nobody in the child could release a stream that another thread of the parent held.
+static void streams_of_other_threads_are_free(void) {
+  struct reader reader;
+  pthread_t thread;
+  require(!sem_init(&reader.holds, 0, 0) && !sem_init(&reader.release, 0, 0));
+  require(!pthread_create(&thread, NULL, hold_stream, &reader) && !sem_wait(&reader.holds));
+  require(ftrylockfile(stdin));
+  flockfile(stderr);
+  require(start(use_streams, NULL) == CHILD_STATUS);
+  funlockfile(stderr);
+  require(ftrylockfile(stdin));
+  require(!sem_post(&reader.release) && !pthread_join(thread, NULL));
+}
+
 static pthread_barrier_t all_ready;
 static atomic_int callers_left = CALLERS;
 
@@ -303,6 +339,8 @@ int main(void) {
   refusals();
   waits_for(&__waffle_stdio_ofl_lock);
   waits_for(&__waffle_syslog_lock);
+  streams_of_other_threads_are_free();
+  run_on_a_thread(streams_of_other_threads_are_free);
   require(!pthread_atfork(prepare_nested, NULL, NULL));
   require(start(nothing, NULL) == 0 && nested_pid == -1 && nested_errno == EDEADLK);
   puts("fork call ok");
