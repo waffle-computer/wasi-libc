@@ -186,7 +186,9 @@ if (WASI STREQUAL "p1")
     cloudlibc/src/libc/sys/socket/send.c
     cloudlibc/src/libc/sys/socket/shutdown.c
     sources/accept-wasip1.c
+    sources/command-args.c
     sources/memfd_create.c
+    sources/progname.c
     sources/waffle-fs-hooks.c
     sources/__waffle_process_default.c
     sources/waffle_chmod.c

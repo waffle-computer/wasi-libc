@@ -166,6 +166,14 @@ int lockf(int, int, off_t);
 #endif
 #endif
 
+#if defined(__wasip1__) && (defined(_GNU_SOURCE) || defined(_BSD_SOURCE))
+#define F_ULOCK 0
+#define F_LOCK  1
+#define F_TLOCK 2
+#define F_TEST  3
+int lockf(int, int, off_t);
+#endif
+
 #if defined(_GNU_SOURCE)
 #ifdef __wasilibc_unmodified_upstream /* WASI has no name_to_handle_at */
 #define F_OWNER_TID 0
@@ -236,7 +244,7 @@ ssize_t tee(int, int, size_t, unsigned);
 #define open64 open
 #define openat64 openat
 #define creat64 creat
-#ifdef __wasilibc_unmodified_upstream /* WASI has no POSIX file locking */
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 #define lockf64 lockf
 #endif
 #define posix_fadvise64 posix_fadvise

@@ -50,7 +50,6 @@
 #define AO 245
 #define AREGTYPE '\0'
 #define ARFMAG "`\n"
-#define ARG_MAX 131072
 #define ARMAG "!<arch>\n"
 #define AT_EACCESS (0x0)
 #define AT_EMPTY_PATH (0x8)
@@ -1255,7 +1254,6 @@
 #define NAME_MAX 255
 #define NAN (0.0f/0.0f)
 #define NBBY 8
-#define NCARGS 131072
 #define ND_NA_FLAG_OVERRIDE 0x00000020
 #define ND_NA_FLAG_ROUTER 0x00000080
 #define ND_NA_FLAG_SOLICITED 0x00000040

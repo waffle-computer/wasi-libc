@@ -1,6 +1,8 @@
 #include "stdio_impl.h"
 #include <sys/uio.h>
 #ifndef __wasilibc_unmodified_upstream
+#include <limits.h>
+#include <string.h>
 #include <wasi/waffle_cancel.h>
 #endif
 
@@ -8,7 +10,12 @@
 hidden const unsigned char __wasi_stdio_write_needed = 0;
 #endif
 
+#ifdef __wasilibc_unmodified_upstream
 size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
+#else
+/* Writes the buffer and buf behind it, all of it. */
+static size_t write_all(FILE *f, const unsigned char *buf, size_t len)
+#endif
 {
 	struct iovec iovs[2] = {
 		{ .iov_base = f->wbase, .iov_len = f->wpos-f->wbase },
@@ -49,3 +56,37 @@ size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
 		iov[0].iov_len -= cnt;
 	}
 }
+
+#ifndef __wasilibc_unmodified_upstream
+/* Waffle: upstream sends what doesn't fit along with the full buffer, 4097
+ * bytes for a putc. A pipe takes PIPE_BUF bytes, 4096, in one piece and can mix
+ * more with what other programs write to it. So fill the buffer and send just
+ * that, as glibc does. Of the rest, whole buffers go out directly, and what is
+ * left starts the next buffer, unless the stream is line buffered. The small
+ * buffer that vfprintf lends an unbuffered stream is no reason to cut a text. */
+size_t __stdio_write(FILE *f, const unsigned char *buf, size_t len)
+{
+	size_t pending = f->wpos - f->wbase, room = f->buf + f->buf_size - f->wpos;
+	if (len <= room || pending + len <= PIPE_BUF || f->buf_size < BUFSIZ)
+		return write_all(f, buf, len);
+
+	size_t left = len;
+	if (pending) {
+		memcpy(f->wpos, buf, room);
+		f->wpos += room;
+		write_all(f, 0, 0);
+		if (!f->wpos) return 0;
+		buf += room;
+		left -= room;
+	}
+
+	size_t tail = f->lbf < 0 ? left % f->buf_size : 0, direct = left - tail;
+	if (direct) {
+		size_t sent = write_all(f, buf, direct);
+		if (sent < direct) return len - left + sent;
+	}
+	memcpy(f->wpos, buf + direct, tail);
+	f->wpos += tail;
+	return len;
+}
+#endif

@@ -202,7 +202,6 @@ __ofl_add
 __ofl_lock
 __ofl_unlock
 __open_nocancel
-__optpos
 __optreset
 __overflow
 __p1evll
@@ -300,16 +299,20 @@ __stdio_read
 __stdio_seek
 __stdio_write
 __stdout_FILE
+__stdout_begin
 __stdout_used
-__stdout_write
 __stpcpy
 __stpncpy
 __strcasecmp_l
 __strchrnul
 __strcoll_l
 __strerror_l
+__strftime_case
+__strftime_fill
+__strftime_flag
 __strftime_fmt_1
 __strftime_l
+__strftime_takes
 __strncasecmp_l
 __strtod_l
 __strtof_l
@@ -462,6 +465,7 @@ __waffle_sleep_poll_hook
 __waffle_sleep_read_hook
 __waffle_spawnp_with_path
 __waffle_stack_drops
+__waffle_stdio_atfork
 __waffle_stdio_ofl_lock
 __waffle_suspend_point
 __waffle_sync_hook
@@ -544,7 +548,7 @@ __wasi_stdio_read_needed
 __wasi_stdio_seek
 __wasi_stdio_seek_needed
 __wasi_stdio_sn_write
-__wasi_stdio_stdout_write_needed
+__wasi_stdio_stdout_begin_needed
 __wasi_stdio_string_read
 __wasi_stdio_sw_write
 __wasi_stdio_wcsto_init
@@ -560,6 +564,8 @@ __wasi_thread_start_call
 __wasilibc_absolutize
 __wasilibc_access
 __wasilibc_close_preopen_fd
+__wasilibc_command_argc
+__wasilibc_command_argv
 __wasilibc_cwd
 __wasilibc_cwd_lock
 __wasilibc_cwd_mallocd
@@ -582,10 +588,12 @@ __wasilibc_futex_wait_maybe_busy
 __wasilibc_futex_wake
 __wasilibc_get_environ
 __wasilibc_iftodt
+__wasilibc_init_progname
 __wasilibc_initialize_environ
 __wasilibc_link
 __wasilibc_link_newat
 __wasilibc_link_oldat
+__wasilibc_load_argv
 __wasilibc_long_double_not_supported
 __wasilibc_maybe_reinitialize_environ_eagerly
 __wasilibc_nocwd___wasilibc_rmdirat
@@ -855,7 +863,9 @@ erfcf
 erfcl
 erff
 erfl
+err
 errno
+errx
 eventfd
 eventfd_read
 eventfd_write
@@ -865,6 +875,7 @@ execlp
 execv
 execve
 execvp
+execvpe
 exit
 exp
 exp10
@@ -1241,6 +1252,8 @@ llroundl
 localeconv
 localtime
 localtime_r
+lockf
+lockf64
 log
 log10
 log10f
@@ -1857,6 +1870,8 @@ utmpname
 utmpxname
 vasprintf
 vdprintf
+verr
+verrx
 versionsort
 versionsort64
 vfork
@@ -1872,6 +1887,8 @@ vsscanf
 vswprintf
 vswscanf
 vsyslog
+vwarn
+vwarnx
 vwprintf
 vwscanf
 wait
@@ -1879,6 +1896,8 @@ wait3
 wait4
 waitid
 waitpid
+warn
+warnx
 wasi_thread_start
 wcpcpy
 wcpncpy

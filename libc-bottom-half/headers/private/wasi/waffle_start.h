@@ -3,8 +3,8 @@
 
 // What execve and posix_spawn hand to Waffle's kernel. The kernel reads the
 // record, the lists and the strings once, before the call can wait, so nobody
-// can change them under it. A bad pointer is EFAULT, and more than fits is
-// E2BIG.
+// can change them under it. A bad pointer is EFAULT, and more than
+// WAFFLE_ARG_MAX or WAFFLE_ARG_STRING_MAX in <wasi/waffle_limits.h> is E2BIG.
 #include <stddef.h>
 #include <stdint.h>
 

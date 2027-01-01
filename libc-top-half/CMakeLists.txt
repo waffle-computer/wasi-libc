@@ -260,7 +260,6 @@ set(top_half_sources
   musl/src/misc/getdomainname.c
   musl/src/misc/gethostid.c
   musl/src/misc/getopt.c
-  musl/src/misc/getopt_long.c
   musl/src/misc/getsubopt.c
   musl/src/misc/nftw.c
   musl/src/misc/realpath.c
@@ -592,6 +591,10 @@ if (WASI STREQUAL "p1")
     musl/src/unistd/ttyname_r.c
   )
 
+  # lockf is fcntl's record locks from the current position. They need waffle-locks.o and fail with
+  # ENOTSUP without it.
+  list(APPEND top_half_sources musl/src/misc/lockf.c)
+
   # forkpty and daemon fork, so <pty.h> and <unistd.h> declare them only in
   # the continuation fork profile. They reach fork, setsid and waitpid weakly
   # and fail with ENOSYS without waffle-continuation-fork.o and
@@ -611,6 +614,9 @@ if (WASI STREQUAL "p1")
   )
 
   list(APPEND top_half_sources musl/src/legacy/getloadavg.c)
+
+  # The messages of <err.h> start with the name that the bottom half's progname.c sets.
+  list(APPEND top_half_sources musl/src/legacy/err.c)
 
   # musl's utmp and utmpx calls: the database has no records and accepts none.
   list(APPEND top_half_sources musl/src/legacy/utmpx.c)

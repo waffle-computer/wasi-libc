@@ -1,5 +1,15 @@
 #include "stdio_impl.h"
 
+#ifndef __wasilibc_unmodified_upstream
+/* stdout.c brings the real one. */
+__attribute__((__weak__))
+hidden void __stdout_begin(FILE *f)
+{
+	(void)f;
+	__builtin_trap();
+}
+#endif
+
 int __towrite(FILE *f)
 {
 	f->mode |= f->mode-1;
@@ -7,6 +17,9 @@ int __towrite(FILE *f)
 		f->flags |= F_ERR;
 		return EOF;
 	}
+#ifndef __wasilibc_unmodified_upstream
+	if (f->ops == __STDIO_OP_STDOUT) __stdout_begin(f);
+#endif
 	/* Clear read buffer (easier than summoning nasal demons) */
 	f->rpos = f->rend = 0;
 
