@@ -112,6 +112,11 @@ static int child(void *argument) {
   require(!working);
   int others = copy.references - 2;
   require((others == 0 || others == 1) && p[PAGE] == 'p');
+  // Only a second thread finds a lock that the fork left taken. It comes before
+  // any call of this one, which would skip the lock and then free it.
+  pthread_t thread;
+  require(!pthread_create(&thread, NULL, use_once, NULL));
+  require(!pthread_join(thread, NULL) && copy.references == others + 2);
   p[PAGE] = 'c';
   require(!msync(p, COVER, MS_SYNC) && map(PAGE) == p);
   require(!munmap(p + PAGE, PAGE) && !munmap(p, PAGE));
@@ -119,12 +124,7 @@ static int child(void *argument) {
   require(!munmap(p, COVER));
   for (int left = others + 1; left; left--)
     require(copy.references == left && !munmap(p, PAGE));
-  // libc takes its locks only beside another thread, so this needs one to find
-  // a lock that the fork left taken.
-  pthread_t thread;
-  require(!copy.base && !pthread_create(&thread, NULL, use_once, NULL));
-  require(!pthread_join(thread, NULL) && !copy.base);
-  require(map(COVER) && copy.references == 1);
+  require(!copy.base && map(COVER) && copy.references == 1);
   return CHILD_STATUS;
 }
 
