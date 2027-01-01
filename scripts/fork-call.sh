@@ -37,7 +37,8 @@ C
     echo "FAIL: the members of __waffle_fork_call are not the last of libc.a" >&2
     exit 1
   fi
-  # Every hook and lock that a fork reaches is linked here.
+  # The new members define three hooks that others reach weakly: for signal handlers, longjmp and the
+  # end of a thread. This program links all three callers.
   cat > "$work/hooks.c" <<'C'
 #include <pthread.h>
 #include <setjmp.h>

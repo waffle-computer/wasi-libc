@@ -22,6 +22,12 @@ extern "C" {
  * waits for the copies of other callers and for the other locks of libc is neither limited nor
  * counted.
  *
+ * The copy begins when every other thread has stopped at a call to the kernel. Waffle's page can
+ * run a program of its own unchanged, without checkpoints in its loops and atomic waits. There a
+ * thread that sleeps on a lock this call holds never stops, and the call never returns. Prepare
+ * such a program with wafflify if its threads can wait for each other. Waffle does it by itself for
+ * every other program.
+ *
  * The handlers of pthread_atfork run as they do for fork().
  */
 pid_t __waffle_fork_call(int (*child)(void *), void *argument);
