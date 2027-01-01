@@ -16,7 +16,7 @@ extern "C" {
  * Returns the child's pid, or -1 with errno: ENOSYS in a signal handler, EDEADLK in a prepare
  * handler of the same call, EAGAIN when no process is left or when at every try another thread has
  * the list of open files or the lock of syslog, or is in a call that changes or syncs a shared
- * mapping, and ENOMEM without memory for the copy.
+ * mapping or in mremap for a private one, and ENOMEM without memory for the copy.
  *
  * The call tries at once and after each of 1000 pauses of a millisecond, so it fails after about a
  * second if another thread stays in its way. Only the pauses are limited. How long the call waits

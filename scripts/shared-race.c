@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <syslog.h>
 #include <unistd.h>
 #include <wasi/libc.h>
 #include <wasi/waffle_fork_call.h>
@@ -393,6 +394,8 @@ static void fork_call_waits(void) {
   start(&holder);
   assert(!sem_wait(&stopped));
   assert(__waffle_fork_call(child, NULL) == -1 && errno == EAGAIN);
+  // This hangs if the refused fork kept the lock of syslog.
+  assert(setlogmask(0) == LOG_UPTO(LOG_DEBUG));
   assert(!pthread_create(&caller, NULL, call_fork, NULL));
   assert(!sem_wait(&waiting) && !fork_calls);
   assert(!sem_post(&resume));

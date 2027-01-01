@@ -109,9 +109,9 @@ static void reset_blocking_words(void) {
   }
 }
 
-// The list lock keeps new changes of shared mappings away. A thread that is
-// already past it can have changed the kernel's rows without recording that here,
-// and the child would have nobody to finish it.
+// The list lock keeps away new changes of shared mappings and any mremap. A
+// thread already past it can have changed the kernel's rows or taken a request
+// off the list, and the child would have nobody to record the rest.
 static int mapping_changes(void) {
   return &__waffle_mman_pending && __waffle_mman_pending;
 }
