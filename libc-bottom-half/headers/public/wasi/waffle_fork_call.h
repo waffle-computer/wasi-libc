@@ -22,11 +22,12 @@ extern "C" {
  * waits for the copies of other callers and for the other locks of libc is neither limited nor
  * counted.
  *
- * The copy begins when every other thread has stopped at a call to the kernel. Waffle's page can
- * run a program of its own unchanged, without checkpoints in its loops and atomic waits. There a
- * thread that sleeps on a lock this call holds never stops, and the call never returns. Prepare
- * such a program with wafflify if its threads can wait for each other. Waffle does it by itself for
- * every other program.
+ * The copy begins when every other thread has stopped at a call to the kernel. When Waffle loads a
+ * program that wafflify hasn't prepared, it adds such calls to the loops and atomic waits, but not
+ * in the page's own programs. There a thread that sleeps in an atomic wait doesn't stop until it has
+ * woken and calls the kernel. If it waits for the caller, or for a lock of libc that this call
+ * holds, as a thread in malloc can, the call never returns. So prepare such a program with wafflify
+ * if it uses this call beside other threads.
  *
  * The handlers of pthread_atfork run as they do for fork().
  */
