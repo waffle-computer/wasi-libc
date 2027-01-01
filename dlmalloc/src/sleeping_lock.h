@@ -17,9 +17,10 @@ enum {
     LOCK_AWAITED,
 };
 
-#ifndef LOCK_TRIES
-#define LOCK_TRIES 100
-#endif
+// Measured with 0 to 1,000: fewer cost threads that allocate now and then up to a
+// third more time, because they sleep for a lock that is free again at once. More
+// slow down threads that do little else.
+enum { LOCK_TRIES = 300 };
 
 static inline int lock_try(volatile int *lock) {
     int seen = LOCK_FREE;
