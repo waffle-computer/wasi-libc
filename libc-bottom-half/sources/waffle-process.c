@@ -742,7 +742,7 @@ static void exec_in(const char *dir, size_t dir_len, const char *file,
   exec_file(path, argv, envp);
 }
 
-int execvpe(const char *file, char *const argv[], char *const envp[]) {
+static int search_and_exec(const char *file, char *const argv[], char *const envp[]) {
   if (!file || file[0] == '\0') {
     errno = ENOENT;
     return -1;
@@ -779,8 +779,12 @@ int execvpe(const char *file, char *const argv[], char *const envp[]) {
   return -1;
 }
 
+// Weak as in musl, so that a program can define an execvpe of its own.
+__attribute__((__weak__, __alias__("search_and_exec")))
+int execvpe(const char *file, char *const argv[], char *const envp[]);
+
 int execvp(const char *file, char *const argv[]) {
-  return execvpe(file, argv, environ);
+  return search_and_exec(file, argv, environ);
 }
 
 // musl's exec wrappers, built here beside the execve and execvp they call, so a

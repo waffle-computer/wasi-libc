@@ -10,7 +10,7 @@
 #include <time.h>
 #include <wchar.h>
 
-enum { ROOM = 200, LAST_LETTER = 126 };
+enum { ROOM = 200, STACK = 8192, LAST_LETTER = 126 };
 
 static const char *const flags[] = {"", "-", "_", "0", "^", "#", "_^", "-0", "0_", "^#", "#0^"};
 static const char *const widths[] = {"", "1", "5", "14"};
@@ -24,8 +24,15 @@ static int is_own_way(const char *flag, const char *width, const char *modifier,
   return letter == 'z' && (*flag || *width);
 }
 
+// Bytes that are no NUL where strftime and wcsftime put each conversion.
+static __attribute__((noinline)) void fill_stack(void) {
+  volatile char bytes[STACK];
+  for (size_t i = 0; i < sizeof bytes; i++) bytes[i] = 'x';
+}
+
 static void show(const char *format, const struct tm *time) {
   char text[ROOM] = "";
+  fill_stack();
   size_t length = strftime(text, sizeof text, format, time);
   printf("%s=%zu<%s>\n", format, length, text);
 }
@@ -34,6 +41,7 @@ static void show_wide(const char *format, const struct tm *time) {
   wchar_t wide_format[ROOM], wide[ROOM] = L"";
   char text[ROOM] = "";
   mbstowcs(wide_format, format, ROOM);
+  fill_stack();
   size_t length = wcsftime(wide, ROOM, wide_format, time);
   wcstombs(text, wide, sizeof text);
   printf("wide %s=%zu<%s>\n", format, length, text);
@@ -76,6 +84,8 @@ static void show_rooms(const char *format, const struct tm *time) {
 
 int main(void) {
   static const char *const ends[] = {"%", "a%", "%%%", "%-", "%_5", "%E", "%05O", "%5%", "%E%", "%:z", "%é", "%k%l%P%q"};
+  // A short conversion after longer ones.
+  static const char *const rows[] = {"%Y %P", "%F %P", "%c %P", "%c %k", "%c %l", "%c %-k%-l%P", "%c %#P", "%c %5P", "%A %P %Z %P"};
   static const char *const long_ones[] = {"%k:%q", "%20k", "%", "%Eq%P", "%c"};
   static const time_t times[] = {
       1767229509,  // Thursday, 2026-01-01 03:05:09 in this zone
@@ -90,6 +100,10 @@ int main(void) {
   struct tm time;
   localtime_r(&times[0], &time);
   for (size_t i = 0; i < COUNT(ends); i++) show(ends[i], &time);
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    show(rows[i], &time);
+    show_wide(rows[i], &time);
+  }
   for (size_t i = 0; i < COUNT(long_ones); i++) show_rooms(long_ones[i], &time);
   return 0;
 }

@@ -132,8 +132,9 @@ const char *__strftime_fmt_1(char (*s)[100], size_t *l, int f, const struct tm *
 #ifndef __wasilibc_unmodified_upstream
 	case 'P':
 		fmt = __nl_langinfo_l(tm->tm_hour >= 12 ? PM_STR : AM_STR, loc);
-		for (*l = 0; fmt[*l] && *l < sizeof *s; ++*l)
+		for (*l = 0; fmt[*l] && *l < sizeof *s - 1; ++*l)
 			(*s)[*l] = tolower(fmt[*l]);
+		(*s)[*l] = 0; /* wcsftime reads up to the NUL */
 		return *s;
 #endif
 	case 'r':

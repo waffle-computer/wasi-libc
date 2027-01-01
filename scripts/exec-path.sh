@@ -17,6 +17,13 @@ check_exec_path() {
     -I "$repo_root/libc-bottom-half/headers/private" -Wl,--wrap=__waffle_rp_exec,--wrap=malloc \
     -Wl,--max-memory=268435456 "$repo_root/scripts/exec-path.c" \
     "$libdir/waffle-process.o" -o "$work/exec-path.wasm"
+  # A program can have an execvpe of its own, as with musl and glibc.
+  printf '%s\n' '#include <unistd.h>' \
+    'int execvpe(const char *file, char *const argv[], char *const envp[]) { return !file + !argv + !envp; }' \
+    'int main(int argc, char **argv) { return argc > 9 ? execvp(argv[1], argv) : execvpe("", argv, environ); }' \
+    > "$work/own-execvpe.c"
+  "$clang" --target="$target" --sysroot="$sysroot" -D_GNU_SOURCE -O2 -Wall -Werror -Wl,--max-memory=268435456 \
+    "$work/own-execvpe.c" "$libdir/waffle-process.o" -o "$work/own-execvpe.wasm"
   if (( ! ${#engine[@]} )); then return; fi
   timeout 60 "${engine[@]}" "$work/exec-path.wasm" > "$out" || { cat "$out" >&2; exit 1; }
   diff -u <(echo 'exec path ok') "$out"
