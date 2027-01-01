@@ -111,10 +111,12 @@ static const unsigned short cp932[] = {
 #include "cp932.h"
 };
 
-/* What JIS X 0208 has in a cell, and what CP932 has there. */
+/* What JIS X 0208 has in a cell, and what CP932 has there. As in glibc, both
+ * forms of the first four can be written in Shift JIS. */
+#define SJIS_DIFFERS 4
 static const unsigned short cp932_differs[][2] = {
-	{ 0x5c, 0xff3c }, { 0x301c, 0xff5e }, { 0x2016, 0x2225 }, { 0x2212, 0xff0d },
-	{ 0xa2, 0xffe0 }, { 0xa3, 0xffe1 }, { 0xac, 0xffe2 },
+	{ 0x5c, 0xff3c }, { 0xa2, 0xffe0 }, { 0xa3, 0xffe1 }, { 0xac, 0xffe2 },
+	{ 0x301c, 0xff5e }, { 0x2016, 0x2225 }, { 0x2212, 0xff0d },
 };
 
 static int fuzzycmp(const unsigned char *a, const unsigned char *b)
@@ -236,6 +238,8 @@ static unsigned uni_to_jis(unsigned c)
 {
 	unsigned nel = sizeof rev_jis / sizeof *rev_jis;
 	unsigned d, j, i, b = 0;
+	/* Waffle: the table has the plain backslash for the wide one. */
+	if (c == 0xff3c) c = 0x5c;
 	for (;;) {
 		i = nel/2;
 		j = rev_jis[b+i];
@@ -263,9 +267,12 @@ static unsigned cp932_selection_to_ibm(unsigned i)
 
 static unsigned sjis_to_uni(unsigned type, unsigned row, unsigned col)
 {
-	if (row >= 84 && type == SHIFT_JIS) return 0;
 	/* Most text is in the rows that both have alike. */
-	if (row-2 < 10 || row-13 < 71 || type == SHIFT_JIS) return jis0208[row][col];
+	if (row-2 < 10 || row-13 < 71) return jis0208[row][col];
+	if (type == SHIFT_JIS) {
+		unsigned c = jis0208[row][col];
+		return c == 0x5c ? 0xff3c : c;
+	}
 	unsigned cell = 94*row + col;
 	if (cell-CP932_SELECTION_CELL < 4*94)
 		cell = cp932_selection_to_ibm(cell-CP932_SELECTION_CELL);
@@ -291,14 +298,14 @@ static unsigned cell_to_jis(unsigned cell)
  * then IBM's, as in glibc. */
 static unsigned uni_to_sjis(unsigned type, unsigned c)
 {
-	if (type == SHIFT_JIS) return uni_to_jis(c);
+	unsigned differs = type == SHIFT_JIS ? SJIS_DIFFERS : countof(cp932_differs);
+	for (int i=0; i<differs; i++)
+		if (c == cp932_differs[i][1]) c = cp932_differs[i][0];
+	if (c == 0x2014 && type == CP932) c = 0x2015;
+	unsigned jis = uni_to_jis(c);
+	if (jis || type == SHIFT_JIS) return jis;
 	if (c-0xe000 < CP932_PRIVATE_COUNT)
 		return cell_to_jis(CP932_PRIVATE_CELL + c-0xe000);
-	if (c == 0x2014) c = 0x2015;
-	for (int i=0; i<countof(cp932_differs); i++)
-		if (c == cp932_differs[i][1]) c = cp932_differs[i][0];
-	unsigned jis = uni_to_jis(c);
-	if (jis) return jis;
 	unsigned i = 0;
 	while (i<countof(cp932) && cp932[i]!=c) i++;
 	if (i == countof(cp932)) return 0;
@@ -409,9 +416,9 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			type = scd->state;
 			continue;
 		case CP932:
-			if (c == 128 || c == 160 || c > 252) goto ilseq;
 		case SHIFT_JIS:
 			if (c < 128) break;
+			if (c == 128 || c == 160 || c > (type==CP932 ? 252 : 234)) goto ilseq;
 			if (c-0xa1 <= 0xdf-0xa1) {
 				c += 0xff61-0xa1;
 				break;
@@ -419,9 +426,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			l = 2;
 			if (*inb < 2) goto starved;
 			d = *((unsigned char *)*in + 1);
-			if (c-129 <= 159-129) c -= 129;
-			else if (c-224 <= 252-224) c -= 193;
-			else goto ilseq;
+			c -= c < 160 ? 129 : 193;
 			c *= 2;
 			if (d-64 <= 158-64) {
 				if (d==127) goto ilseq;

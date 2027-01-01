@@ -1,4 +1,5 @@
-// All of CP932 in both directions: every text of one and two bytes, and every character.
+// All of CP932 in both directions: every text of one and two bytes, and every character. Then the same texts between
+// CP932 and Shift JIS, which have different characters for some codes.
 // Linux prints the same: cc scripts/iconv-cp932.c.
 #include <errno.h>
 #include <iconv.h>
@@ -32,8 +33,9 @@ static void convert(iconv_t cd, const char *label, unsigned code, void *text, si
   putchar('\n');
 }
 
-static void read_all(void) {
-  iconv_t cd = iconv_open("UTF-32LE", "CP932");
+static void read_all(const char *to, const char *from) {
+  printf("%s from %s\n", to, from);
+  iconv_t cd = iconv_open(to, from);
   for (unsigned lead = 0; lead < LEAD_BYTES; lead++) {
     unsigned char text[] = {lead, 0};
     convert(cd, "byte", lead, text, 1, TEXT);
@@ -65,6 +67,8 @@ int main(void) {
     convert(cd, names[i], 0x8740, (char[]){"\x87\x40"}, 2, TEXT);
     iconv_close(cd);
   }
-  read_all();
+  read_all("UTF-32LE", "CP932");
   write_all();
+  read_all("SHIFT_JIS", "CP932");
+  read_all("CP932", "SHIFT_JIS");
 }
