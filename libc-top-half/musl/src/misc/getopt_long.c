@@ -1,148 +1,132 @@
 #define _GNU_SOURCE
-#include <stddef.h>
-#include <stdlib.h>
-#include <limits.h>
-#include <getopt.h>
 #include <stdio.h>
 #include <string.h>
 #include "stdio_impl.h"
+#include "getopt_impl.h"
 
-extern int __optpos, __optreset;
-
-static void permute(char *const *argv, int dest, int src)
+static int distinct(const struct option *a, const struct option *b, int only)
 {
-	char **av = (char **)argv;
-	char *tmp = av[src];
-	int i;
-	for (i=src; i>dest; i--)
-		av[i] = av[i-1];
-	av[dest] = tmp;
+	return only || a->val != b->val || a->flag != b->flag || a->has_arg != b->has_arg;
 }
 
-static int __getopt_long_core(int argc, char *const *argv, const char *optstring, const struct option *longopts, int *idx, int longonly);
-
-static int __getopt_long(int argc, char *const *argv, const char *optstring, const struct option *longopts, int *idx, int longonly)
+/* A later exact match wins even after several ambiguous prefixes. */
+static const struct option *match(const struct option *opts, const char *name,
+	size_t len, int only, int *ambiguous)
 {
-	int ret, skipped, resumed;
-	if (!optind || __optreset) {
-		__optreset = 0;
-		__optpos = 0;
-		optind = 1;
-	}
-	if (optind >= argc || !argv[optind]) return -1;
-	skipped = optind;
-	if (optstring[0] != '+' && optstring[0] != '-') {
-		int i;
-		for (i=optind; ; i++) {
-			if (i >= argc || !argv[i]) return -1;
-			if (argv[i][0] == '-' && argv[i][1]) break;
+	const struct option *first = 0;
+	for (const struct option *p=opts; p->name; p++) {
+		if (strncmp(p->name, name, len)) continue;
+		if (!p->name[len]) {
+			*ambiguous = 0;
+			return p;
 		}
-		optind = i;
+		if (!first) first = p;
+		else if (distinct(first, p, only)) *ambiguous = 1;
 	}
-	resumed = optind;
-	ret = __getopt_long_core(argc, argv, optstring, longopts, idx, longonly);
-	if (resumed > skipped) {
-		int i, cnt = optind-resumed;
-		for (i=0; i<cnt; i++)
-			permute(argv, skipped, optind-1);
-		optind = skipped + cnt;
-	}
-	return ret;
+	return first;
 }
 
-static int __getopt_long_core(int argc, char *const *argv, const char *optstring, const struct option *longopts, int *idx, int longonly)
+static void quoted(FILE *f, const char *prefix, const char *name)
 {
-	optarg = 0;
-	if (longopts && argv[optind][0] == '-' &&
-		((longonly && argv[optind][1] && argv[optind][1] != '-') ||
-		 (argv[optind][1] == '-' && argv[optind][2])))
-	{
-		int colon = optstring[optstring[0]=='+'||optstring[0]=='-']==':';
-		int i, cnt, match;
-		char *arg, *opt, *start = argv[optind]+1;
-		for (cnt=i=0; longopts[i].name; i++) {
-			const char *name = longopts[i].name;
-			opt = start;
-			if (*opt == '-') opt++;
-			while (*opt && *opt != '=' && *opt == *name)
-				name++, opt++;
-			if (*opt && *opt != '=') continue;
-			arg = opt;
-			match = i;
-			if (!*name) {
-				cnt = 1;
-				break;
-			}
-			cnt++;
-		}
-		if (cnt==1 && longonly && arg-start == mblen(start, MB_LEN_MAX)) {
-			int l = arg-start;
-			for (i=0; optstring[i]; i++) {
-				int j;
-				for (j=0; j<l && start[j]==optstring[i+j]; j++);
-				if (j==l) {
-					cnt++;
-					break;
-				}
-			}
-		}
-		if (cnt==1) {
-			i = match;
-			opt = arg;
-			optind++;
-			if (*opt == '=') {
-				if (!longopts[i].has_arg) {
-					optopt = longopts[i].val;
-					if (colon || !opterr)
-						return '?';
-					__getopt_msg(argv[0],
-						": option does not take an argument: ",
-						longopts[i].name,
-						strlen(longopts[i].name));
-					return '?';
-				}
-				optarg = opt+1;
-			} else if (longopts[i].has_arg == required_argument) {
-				if (!(optarg = argv[optind])) {
-					optopt = longopts[i].val;
-					if (colon) return ':';
-					if (!opterr) return '?';
-					__getopt_msg(argv[0],
-						": option requires an argument: ",
-						longopts[i].name,
-						strlen(longopts[i].name));
-					return '?';
-				}
-				optind++;
-			}
-			if (idx) *idx = i;
-			if (longopts[i].flag) {
-				*longopts[i].flag = longopts[i].val;
-				return 0;
-			}
-			return longopts[i].val;
-		}
-		if (argv[optind][1] == '-') {
-			optopt = 0;
-			if (!colon && opterr)
-				__getopt_msg(argv[0], cnt ?
-					": option is ambiguous: " :
-					": unrecognized option: ",
-					argv[optind]+2,
-					strlen(argv[optind]+2));
-			optind++;
-			return '?';
+	fputs(" '", f);
+	fputs(prefix, f);
+	fputs(name, f);
+	putc('\'', f);
+}
+
+static void diagnostic(const char *prog, const char *prefix, const char *name,
+	const char *suffix, const struct option *first, int only)
+{
+	FILE *f = stderr;
+	FLOCK(f);
+	fputs(prog, f);
+	fputs(suffix ? ": option" : ": unrecognized option", f);
+	quoted(f, prefix, name);
+	if (suffix) fputs(suffix, f);
+	/* Rescan only on error. No bitmap or variable-sized stack buffer. */
+	if (first) {
+		size_t len = strcspn(name, "=");
+		for (const struct option *p=first; p->name; p++) {
+			if (strncmp(p->name, name, len)) continue;
+			if (p == first || distinct(first, p, only)) quoted(f, prefix, p->name);
 		}
 	}
-	return getopt(argc, argv, optstring);
+	putc('\n', f);
+	FUNLOCK(f);
 }
 
-int getopt_long(int argc, char *const *argv, const char *optstring, const struct option *longopts, int *idx)
+enum form { DOUBLE_DASH, SINGLE_DASH, W_OPTION };
+static const char *const prefixes[] = { "--", "-", "-W " };
+
+static int short_option(int, char *const *, const char *, const struct option *, int *);
+
+static int parse(int argc, char *const *argv, const char *spec,
+	const struct option *opts, int *idx, int only, enum form form, char *name)
 {
-	return __getopt_long(argc, argv, optstring, longopts, idx, 0);
+	const char *prefix = prefixes[form];
+	size_t len = strcspn(name, "=");
+	int ambiguous = 0, report = opterr && *spec != ':';
+	const struct option *p = match(opts, name, len, only, &ambiguous);
+	if (!p && form == SINGLE_DASH && strchr(spec, *name))
+		return short_option(argc, argv, spec, opts, idx);
+	if (form != W_OPTION) optind++;
+	if (!p || ambiguous) {
+		const char *suffix = ambiguous ? " is ambiguous; possibilities:" : 0;
+		if (report) diagnostic(argv[0], prefix, name, suffix, p, only);
+		optopt = __getopt_state.error = 0;
+		return '?';
+	}
+	if (name[len] && p->has_arg == no_argument) {
+		if (report) diagnostic(argv[0], prefix, p->name, " doesn't allow an argument", 0, only);
+		optopt = __getopt_state.error = p->val;
+		return '?';
+	}
+	if (name[len]) optarg = name+len+1;
+	else if (p->has_arg == required_argument) {
+		if (optind == argc) {
+			if (report) diagnostic(argv[0], prefix, p->name, " requires an argument", 0, only);
+			optopt = __getopt_state.error = p->val;
+			return *spec == ':' ? ':' : '?';
+		}
+		optarg = argv[optind++];
+	}
+	if (idx) *idx = p-opts;
+	if (!p->flag) return p->val;
+	*p->flag = p->val;
+	return 0;
 }
 
-int getopt_long_only(int argc, char *const *argv, const char *optstring, const struct option *longopts, int *idx)
+static int short_option(int argc, char *const *argv, const char *spec,
+	const struct option *opts, int *idx)
 {
-	return __getopt_long(argc, argv, optstring, longopts, idx, 1);
+	int r = __getopt_short(argc, argv, spec, !!opts);
+	if (opts && r == 'W' && strchr(spec, 'W')[1] == ';') {
+		char *name = optarg;
+		optarg = 0;
+		return parse(argc, argv, spec, opts, idx, 0, W_OPTION, name);
+	}
+	return r;
+}
+
+static int scan(int argc, char *const *argv, const char *spec,
+	const struct option *opts, int *idx, int only)
+{
+	int r = __getopt_prepare(argc, argv, &spec, 0);
+	if (r != OPTION) return r;
+	char *arg = argv[optind];
+	if (!opts || __getopt_state.next) return short_option(argc, argv, spec, opts, idx);
+	if (arg[1] == '-') return parse(argc, argv, spec, opts, idx, only, DOUBLE_DASH, arg+2);
+	if (only && (arg[2] || !strchr(spec, arg[1])))
+		return parse(argc, argv, spec, opts, idx, only, SINGLE_DASH, arg+1);
+	return short_option(argc, argv, spec, opts, idx);
+}
+
+int getopt_long(int argc, char *const *argv, const char *spec, const struct option *opts, int *idx)
+{
+	return scan(argc, argv, spec, opts, idx, 0);
+}
+
+int getopt_long_only(int argc, char *const *argv, const char *spec, const struct option *opts, int *idx)
+{
+	return scan(argc, argv, spec, opts, idx, 1);
 }

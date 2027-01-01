@@ -97,6 +97,9 @@ __get_resolv_conf
 __getdelim
 __getentropy
 __getopt_msg
+__getopt_prepare
+__getopt_short
+__getopt_state
 __gmtime_r
 __h_errno_location
 __hwcap
@@ -194,7 +197,6 @@ __ofl_add
 __ofl_lock
 __ofl_unlock
 __open_nocancel
-__optpos
 __optreset
 __overflow
 __p1evll
