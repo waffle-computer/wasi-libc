@@ -37,6 +37,24 @@ static void expect_utc_fallback(const char *tz_val)
 	TZ_CHECK(tzname[0] && strcmp(tzname[0], "UTC") == 0);
 }
 
+static void test_whole_seconds(void)
+{
+	const time_t epoch = 0;
+	struct tm tm = { .__tm_nsec = 1 };
+	TZ_CHECK(gmtime_r(&epoch, &tm) == &tm);
+	TZ_CHECK(tm.__tm_nsec == 0);
+	tm.__tm_nsec = 1;
+	TZ_CHECK(timegm(&tm) == epoch);
+	TZ_CHECK(tm.__tm_nsec == 0);
+
+	tm.__tm_nsec = 1;
+	TZ_CHECK(localtime_r(&epoch, &tm) == &tm);
+	TZ_CHECK(tm.__tm_nsec == 0);
+	tm.__tm_nsec = 1;
+	TZ_CHECK(mktime(&tm) == epoch);
+	TZ_CHECK(tm.__tm_nsec == 0);
+}
+
 static void test_v1_v2_v3_valid_and_malformed(void)
 {
 	static unsigned char buf[66000];
@@ -983,6 +1001,7 @@ int main(int argc, char **argv)
 	if (argc < 2) return 2;
 	const char *mode = argv[1];
 	if (strcmp(mode, "core") == 0) {
+		test_whole_seconds();
 		test_v1_v2_v3_valid_and_malformed();
 		test_malformed_posix_tz();
 		test_offset_extremes_and_wide_mktime();
