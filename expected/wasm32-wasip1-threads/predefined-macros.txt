@@ -3857,6 +3857,7 @@
 #define __wasi_pthread_exit__ 1
 #define __wasi_sdk_major__ 35
 #define __wasi_sdk_version__ "35.0+m"
+#define __wasi_waffle_fork_call_h 
 #define __wasi_waffle_siginfo_h 
 #define __wasi_wasip1_h 
 #define __wasilibc___errno_values_h 
