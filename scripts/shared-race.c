@@ -9,17 +9,21 @@
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wasi/libc.h>
+#include <wasi/waffle_fork_call.h>
 #include <wasi/waffle_posix.h>
 
 enum { PAGE = 65536, COVER = 2 * PAGE, RW = PROT_READ | PROT_WRITE };
 // Files 0 and 1 stand for each other's grown range, so two moves can cross.
 enum { FILES = 4, FIRST_FD = 40, SLOTS = 12 };
+// More answers than a call gets that neither waits nor changes anything.
+enum { SPIN = 1000 };
 
 // One copy per file. `changing` is the kernel's own mark, not libc's claim.
 static struct file {
@@ -35,7 +39,7 @@ static int leads_to[FILES] = {0, 1, 2, 3};
 
 // The next call of this kind on this file stops at one of these points, or
 // the one after `skip` others.
-enum point { NOWHERE, ANSWERED, FINISHED };
+enum point { NOWHERE, ANSWERED, CHANGING, FINISHED };
 static struct {
   enum point point;
   uint32_t op;
@@ -46,6 +50,7 @@ static sem_t stopped, resume, waiting;
 static int calls[__WAFFLE_SYNC + 1];
 static bool crossing;
 static _Thread_local bool crossed, watched;
+static _Thread_local int answers;
 
 // The lowest free slot comes first, so a freed address is used again at once
 // and two copies without a twin are neighbors.
@@ -87,6 +92,8 @@ int __wrap___wasilibc_futex_wait(volatile int *addr, int value, clockid_t clock,
                                  const struct timespec *at, unsigned flags) {
   char *lock = (char *)&host;
   bool in_host = (char *)addr >= lock && (char *)addr < lock + sizeof(host);
+  if (clock && !in_host)
+    answers = 0;
   if (watched && clock && !in_host)
     assert(!sem_post(&waiting));
   return __real___wasilibc_futex_wait(addr, value, clock, at, flags);
@@ -157,6 +164,7 @@ static int answer(uint32_t op, struct file *source, struct file *target,
   bool query = op <= __WAFFLE_PROTECT && !capacity;
   // libc lets one operation at a time use a copy that it knows.
   assert(!source || !source->changing);
+  assert(++answers < SPIN);
   if (target->changing)
     return EAGAIN;
   *out = (__waffle_mapping_t){
@@ -170,7 +178,9 @@ static int answer(uint32_t op, struct file *source, struct file *target,
   if (error)
     return error;
   calls[op]++;
+  answers = 0;
   target->changing = true;
+  stop_at(CHANGING, op, target);
   assert(!pthread_mutex_unlock(&host));
   assert(!pthread_mutex_lock(&host));
   target->changing = false;
@@ -210,14 +220,19 @@ __wasi_errno_t __waffle_mmap_shared_hook(uint32_t op, int fd, int64_t offset,
 
 // As in threaded-fork-tz.c, a successful reservation resumes the parent.
 enum { CHILD_PID = 17 };
-static int reservations;
+static int reservations, resumed = CHILD_PID;
+static atomic_int fork_calls;
 int32_t __waffle_rp_signal(int32_t sig, int32_t mode) { return 0; }
 int32_t __waffle_rp_fork_reserve(void) {
   reservations++;
   return 0;
 }
 int32_t __wafflify_suspend(int32_t arena, int32_t len) { return 1; }
-int32_t __waffle_rp_fork_resume(void) { return CHILD_PID; }
+int32_t __waffle_rp_fork_resume(void) { return resumed; }
+int32_t __waffle_rp_fork_call(const void *record) {
+  fork_calls++;
+  return CHILD_PID;
+}
 
 static char *map_file(int file, size_t length, int prot) {
   char *p = mmap(NULL, length, prot, MAP_SHARED, FIRST_FD + file, 0);
@@ -335,6 +350,74 @@ static void waits_for(uint32_t op, enum action action) {
     assert(!munmap(holder.at, PAGE));
   assert(files[0].references == 1 && !munmap(kept, PAGE));
   check_unused();
+}
+
+// The kernel works on a copy that libc has no claim for: a first mmap does, or
+// has not recorded its result. The second mmap asks, pauses and asks again.
+static void pauses_for(enum point point, enum action action) {
+  struct call holder = {.action = action, .length = PAGE, .prot = RW};
+  struct call alias = {
+      .action = MAP, .length = PAGE, .prot = RW, .watched = true};
+  if (action == SYNC)
+    holder.at = map_file(0, PAGE, RW);
+  drain(&waiting);
+  arm(point, action == SYNC ? __WAFFLE_SYNC : __WAFFLE_MAP, 0);
+  start(&holder);
+  assert(!sem_wait(&stopped));
+  start(&alias);
+  assert(!sem_wait(&waiting) && !sem_wait(&waiting));
+  assert(!sem_post(&resume));
+  finish(&holder);
+  finish(&alias);
+  assert(alias.result == (action == SYNC ? holder.at : holder.result));
+  assert(files[0].references == 2);
+  assert(!munmap(alias.result, PAGE) && !munmap(alias.result, PAGE));
+  check_unused();
+}
+
+static int child(void *argument) { return 0; }
+static void *call_fork(void *arg) {
+  watched = true;
+  assert(__waffle_fork_call(child, NULL) == CHILD_PID);
+  assert(!sem_post(&waiting));
+  return arg;
+}
+
+// The copy of the memory must not have a claim of a thread that it lacks.
+static void fork_call_waits(void) {
+  pthread_t caller;
+  struct call holder = {.action = SYNC, .length = PAGE};
+  holder.at = map_file(0, PAGE, RW);
+  drain(&waiting);
+  arm(FINISHED, __WAFFLE_SYNC, 0);
+  start(&holder);
+  assert(!sem_wait(&stopped));
+  assert(__waffle_fork_call(child, NULL) == -1 && errno == EAGAIN);
+  assert(!pthread_create(&caller, NULL, call_fork, NULL));
+  assert(!sem_wait(&waiting) && !fork_calls);
+  assert(!sem_post(&resume));
+  finish(&holder);
+  assert(!pthread_join(caller, NULL) && fork_calls == 1);
+  assert(!munmap(holder.at, PAGE));
+  check_unused();
+}
+
+// The caller goes on as the child, with the mappings of the parent.
+static void child_keeps_mappings(void) {
+  char *first = map_file(0, COVER, RW);
+  char *second = map_file(0, PAGE, RW);
+  first[PAGE] = 'g';
+  resumed = 0;
+  assert(fork() == 0);
+  resumed = CHILD_PID;
+  assert(first == second && first[PAGE] == 'g');
+  assert(!munmap(first + PAGE, PAGE) && !msync(second, PAGE, MS_SYNC));
+  assert(files[0].references == 2);
+  assert(!munmap(first, PAGE) && files[0].references == 1);
+  assert(mremap(second, PAGE, COVER, MREMAP_MAYMOVE) == second);
+  assert(!munmap(second, COVER));
+  check_unused();
+  waits_for(__WAFFLE_SYNC, MAP);
 }
 
 // A sync of two copies waits for the second and must not keep the first.
@@ -477,6 +560,10 @@ int main(void) {
     waits_for(__WAFFLE_SYNC, action);
     waits_for(__WAFFLE_UNMAP, action);
   }
+  pauses_for(CHANGING, MAP);
+  pauses_for(FINISHED, MAP);
+  pauses_for(CHANGING, SYNC);
+  fork_call_waits();
   range_keeps_nothing();
   crossed_moves();
   address_used_again(MAP);
@@ -485,5 +572,6 @@ int main(void) {
   changed_after_query(PROT_READ);
   pool(pool_thread);
   pool(pieces_thread);
+  child_keeps_mappings();
   return 0;
 }

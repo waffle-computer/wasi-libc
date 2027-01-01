@@ -75,12 +75,6 @@ static struct allocation **allocation_link(void *base) {
   return link;
 }
 
-static void release_allocation(struct allocation *a) {
-  free(a->shadow);
-  free(a->base);
-  free(a);
-}
-
 #ifdef _REENTRANT
 // Every released claim advances this count and wakes all who wait for one.
 static volatile int releases;
@@ -133,12 +127,6 @@ static inline void begin_change_locked(void) {}
 static inline void end_change_locked(void) {}
 #endif
 
-static void complete_change(void) {
-  STRONG_LOCK(mappings_lock);
-  end_change_locked();
-  STRONG_UNLOCK(mappings_lock);
-}
-
 static void register_locked(struct map *map) {
   map->next = mappings;
   mappings = map;
@@ -164,17 +152,6 @@ static bool contains(const struct map *map, uintptr_t addr, size_t length) {
 
 static size_t page_index(const struct map *map, uintptr_t addr) {
   return (addr - (uintptr_t)map->addr) / PAGESIZE;
-}
-
-static size_t live_bytes(const struct map *map, uintptr_t addr, size_t length) {
-  if (map->live == map->rounded_len)
-    return length;
-  size_t first = page_index(map, addr);
-  size_t bytes = 0;
-  for (size_t i = 0; i < length / PAGESIZE; i++)
-    if (map->pages[first + i] != GONE)
-      bytes += PAGESIZE;
-  return bytes;
 }
 
 #include "shared.h"

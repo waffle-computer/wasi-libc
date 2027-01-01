@@ -1,4 +1,28 @@
 #ifdef __wasip1__
+static void release_allocation(struct allocation *a) {
+  free(a->shadow);
+  free(a->base);
+  free(a);
+}
+
+static void complete_change(void) {
+  STRONG_LOCK(mappings_lock);
+  end_change_locked();
+  STRONG_UNLOCK(mappings_lock);
+}
+
+#ifdef _REENTRANT
+// Another thread is changing this copy, and libc knows of no claim to wait for.
+// That can last as long as the host loads or saves a file. Most changes end with
+// a wake, but a first mmap does not, so the pause has an end.
+static void pause_before_query(void) {
+  const struct timespec pause = {.tv_nsec = 1000000};
+  __wasilibc_futex_wait(&releases, releases, CLOCK_MONOTONIC, &pause, 0);
+}
+#else
+static void pause_before_query(void) {}
+#endif
+
 // Callers name a page by its address, which all requests for it share. So
 // these requests agree on its protection, and it stays writable as long as any
 // of them may store there.
@@ -136,8 +160,12 @@ static int hold_target_locked(struct change *c,
     return 0;
   struct allocation *a = *allocation_link(plan->base);
   // The thread that made this copy has not recorded it yet.
-  if (!a)
+  if (!a) {
+    STRONG_UNLOCK(mappings_lock);
+    pause_before_query();
+    STRONG_LOCK(mappings_lock);
     return EAGAIN;
+  }
   if (!a->busy) {
     a->busy = true;
     c->target = a;
@@ -182,6 +210,8 @@ static int negotiate(struct change *c, __waffle_mapping_t *out) {
   do {
     __waffle_mapping_t plan;
     error = mapping_call(c, NULL, NULL, 0, &plan);
+    if (error == EAGAIN)
+      pause_before_query();
     if (error)
       continue;
     if (c->op == __WAFFLE_REMAP && !c->may_move && must_move(c, &plan))

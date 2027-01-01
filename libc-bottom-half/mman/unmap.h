@@ -20,6 +20,17 @@ static struct allocation *idle_copy_locked(uintptr_t begin, size_t length) {
   return NULL;
 }
 
+static size_t live_bytes(const struct map *map, uintptr_t addr, size_t length) {
+  if (map->live == map->rounded_len)
+    return length;
+  size_t first = page_index(map, addr);
+  size_t bytes = 0;
+  for (size_t i = 0; i < length / PAGESIZE; i++)
+    if (map->pages[first + i] != GONE)
+      bytes += PAGESIZE;
+  return bytes;
+}
+
 static bool holds_range(const struct map *map, uintptr_t begin, size_t length) {
   return contains(map, begin, length) &&
          live_bytes(map, begin, length) == length;
