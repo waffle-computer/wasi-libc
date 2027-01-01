@@ -53,7 +53,7 @@ mq_setattr -
 mq_timedreceive -
 mq_timedsend -
 mq_unlink -
-mremap -
+mremap libwasi-emulated-mman.a
 msync libwasi-emulated-mman.a
 munlock libwasi-emulated-mman.a
 munlockall -

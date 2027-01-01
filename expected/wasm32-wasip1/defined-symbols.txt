@@ -373,8 +373,7 @@ __waffle_fork_try_exit
 __waffle_fs_hooks_link
 __waffle_getcwd_hook
 __waffle_memfd_create_hook
-__waffle_mmap_shared_attach_hook
-__waffle_mmap_shared_detach_hook
+__waffle_mmap_shared_hook
 __waffle_nocwd_fchmodat
 __waffle_nocwd_mkdirat_mode
 __waffle_nocwd_mkfifoat
@@ -1266,6 +1265,7 @@ modfl
 mount
 mprotect
 mrand48
+mremap
 msync
 mtx_destroy
 mtx_init

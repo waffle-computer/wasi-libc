@@ -18,7 +18,8 @@ __WAFFLE_FORK_STATE int32_t
 __waffle_fork_begin(const struct __atfork_funcs **handlers);
 
 // Takes every lock of libc. Returns 0, or -EAGAIN with none of them held when
-// another thread has the open-file list or the lock of syslog.
+// another thread has the open-file list or the lock of syslog, or is changing a
+// shared mapping or is inside mremap for a private one.
 __WAFFLE_FORK_STATE int32_t __waffle_fork_take_locks(void);
 
 // Gives the locks back in the parent. In the child it resets them together

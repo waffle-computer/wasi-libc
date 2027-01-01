@@ -29,6 +29,7 @@ extern WAFFLE_WEAK_HIDDEN volatile int __waffle_tz_lock;
 extern __attribute__((__weak__)) volatile int __wasilibc_cwd_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_preopens_lock;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_mman_lock;
+extern WAFFLE_WEAK_HIDDEN unsigned __waffle_mman_pending;
 extern WAFFLE_WEAK_HIDDEN volatile int __waffle_sem_lock;
 
 extern WAFFLE_WEAK_HIDDEN void __waffle_signal_atfork(int who);
@@ -108,6 +109,13 @@ static void reset_blocking_words(void) {
   }
 }
 
+// The list lock keeps away new changes of shared mappings and any mremap. A
+// thread already past it can have changed the kernel's rows or taken a request
+// off the list, and the child would have nobody to record the rest.
+static int mapping_changes(void) {
+  return &__waffle_mman_pending && __waffle_mman_pending;
+}
+
 int32_t __waffle_fork_take_locks(void) {
   pthread_t self = __pthread_self();
   __fork_lock();
@@ -128,6 +136,14 @@ int32_t __waffle_fork_take_locks(void) {
     return -EAGAIN;
   }
   lock_blocking_words();
+  if (mapping_changes()) {
+    unlock_blocking_words();
+    if (syslog) __unlock(syslog);
+    if (ofl) __unlock(ofl);
+    __release_ptc();
+    __fork_unlock();
+    return -EAGAIN;
+  }
   if (__waffle_signal_atfork) __waffle_signal_atfork(-1);
   if (__pthread_key_atfork) __pthread_key_atfork(-1);
   WEAK_LOCK(self->killlock);
