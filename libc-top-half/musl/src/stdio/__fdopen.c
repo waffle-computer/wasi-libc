@@ -32,7 +32,7 @@ FILE *__fdopen(int fd, const char *mode)
 	}
 
 	/* Allocate FILE+buffer or fail */
-	if (!(f=malloc(sizeof *f + UNGET + BUFSIZ))) return 0;
+	if (!(f=malloc(sizeof *f + UNGET + STREAM_BUFFER))) return 0;
 
 	/* Zero-fill only the struct, not the buffer */
 	memset(f, 0, sizeof *f);
@@ -65,7 +65,7 @@ FILE *__fdopen(int fd, const char *mode)
 
 	f->fd = fd;
 	f->buf = (unsigned char *)f + sizeof *f + UNGET;
-	f->buf_size = BUFSIZ;
+	f->buf_size = STREAM_BUFFER;
 
 	/* Activate line buffered mode for terminals */
 	f->lbf = EOF;

@@ -8,6 +8,15 @@
 
 #define UNGET 8
 
+/* What fopen, stdin and stdout hold. Waffle: as much as glibc's streams, which
+ * have the st_blksize of their file, 4096 here for every kind. BUFSIZ stays as
+ * it is, because programs put arrays of that size on their stack. */
+#ifdef __wasilibc_unmodified_upstream
+#define STREAM_BUFFER BUFSIZ
+#else
+#define STREAM_BUFFER 4096
+#endif
+
 #include "lock.h"
 
 #define FFINALLOCK(f) ((f)->lock>=0 ? __lockfile((f)) : 0)
