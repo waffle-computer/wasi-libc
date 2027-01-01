@@ -154,6 +154,9 @@ static size_t page_index(const struct map *map, uintptr_t addr) {
   return (addr - (uintptr_t)map->addr) / PAGESIZE;
 }
 
+// No errno: this program can share no memory with others, or not this file.
+enum { NOT_SHARED = -1 };
+
 #include "shared.h"
 #include "unmap.h"
 
@@ -217,6 +220,19 @@ static int map_private(struct map *map, int fd, off_t offset, size_t length,
   return 0;
 }
 
+// A program that cannot share gets memory of its own, as from MAP_PRIVATE. That
+// serves a reader, who misses only later changes. It would lose what a writer
+// stores, so a writable mapping of a file fails.
+static int map_not_shared(struct map *map, int fd, off_t offset, size_t length,
+                          int prot, void **result) {
+  bool file = !(map->flags & MAP_ANON);
+  if (file && (prot & PROT_WRITE))
+    return ENOTSUP;
+  int error = map_private(map, fd, offset, length, result);
+  // What has no offset or is a directory cannot be mapped at all.
+  return error == ESPIPE || error == EISDIR ? ENODEV : error;
+}
+
 static void *map_error(int error) {
   errno = error;
   return MAP_FAILED;
@@ -246,7 +262,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
   if (!map)
     return map_error(ENOMEM);
 
-  int error = ENOTSUP;
+  int error = NOT_SHARED;
   if (type == MAP_PRIVATE)
     error = map_private(map, fd, offset, length, &addr);
 #ifdef __wasip1__
@@ -258,6 +274,8 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
     complete_change();
   }
 #endif
+  if (error == NOT_SHARED)
+    error = map_not_shared(map, fd, offset, length, prot, &addr);
   if (!error)
     return addr;
   free(map);
@@ -502,10 +520,25 @@ static bool touches_shared_locked(uintptr_t begin, uintptr_t end) {
   return false;
 }
 
+// A store in such a copy would never reach the file.
+static bool copies_file_locked(uintptr_t begin, uintptr_t end) {
+  for (struct map *m = mappings; m; m = m->next) {
+    uintptr_t start = (uintptr_t)m->addr;
+    if (!m->copy && (m->flags & (MAP_TYPE | MAP_ANON)) == MAP_SHARED &&
+        start < end && (begin < start || begin - start < m->rounded_len))
+      return true;
+  }
+  return false;
+}
+
 // Validate the whole span before the first operation. A sync of several
 // copies flushes each once.
 static int shared_range(uintptr_t begin, size_t length, int prot) {
   STRONG_LOCK(mappings_lock);
+  if ((prot & PROT_WRITE) && copies_file_locked(begin, begin + length)) {
+    STRONG_UNLOCK(mappings_lock);
+    return ENOTSUP;
+  }
   // Keep accepting permission hints on plain linear memory.
   if (prot && !touches_shared_locked(begin, begin + length)) {
     STRONG_UNLOCK(mappings_lock);

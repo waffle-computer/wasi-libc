@@ -197,8 +197,27 @@ static void stock_files(void) {
     assert(!p[i]);
   assert(!munmap(p, PAGE));
 
-  FAILS(mmap(NULL, 3, PROT_READ, MAP_SHARED, fd, PAGE), MAP_FAILED, ENOTSUP);
-  FAILS(mmap(NULL, 1, RW, MAP_SHARED | MAP_ANON, -1, 0), MAP_FAILED, ENOTSUP);
+  // Nothing here can share memory, so a reader gets a copy of the file.
+  p = mmap(NULL, PAGE + 3, PROT_READ, MAP_SHARED, fd, 0);
+  assert(p != MAP_FAILED && !p[0] && !memcmp(p + PAGE, "key\0\0", 5));
+  assert(pwrite(fd, "x", 1, PAGE) == 1 && p[PAGE] == 'k');
+  assert(pwrite(fd, "k", 1, PAGE) == 1);
+  assert(!msync(p, 2 * PAGE, MS_SYNC | MS_INVALIDATE));
+  assert(!mprotect(p, 2 * PAGE, PROT_READ));
+  FAILS(mprotect(p, 2 * PAGE, RW), -1, ENOTSUP);
+  FAILS(mprotect(p, 1, RW), -1, ENOTSUP);
+  FAILS(mprotect(p + PAGE, 1, RW), -1, ENOTSUP);
+  assert(!mprotect(p + 2 * PAGE, PAGE, RW) && !mprotect(p - PAGE, PAGE, RW));
+  FAILS(munmap(p, PAGE), -1, EINVAL);
+  FAILS(mremap(p, 2 * PAGE, 3 * PAGE, MREMAP_MAYMOVE), MAP_FAILED, ENOTSUP);
+  assert(mremap(p, 2 * PAGE, 1, 0) == p);
+  assert(!mprotect(p + PAGE, PAGE, RW));
+  assert(!munmap(p, 1) && !mprotect(p, PAGE, RW));
+
+  p = mmap(NULL, 1, RW, MAP_SHARED | MAP_ANON, -1, 0);
+  assert(p != MAP_FAILED && !p[0] && !mprotect(p, PAGE, RW));
+  p[0] = 77;
+  assert(!msync(p, 1, MS_SYNC) && p[0] == 77 && !munmap(p, 1));
   assert(lseek(fd, 0, SEEK_CUR) == 2);
   assert(!close(fd));
   // The guest has a 32 MiB limit. Leaking failed snapshots would exhaust it.
@@ -258,9 +277,14 @@ static void descriptors(void) {
 }
 
 static int reads;
+int read_error;
 // mmap reads a private file mapping without a cancellation point.
 ssize_t __wrap___pread_nocancel(int fd, void *buf, size_t len, off_t offset) {
   assert(fd == FILE_FD && offset + len == 4 && len >= 2);
+  if (read_error) {
+    errno = read_error;
+    return -1;
+  }
   if (!reads++) {
     errno = EINTR;
     return -1;

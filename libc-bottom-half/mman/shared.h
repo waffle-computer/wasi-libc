@@ -206,10 +206,15 @@ static bool must_move(const struct change *c, const __waffle_mapping_t *plan) {
 // The caller releases the target, also after an error.
 static int negotiate(struct change *c, __waffle_mapping_t *out) {
   int error;
+  bool first = c->op == __WAFFLE_MAP;
   bool refused = false;
   do {
     __waffle_mapping_t plan;
     error = mapping_call(c, NULL, NULL, 0, &plan);
+    // After any other answer this would be a real error.
+    if (first && error == ENOTSUP)
+      return NOT_SHARED;
+    first = false;
     if (error == EAGAIN)
       pause_before_query();
     if (error)
@@ -297,7 +302,7 @@ static int map_or_remap(struct map *map, struct change *c, void **result) {
 static int map_shared(struct map *map, int fd, off_t offset, int prot,
                       void **result) {
   if (!__waffle_mmap_shared_hook)
-    return ENOTSUP;
+    return NOT_SHARED;
   struct change c = {.op = __WAFFLE_MAP,
                      .fd = fd,
                      .offset = offset,
