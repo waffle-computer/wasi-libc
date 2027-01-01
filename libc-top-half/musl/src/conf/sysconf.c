@@ -12,6 +12,7 @@
 #include <sys/auxv.h>
 #include "syscall.h"
 #else
+#include <wasi/waffle_limits.h>
 #include <wasi/waffle_posix.h>
 #endif
 #include "libc.h"
@@ -272,7 +273,7 @@ long sysconf(int name)
 	case VER & 255:
 		return _POSIX_VERSION;
 	case JT_ARG_MAX & 255:
-		return ARG_MAX;
+		return WAFFLE_ARG_MAX;
 #ifdef __wasilibc_unmodified_upstream // WASI has no mq
 	case JT_MQ_PRIO_MAX & 255:
 		return MQ_PRIO_MAX;

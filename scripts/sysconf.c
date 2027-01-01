@@ -3,16 +3,19 @@
 // come out. names.h has the header's names. The page counts are what sysinfo
 // says, and -1 without a host for it. With -DFAKE_SYSINFO the guest is that
 // host itself. In Waffle, linked with waffle-process.o, the kernel is.
-// The number of thread keys is the one that a program can really make. The
-// kernel can't send real-time signals, so their number stays -1.
+// The space for arguments is the kernel's limit, and the number of thread keys
+// is the one that a program can really make. The kernel can't send real-time
+// signals, so their number stays -1.
 #include <errno.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
+#include <wasi/waffle_limits.h>
 
 #define UNTOUCHED 12345
 
@@ -42,6 +45,15 @@ static void every_name(void) {
   // Also the numbers without a name.
   for (int number = -2; number < 1000; number++)
     if (sysconf(number) < -1) expect("a number", number, -1);
+}
+
+// No header has a number that a program could take instead. GNU find doesn't
+// compile where <sys/param.h> has NCARGS and <limits.h> has no ARG_MAX.
+static void arguments(void) {
+#if defined ARG_MAX || defined NCARGS
+#error "the headers must not define ARG_MAX or NCARGS"
+#endif
+  expect("_SC_ARG_MAX", sysconf(_SC_ARG_MAX), WAFFLE_ARG_MAX);
 }
 
 static void signals_and_keys(void) {
@@ -115,6 +127,7 @@ static void page_counts(void) {
 
 int main(void) {
   every_name();
+  arguments();
   signals_and_keys();
   page_counts();
   if (failures) return 1;
