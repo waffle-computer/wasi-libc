@@ -412,10 +412,10 @@ static void child_keeps_mappings(void) {
   resumed = CHILD_PID;
   assert(first == second && first[PAGE] == 'g');
   assert(!munmap(first + PAGE, PAGE) && !msync(second, PAGE, MS_SYNC));
-  assert(files[0].references == 2);
-  assert(!munmap(first, PAGE) && files[0].references == 1);
   assert(mremap(second, PAGE, COVER, MREMAP_MAYMOVE) == second);
-  assert(!munmap(second, COVER));
+  assert(files[0].references == 2);
+  assert(!munmap(second, COVER) && files[0].references == 1);
+  assert(!munmap(first, PAGE));
   check_unused();
   waits_for(__WAFFLE_SYNC, MAP);
 }
