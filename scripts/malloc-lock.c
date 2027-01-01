@@ -28,6 +28,12 @@ enum {
 
 enum ending { RETURNS, EXITS, IS_CANCELED };
 
+struct waiter {
+  enum ending ending;
+  int has_allocated;
+  pthread_t thread;
+};
+
 static sem_t held, go;
 static int sleepers, wanted, inside, resume_result;
 static _Thread_local int holds, allocates, early_wakes, deferred, pending, handled;
@@ -144,35 +150,37 @@ static void allocate_asleep(void) {
 }
 
 static void *wait_for_lock(void *arg) {
-  enum ending ending = (enum ending)(uintptr_t)arg;
+  struct waiter *self = arg;
   require(!sem_wait(&go));
   early_wakes = EARLY_WAKES;
   allocate_asleep();
   require(handled == 1);
-  if (ending == EXITS) pthread_exit(NULL);
-  if (ending == IS_CANCELED) pthread_testcancel();
-  require(ending == RETURNS);
+  // It can only be canceled from here on, not inside malloc.
+  self->has_allocated = 1;
+  if (self->ending == EXITS) pthread_exit(NULL);
+  if (self->ending == IS_CANCELED) pthread_testcancel();
+  require(self->ending == RETURNS);
   return NULL;
 }
 
 static void check_waiters(void) {
-  const enum ending endings[] = {IS_CANCELED, EXITS, RETURNS, IS_CANCELED, RETURNS};
-  enum { COUNT = sizeof endings / sizeof endings[0] };
-  pthread_t waiters[COUNT];
+  struct waiter waiters[] = {{IS_CANCELED}, {EXITS}, {RETURNS}, {IS_CANCELED}, {RETURNS}};
+  enum { COUNT = sizeof waiters / sizeof waiters[0] };
   // pthread_create allocates, so they start before the lock is held.
   for (int i = 0; i < COUNT; i++)
-    require(!pthread_create(&waiters[i], NULL, wait_for_lock, (void *)(uintptr_t)endings[i]));
+    require(!pthread_create(&waiters[i].thread, NULL, wait_for_lock, &waiters[i]));
   pthread_t holder = start_holder(COUNT + 1);
   for (int i = 0; i < COUNT; i++) require(!sem_post(&go));
   wait_for_sleepers(COUNT);
   for (int i = 0; i < COUNT; i++)
-    if (endings[i] == IS_CANCELED) require(!pthread_cancel(waiters[i]));
+    if (waiters[i].ending == IS_CANCELED) require(!pthread_cancel(waiters[i].thread));
   // The holder goes on when it has counted this one too.
   add_sleeper();
   for (int i = 0; i < COUNT; i++) {
     void *result;
-    require(!pthread_join(waiters[i], &result));
-    require((result == PTHREAD_CANCELED) == (endings[i] == IS_CANCELED));
+    require(!pthread_join(waiters[i].thread, &result));
+    require((result == PTHREAD_CANCELED) == (waiters[i].ending == IS_CANCELED));
+    require(waiters[i].has_allocated);
   }
   require(!pthread_join(holder, NULL));
 }

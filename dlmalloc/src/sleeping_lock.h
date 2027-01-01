@@ -28,8 +28,9 @@ static inline int lock_try(volatile int *lock) {
 
 __attribute__((__noinline__)) static void lock_wait(volatile int *lock) {
     for (int i = 0; i < LOCK_TRIES; i++) {
-        if (*lock == LOCK_FREE && lock_try(lock))
+        if (__atomic_load_n(lock, __ATOMIC_RELAXED) == LOCK_FREE && lock_try(lock))
             return;
+        // Only a pause between two tries, LOCK_TRIES was measured with it.
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
     }
     // It can't know whether others sleep too, so it takes the lock as awaited.
