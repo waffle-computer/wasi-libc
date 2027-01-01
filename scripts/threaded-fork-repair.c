@@ -5,9 +5,11 @@
 // - caller TLS, stack, errno, TSD values, cancel settings and cleanup frames
 //   are preserved while pending cancel/result/detach_state/robust_list/
 //   stdio_locks are cleanly repaired;
-// - application mutex and FILE bytes are untouched, and a secondary child
-//   never falsely matches a FILE or errorcheck mutex held by parent main
-//   (WASI_INITIAL_THREAD_TID), while caller-owned atfork mutexes still unlock;
+// - application mutex bytes are untouched, and a secondary child never falsely
+//   matches an errorcheck mutex held by parent main (WASI_INITIAL_THREAD_TID),
+//   while caller-owned atfork mutexes still unlock;
+// - a FILE that another thread of the parent held is free, as in glibc, and one
+//   that the caller held stays its own;
 // - warm heap growth succeeds in the child, and execve hands the kernel the
 //   caller's own lists;
 // - vanished-thread TSD destructors and parent buffered stdout never run.
@@ -43,7 +45,7 @@ static pthread_mutex_t peer_mtx;
 static pthread_mutex_t caller_atfork_mtx;
 static unsigned char peer_mtx_snapshot[sizeof(pthread_mutex_t)];
 static FILE *peer_file;
-static unsigned char peer_file_snapshot[sizeof(FILE)];
+static FILE *caller_file;
 
 static void require(int cond) {
   if (!cond) __builtin_trap();
@@ -136,6 +138,17 @@ static void verify_warm_heap_and_exec(const unsigned char *warm_buf) {
   require(exec_calls == 1);
 }
 
+// The vanished thread's FILE is free and the caller's own is still locked.
+static void verify_files(pthread_t self) {
+  require(caller_file->lock == self->tid && caller_file->lockcount == 1);
+  funlockfile(caller_file);
+  require(caller_file->lock == 0);
+  require(peer_file->lock == 0 && peer_file->lockcount == 0);
+  require(ftrylockfile(peer_file) == 0);
+  funlockfile(peer_file);
+  require(self->stdio_locks == NULL);
+}
+
 static void *detached_exit_routine(void *arg) {
   require(pthread_setspecific(tsd_key, arg) == 0);
   return arg;
@@ -147,6 +160,7 @@ static void *secondary_fork_routine(void *arg) {
   require(self->tid == 3);
   require(self->detach_state == DT_DETACHED);
 
+  flockfile(caller_file);
   tls_tag = 0x5ec0;
   require(pthread_setspecific(tsd_key, (void *)0xbeef) == 0);
 
@@ -186,14 +200,12 @@ static void *secondary_fork_routine(void *arg) {
   require(self->canceldisable == PTHREAD_CANCEL_DISABLE);
   require(self->cancelbuf != NULL);
 
-  // Parent main's locked FILE and errorcheck mutex MUST be byte-for-byte unchanged
+  // Parent main's errorcheck mutex MUST be byte-for-byte unchanged
   // AND must NOT falsely match the secondary child's identity!
   require(memcmp(&peer_mtx, peer_mtx_snapshot, sizeof peer_mtx) == 0);
-  require(memcmp(peer_file, peer_file_snapshot, sizeof *peer_file) == 0);
-  require(ftrylockfile(peer_file) == -1);
   require(pthread_mutex_unlock(&peer_mtx) == EPERM);
   require(memcmp(&peer_mtx, peer_mtx_snapshot, sizeof peer_mtx) == 0);
-  require(memcmp(peer_file, peer_file_snapshot, sizeof *peer_file) == 0);
+  verify_files(self);
 
   verify_warm_heap_and_exec(warm_buf);
 
@@ -223,11 +235,12 @@ static void run_main_caller(unsigned char *warm_buf) {
   pthread_t self = __pthread_self();
   require(self->next != self && self->prev != self);
 
-  // Simulate sibling (tid 3) holding peer_mtx and peer_file.
+  // Simulate sibling (tid 3) holding peer_mtx and peer_file, with a waiter.
   peer_mtx._m_lock = 3;
-  peer_file->lock = 3;
+  peer_file->lock = 3 | MAYBE_WAITERS;
+  peer_file->lockcount = 1;
+  flockfile(caller_file);
   memcpy(peer_mtx_snapshot, &peer_mtx, sizeof peer_mtx);
-  memcpy(peer_file_snapshot, peer_file, sizeof *peer_file);
 
   tls_tag = 0x1a1a;
   require(pthread_setspecific(tsd_key, (void *)0xcafe) == 0);
@@ -260,11 +273,10 @@ static void run_main_caller(unsigned char *warm_buf) {
   require(self->canceldisable == PTHREAD_CANCEL_DISABLE);
   require(self->cancelbuf != NULL);
 
-  // Vanished sibling's mutex and FILE must be byte-for-byte unchanged and busy.
+  // Vanished sibling's mutex must be byte-for-byte unchanged and busy.
   require(memcmp(&peer_mtx, peer_mtx_snapshot, sizeof peer_mtx) == 0);
-  require(memcmp(peer_file, peer_file_snapshot, sizeof *peer_file) == 0);
-  require(ftrylockfile(peer_file) == -1);
   require(pthread_mutex_unlock(&peer_mtx) == EPERM);
+  verify_files(self);
 
   verify_warm_heap_and_exec(warm_buf);
 
@@ -291,7 +303,6 @@ static void run_secondary_caller(unsigned char *warm_buf) {
   flockfile(peer_file);
   require((peer_file->lock & ~MAYBE_WAITERS) == WASI_INITIAL_THREAD_TID);
   memcpy(peer_mtx_snapshot, &peer_mtx, sizeof peer_mtx);
-  memcpy(peer_file_snapshot, peer_file, sizeof *peer_file);
 
   // Second detached peer (tid 3) calls fork() and lands as child.
   pthread_t t_sec;
@@ -313,11 +324,15 @@ int main(int argc, char **argv) {
   // Buffer output on stdout to prove child _Exit never flushes parent buffers.
   require(fputs("PARENT_BUFFERED", stdout) != EOF);
 
-  // Create a distinct FILE object (memstream) to test FILE lock ownership.
+  // Create distinct FILE objects (memstream) to test FILE lock ownership.
   char *mem_buf = NULL;
   size_t mem_len = 0;
   peer_file = open_memstream(&mem_buf, &mem_len);
   require(peer_file != NULL);
+  char *caller_buf = NULL;
+  size_t caller_len = 0;
+  caller_file = open_memstream(&caller_buf, &caller_len);
+  require(caller_file != NULL);
 
   unsigned char *warm_buf = malloc(128);
   require(warm_buf != NULL);
