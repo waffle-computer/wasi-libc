@@ -46,7 +46,7 @@ check_flush_threads() {
       answer_question "$dir/$system-$name" "${run[@]}" "$name"
     done > "$dir/$system.txt"
     # Open for writing as well, so that the input neither comes nor ends.
-    for name in fork_child cookie_seek; do
+    for name in fork_child inside_getc_and_putc cookie_seek; do
       if ! timeout 20 "${run[@]}" "$name" <> "$dir/silent" >> "$dir/$system.txt"; then
         echo "FAIL: $name on $system" >&2
         exit 1

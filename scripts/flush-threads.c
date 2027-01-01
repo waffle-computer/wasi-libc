@@ -24,13 +24,17 @@ static void *read_answer(void *line) {
   return fgets(text, sizeof text, stdin);
 }
 
+static void wait_until_held(FILE *stream) {
+  while (!ftrylockfile(stream)) {
+    funlockfile(stream);
+    usleep(MILLISECOND);
+  }
+}
+
 // Returns when the other thread waits for input. It holds the lock of stdin then.
 static void start_reader(pthread_t *reader, void *(*run)(void *)) {
   start(reader, run);
-  while (!ftrylockfile(stdin)) {
-    funlockfile(stdin);
-    usleep(MILLISECOND);
-  }
+  wait_until_held(stdin);
 }
 
 // The answer comes only after the question, so the question must not wait for stdin.
@@ -135,6 +139,44 @@ static void fork_child(void) {
   exit(0);
 }
 
+static ssize_t never_write(void *cookie, const char *bytes, size_t size) {
+  (void)cookie, (void)bytes;
+  sem_t never;
+  sem_init(&never, 0, 0);
+  sem_wait(&never);
+  return size;
+}
+
+static void *get_character(void *unused) {
+  getc(stdin);
+  return unused;
+}
+static void *put_character(void *unused) {
+  putc('x', held);
+  return unused;
+}
+static void *try_streams(void *unused) {
+  int input = ftrylockfile(stdin), output = ftrylockfile(held);
+  printf("stdin: %d, output: %d\n", input, output);
+  fflush(stdout);
+  return unused;
+}
+
+// The main thread sees that others are inside getc and putc. In the child, a new thread finds both streams free.
+static void inside_getc_and_putc(void) {
+  pthread_t reader, writer, other;
+  held = fopencookie(NULL, "w", (cookie_io_functions_t){.write = never_write});
+  setvbuf(held, NULL, _IONBF, 0);
+  start_reader(&reader, get_character);
+  start(&writer, put_character);
+  wait_until_held(held);
+  pid_t child = fork();
+  if (child) wait_for(child);
+  start(&other, try_streams);
+  pthread_join(other, NULL);
+  _exit(0);
+}
+
 static sem_t finished;
 static void *wait_for_end(void *unused) {
   (void)unused;
@@ -177,7 +219,8 @@ static void cookie_seek(void) {
 static const struct { const char *name; void (*run)(void); } cases[] = {
     {"ask_and_flush", ask_and_flush}, {"ask_and_exit", ask_and_exit},
     {"answer_and_exit", answer_and_exit},
-    {"copy_and_exit", copy_and_exit}, {"fork_child", fork_child}, {"cookie_seek", cookie_seek},
+    {"copy_and_exit", copy_and_exit}, {"fork_child", fork_child},
+    {"inside_getc_and_putc", inside_getc_and_putc}, {"cookie_seek", cookie_seek},
 };
 
 int main(int argc, char **argv) {

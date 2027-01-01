@@ -7,7 +7,7 @@ __attribute__((__noinline__))
 #endif
 static int locking_getc(FILE *f)
 {
-	if (a_cas(&f->lock, 0, MAYBE_WAITERS-1)) __lockfile(f);
+	if (a_cas(&f->lock, 0, __pthread_self()->tid)) __lockfile(f);
 	int c = getc_unlocked(f);
 	if (a_swap(&f->lock, 0) & MAYBE_WAITERS)
 		__wake(&f->lock, 1, 1);
