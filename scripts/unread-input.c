@@ -1,6 +1,6 @@
 // What becomes of input that a stream has read ahead, for unread-input.sh. Linux prints the same:
 // cc scripts/unread-input.c. Argument: what to do with stdin, which is a pipe with the lines of
-// write_lines. The case "files" needs no pipe and writes "text" in the current folder.
+// write_lines. The cases "files" and "pushed" write "text" in the current folder.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -125,9 +125,52 @@ static void files(void) {
   printf("  failed seek, fclose: %d\n", fclose(file));
 }
 
+// What ungetc puts in front of the file's first byte has no position, so fflush fails and drops it.
+static void flush_pushed(FILE *file) {
+  ungetc('x', file);
+  errno = 0;
+  int flushed = fflush(file);
+  printf("  before the start, fflush: %d %d\n", flushed, errno == EINVAL);
+  check_position(file, 0);
+  printf("  fflush again: %d\n", fflush(file));
+  next(file);
+}
+
+static void pushed(void) {
+  FILE *file = fopen("text", "w");
+  write_lines(file);
+  fclose(file);
+  file = open_text();
+  flush_pushed(file);
+  rewind(file);
+  ungetc('x', file);
+  printf("  fflush(NULL): %d\n", fflush(NULL));
+  next(file);
+  fclose(file);
+
+  // What is written next goes to the start, too.
+  file = fopen("text", "r+");
+  flush_pushed(file);
+  rewind(file);
+  ungetc('x', file);
+  fflush(file);
+  int written = fputs("new", file) >= 0;
+  printf("  write: %d %d\n", written, fclose(file));
+  file = open_text();
+  next(file);
+  fclose(file);
+
+  char text[] = "one\ntwo\n";
+  file = fmemopen(text, sizeof text - 1, "r");
+  ungetc('x', file);
+  printf("  memory, fflush: %d\n", fflush(file));
+  next(file);
+  fclose(file);
+}
+
 static const struct { const char *name; void (*run)(void); } cases[] = {
     {"flush_one", flush_one}, {"flush_all", flush_all}, {"flush_wide", flush_wide}, {"seek", seek},
-    {"reopen", reopen}, {"close_it", close_it}, {"files", files},
+    {"reopen", reopen}, {"close_it", close_it}, {"files", files}, {"pushed", pushed},
 };
 
 int main(int argc, char **argv) {
