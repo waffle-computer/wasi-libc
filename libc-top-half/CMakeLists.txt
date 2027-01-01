@@ -621,9 +621,9 @@ if (WASI STREQUAL "p1")
   # musl's utmp and utmpx calls: the database has no records and accepts none.
   list(APPEND top_half_sources musl/src/legacy/utmpx.c)
 
-  # pthread_atfork's registry. waffle-continuation-fork.o's fork() runs the
-  # handlers; a program without it registers handlers that never run, as on
-  # any system where it never forks.
+  # pthread_atfork's registry. waffle-continuation-fork.o's fork() and
+  # __waffle_fork_call run the handlers; a program with neither registers
+  # handlers that never run, as on any system where it never forks.
   list(APPEND top_half_sources musl/src/thread/wasi-threads/pthread_atfork.c)
 
   # musl's resolver: getaddrinfo, getnameinfo, gethostby*, getservby*, the

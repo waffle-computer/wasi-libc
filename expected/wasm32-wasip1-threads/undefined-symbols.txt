@@ -101,6 +101,7 @@ __waffle_rp_fd_cloexec
 __waffle_rp_fd_dup
 __waffle_rp_fill_stdio
 __waffle_rp_fork_begin
+__waffle_rp_fork_call
 __waffle_rp_fork_exit
 __waffle_rp_fork_reserve
 __waffle_rp_fork_restore

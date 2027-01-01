@@ -35,8 +35,8 @@ struct named {
 
 static struct named *head;
 /* Guards head and every node's refs. Nothing is allocated and the kernel is
- * not called under it. fork takes it (waffle-continuation-fork.c), so the
- * child's list is whole. */
+ * not called under it. fork takes it (waffle-fork-state.c), so the child's
+ * list is whole. */
 #ifdef __wasm_atomics__
 DECLARE_WEAK_LOCK(__waffle_sem_lock, hidden);
 #define lock __waffle_sem_lock

@@ -12,6 +12,7 @@
 #ifndef __wasilibc_unmodified_upstream
 #include <stdatomic.h>
 #include "waffle_sched.h"
+#include "wasi_start_args.h"
 #endif
 
 #include <stdalign.h>
@@ -28,25 +29,14 @@ weak_alias(dummy_0, __dl_thread_cleanup);
 weak_alias(dummy_0, __membarrier_init);
 #endif
 
-struct start_args {
 #ifdef __wasilibc_unmodified_upstream
+struct start_args {
 	void *(*start_func)(void *);
 	void *start_arg;
 	volatile int control;
 	unsigned long sig_mask[_NSIG/8/sizeof(long)];
-#else
-	/*
-	 * Note: the offset of the "stack" and "tls_base" members
-	 * in this structure is hardcoded in wasi_thread_start.
-	 */
-	void *stack;
-	void *tls_base;
-	void *(*start_func)(void *);
-	void *start_arg;
-#endif
 };
 
-#ifdef __wasilibc_unmodified_upstream
 static int start(void *p)
 {
 	struct start_args *args = p;

@@ -1,6 +1,6 @@
 // Verify recursion guard before __fork_prepare() and longjmp/siglongjmp unwind:
-// 1. Direct recursive fork() in prepare fails with EDEADLK without re-entering
-//    prepare or taking locks / calling reserve.
+// 1. A direct recursive fork() or __waffle_fork_call() in prepare fails with EDEADLK without re-entering
+//    prepare or taking locks / calling the kernel.
 // 2. A caught longjmp inside prepare keeps the guard active so a subsequent
 //    recursive fork() in the same prepare still fails with EDEADLK.
 // 3. An escaping longjmp or siglongjmp out of prepare clears the guard so a
@@ -10,6 +10,7 @@
 #include <setjmp.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <wasi/waffle_fork_call.h>
 #include <wasi/waffle_signal_modes.h>
 
 enum mode {
@@ -68,12 +69,28 @@ int32_t __wafflify_suspend(int32_t arena, int32_t len) {
 
 int32_t __waffle_rp_fork_resume(void) { return 77; }
 
+int32_t __waffle_rp_fork_call(const void *record) {
+  (void)record;
+  return 78;
+}
+
+static int child(void *argument) {
+  (void)argument;
+  return 0;
+}
+
+static void recurse(void) {
+  errno = 0;
+  recursive_rc = fork();
+  recursive_errno = errno;
+  errno = 0;
+  require(__waffle_fork_call(child, 0) == -1 && errno == EDEADLK);
+}
+
 static void on_prepare(void) {
   prepare_calls++;
   if (current_mode == MODE_RECURSE_DIRECT) {
-    errno = 0;
-    recursive_rc = fork();
-    recursive_errno = errno;
+    recurse();
     return;
   }
   if (current_mode == MODE_CAUGHT_LONGJMP_THEN_RECURSE) {
@@ -81,9 +98,7 @@ static void on_prepare(void) {
     if (!setjmp(inner)) {
       longjmp(inner, 1);
     }
-    errno = 0;
-    recursive_rc = fork();
-    recursive_errno = errno;
+    recurse();
     return;
   }
   if (current_mode == MODE_ESCAPE_LONGJMP) {
@@ -150,6 +165,14 @@ int main(void) {
   current_mode = MODE_NORMAL;
   require(fork_from_deeper_frame() == 77);
   require(prepare_calls == 7 && parent_calls == 5 && reserve_calls == 5 && defer_depth == 0);
+
+  // 5. __waffle_fork_call() has the same guard.
+  current_mode = MODE_RECURSE_DIRECT;
+  recursive_rc = recursive_errno = 0;
+  require(__waffle_fork_call(child, 0) == 78);
+  require(recursive_rc == -1 && recursive_errno == EDEADLK);
+  require(prepare_calls == 8 && parent_calls == 6 && child_calls == 0);
+  require(reserve_calls == 5 && defer_depth == 0);
 
   return 0;
 }
