@@ -247,6 +247,8 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 	unsigned c, d;
 	size_t k, l;
 	int err;
+	char *escape=0;
+	unsigned before_escape=0;
 	unsigned char type = map[-1];
 	unsigned char totype = tomap[-1];
 	locale_t *ploc = &CURRENT_LOCALE, loc = *ploc;
@@ -377,6 +379,10 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 				c = *((unsigned char *)*in + 1);
 				d = *((unsigned char *)*in + 2);
 				if (c != '(' && c != '$') goto ilseq;
+				if (!escape) {
+					escape = *in;
+					before_escape = scd->state;
+				}
 				switch (128*(c=='$') + d) {
 				case 'B': scd->state=0; continue;
 				case 'J': scd->state=1; continue;
@@ -492,6 +498,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 						"\303\252\314\214"
 						+c%256}, &(size_t){4},
 						&ptmp, &(size_t){sizeof tmp});
+					if (tmpx == -1) goto missing;
 					size_t tmplen = ptmp - tmp.c;
 					if (tmplen > *outb) goto toobig;
 					if (tmpx) x++;
@@ -568,7 +575,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			*outb -= k;
 			break;
 		case US_ASCII:
-			if (c > 0x7f) subst: x++, c='*';
+			if (c > 0x7f) goto missing;
 		default:
 			if (*outb < 1) goto toobig;
 			if (c<256 && c==legacy_map(tomap, c)) {
@@ -584,7 +591,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 					goto revout;
 				}
 			}
-			goto subst;
+			goto missing;
 		case SHIFT_JIS:
 			if (c < 128) goto revout;
 			if (c == 0xa5) {
@@ -602,7 +609,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 				goto revout;
 			}
 			c = uni_to_jis(c);
-			if (!c) goto subst;
+			if (!c) goto missing;
 			if (*outb < 2) goto toobig;
 			d = c%256;
 			c = c/256;
@@ -617,8 +624,8 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			} else {
 				c = uni_to_jis(c);
 			}
-			if (!c) goto subst;
 			if (*outb < 2) goto toobig;
+			if (!c) goto missing;
 			*(*out)++ = c/256 + 0x80;
 			*(*out)++ = c%256 + 0x80;
 			*outb -= 2;
@@ -646,7 +653,7 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 				break;
 			}
 			c = uni_to_jis(c);
-			if (!c) goto subst;
+			if (!c) goto missing;
 			if (*outb < 8) goto toobig;
 			*(*out)++ = '\033';
 			*(*out)++ = '$';
@@ -666,8 +673,8 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 		case UTF_16BE:
 		case UTF_16LE:
 			if (c < 0x10000 || totype-UCS2BE < 2U) {
-				if (c >= 0x10000) c = 0xFFFD;
 				if (*outb < 2) goto toobig;
+				if (c >= 0x10000) goto missing;
 				put_16((void *)*out, c, totype);
 				*out += 2;
 				*outb -= 2;
@@ -690,15 +697,30 @@ size_t iconv(iconv_t cd, char **restrict in, size_t *restrict inb, char **restri
 			*outb -= 4;
 			break;
 		}
+		escape = 0;
 	}
 	*ploc = loc;
 	return x;
-ilseq:
+	/* Waffle: the target has no such character. Upstream writes '*' and
+	 * goes on. This stops in front of it as glibc does, and a full buffer
+	 * comes first. */
+missing:
+	if (!*outb) goto toobig;
 	err = EILSEQ;
-	x = -1;
-	goto end;
+	goto unconverted;
 toobig:
 	err = E2BIG;
+unconverted:
+	/* An escape sequence belongs to the character behind it, as in glibc. */
+	if (escape) {
+		*inb += *in - escape;
+		*in = escape;
+		scd->state = before_escape;
+	}
+	x = -1;
+	goto end;
+ilseq:
+	err = EILSEQ;
 	x = -1;
 	goto end;
 starved:
