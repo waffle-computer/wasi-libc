@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by smoke-test-sysroot.sh. Verifies hardened TZif v1/v2/v3 loading,
+# Sourced by smoke-test-sysroot.sh. Verifies hardened TZif v1 to v4 loading,
 # RFC 9636 offset bounds, type 0 pre-first-transition handling, zero-dangling
 # interned tm_zone/tzname/strftime/wcsftime, bounded nonblocking I/O & fault
 # recovery, and threaded generation-guarded reload + fork-during-read safety.

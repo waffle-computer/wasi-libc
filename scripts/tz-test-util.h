@@ -24,7 +24,7 @@ struct tz_tt_spec {
 };
 
 struct tz_build_spec {
-	unsigned char version; /* '\0', '2', or '3' */
+	unsigned char version; /* '\0', '2', '3', or '4' */
 	size_t trans_cnt;
 	const int64_t *trans;
 	const uint8_t *indices;
