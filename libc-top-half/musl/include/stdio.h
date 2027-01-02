@@ -189,10 +189,12 @@ char *ctermid(char *);
 int renameat2(int, const char *, int, const char *, unsigned);
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
 #if defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
  || defined(_BSD_SOURCE)
+#if defined(__wasilibc_unmodified_upstream) || defined(__wasip1__)
 #define P_tmpdir "/tmp"
+#endif
+#ifdef __wasilibc_unmodified_upstream
 char *tempnam(const char *, const char *);
 #endif
 #endif
