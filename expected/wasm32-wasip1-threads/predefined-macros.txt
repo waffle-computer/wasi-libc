@@ -1902,6 +1902,7 @@
 #define PTRDIFF_MIN INT32_MIN
 #define PUTLONG NS_PUT32
 #define PUTSHORT NS_PUT16
+#define P_tmpdir "/tmp"
 #define QFIXEDSZ NS_QFIXEDSZ
 #define QUERY ns_o_query
 #define RADIXCHAR 0x10000

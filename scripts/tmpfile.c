@@ -1,5 +1,6 @@
 // tmpfile() returns an open, unnamed file: it reads, writes and seeks, and
 // leaves nothing behind in the temporary directory.
+#define _GNU_SOURCE
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,8 @@ static int entries(const char *dir) {
 }
 
 int main(void) {
-  const char *dir = "/tmp";
+  const char *dir = P_tmpdir;
+  check(!strcmp(dir, "/tmp"), "P_tmpdir");
   int before = entries(dir);
   FILE *a = tmpfile();
   FILE *b = tmpfile();
